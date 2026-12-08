@@ -1,4 +1,5 @@
 import { PUBLIC_API_BASE } from '../api';
+import { offerCrashReport } from '../crashReport';
 import type {
   HalbachArrayConfig,
   HalbachMeshPreview,
@@ -24,7 +25,11 @@ async function readError(response: Response): Promise<Error> {
   try {
     const payload = await response.json() as { detail?: unknown };
     if (typeof payload.detail === 'string') message = payload.detail;
-    else if (payload.detail) message = JSON.stringify(payload.detail);
+    else if (payload.detail) {
+      offerCrashReport(payload.detail);
+      const stated = (payload.detail as { message?: unknown }).message;
+      message = typeof stated === 'string' && stated ? stated : JSON.stringify(payload.detail);
+    }
   } catch {
     // Preserve the HTTP status when an upstream proxy returned non-JSON.
   }

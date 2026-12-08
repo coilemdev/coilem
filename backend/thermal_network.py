@@ -17,6 +17,7 @@ from backend.magnet_temperature import GRADE_TEMPERATURE
 from backend.models import IronLoss, LossBreakdown, MotorConfig, WindingResistance
 from backend.models.thermal import (
     CORE_REASON,
+    ROTOR_IRON_REASON,
     ROTOR_REASON,
     CopperFeedback,
     RotorHeating,
@@ -377,7 +378,9 @@ def build_network(
         raise ValueError("Tooth/yoke heat must sum to total stator iron loss")
     heat = dict(winding=losses.copper_active_loss_W, end_winding=losses.copper_end_winding_loss_W,
                 teeth=tooth_heat, yoke=yoke_heat,
-                rotor=inputs.extra_rotor_heat_W * (1 - inputs.extra_rotor_heat_to_magnets_fraction),
+                # A rotor iron loss the electromagnetic run calculated heats the rotor steel.
+                rotor=(inputs.extra_rotor_heat_W * (1 - inputs.extra_rotor_heat_to_magnets_fraction)
+                       + (losses.rotor_iron_loss_W or 0.0)),
                 magnets=inputs.extra_rotor_heat_W * inputs.extra_rotor_heat_to_magnets_fraction)
     if inputs.mechanical_split is not None:
         for node, fraction in inputs.mechanical_split.model_dump().items():
@@ -444,9 +447,15 @@ def thermal_estimate(
     grade = GRADE_TEMPERATURE.get(config.materials.magnet_grade)
     nodes = {}
     mechanical_rotor = losses.mechanical_loss_W * inputs.mechanical_split.rotor if inputs.mechanical_split else 0
+    rotor_iron = losses.rotor_iron_loss_W
+    rotor_reason = ROTOR_REASON if rotor_iron is None else ROTOR_IRON_REASON
     rotor_heating = RotorHeating(
-        basis="heat_transfer_plus_supplied_heat" if inputs.extra_rotor_heat_W + mechanical_rotor > 0 else "heat_transfer_only",
+        basis=("heat_transfer_plus_rotor_iron_loss" if rotor_iron is not None else
+               "heat_transfer_plus_supplied_heat" if inputs.extra_rotor_heat_W + mechanical_rotor > 0 else "heat_transfer_only"),
         additional_heat_W=inputs.extra_rotor_heat_W, mechanical_heat_to_rotor_W=mechanical_rotor,
+        rotor_iron_loss_W=rotor_iron or 0.0,
+        internal_loss_status="not_modelled" if rotor_iron is None else "rotor_iron_only",
+        status_reason=rotor_reason,
     )
     calibrated = inputs.calibration_source is not None
     estimate_reason = "Calibrated estimate against the recorded measurement. No independent bench qualification." if calibrated else CORE_REASON
@@ -454,7 +463,7 @@ def thermal_estimate(
         if name not in RESULT_NODES:
             continue  # Internal surface ports are not component-average outputs.
         experimental_rotor = name in ROTOR_NODES
-        reason = ROTOR_REASON if experimental_rotor else CORE_REASON
+        reason = rotor_reason if experimental_rotor else CORE_REASON
         if name == "bearings":
             reason = ("Heat-transfer estimate including the entered mechanical heat allocation; bearing friction is not "
                       "independently calculated. Missing rotor/magnet losses may change this temperature. No bench qualification.")
@@ -489,8 +498,9 @@ def thermal_estimate(
                "Tooth/yoke paths distinguish planar slab means and surface temperatures; "
                "winding-side heat remains a distributed tooth-mean approximation.",
                "One calibration multiplier cannot identify several uncertain heat paths.",
-               "Rotor/magnet eddy-current, AC copper and inverter losses are not calculated. "
-               "Zero additional heat is an omission, not evidence of zero loss.",
+               ("Magnet eddy-current, AC copper and inverter losses are not calculated. " if rotor_iron is not None else
+                "Rotor/magnet eddy-current, AC copper and inverter losses are not calculated. ")
+               + "Zero additional heat is an omission, not evidence of zero loss.",
                "Temperatures and margins apply only to the entered heat scenario; omitted losses can affect all nodes. "
                "They are not safe operating limits.",
                "The legacy declared magnet/rotor frequency limit is ignored; no universal frequency validity threshold is established.",

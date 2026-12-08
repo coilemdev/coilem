@@ -947,7 +947,7 @@
 .rotor-chase-lab .lesson-lab-viewport-heading { z-index: 9; }
 .rotor-chase-lab .rotor-chase-three-title { display: none; }
 
-/* Predict picture and the pre-solve preview, centred in the canvas. */
+/* Predict picture and the pre-solve preview, centered in the canvas. */
 .rotor-chase-lab .rotor-chase-predict-picture {
   display: grid;
   width: min(820px, 100%);
@@ -1152,9 +1152,15 @@
 .rotor-chase-lab .rotor-chase-force-current-method { flex-wrap: wrap; font-size: 11px; }
 .rotor-chase-lab .rotor-chase-force-current-loading strong { font-size: 12px; }
 
-.rotor-chase-lab .rotor-chase-dc-comparison article { min-height: 0; padding: 10px 12px; }
-.rotor-chase-lab .rotor-chase-dc-comparison span { font-size: 12px; }
-.rotor-chase-lab .rotor-chase-dc-comparison p { font-size: 12px; }
+.rotor-chase-lab .rotor-chase-dc-comparison {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.rotor-chase-lab .rotor-chase-dc-comparison article { min-height: 0; padding: 8px 8px; }
+.rotor-chase-lab .rotor-chase-dc-comparison span { font-size: 11px; }
+.rotor-chase-lab .rotor-chase-dc-comparison strong { font-size: 11.5px; }
+.rotor-chase-lab .rotor-chase-dc-comparison p { font-size: 10.5px; }
 
 /* The key to the electromagnet drawing: one item per line. */
 .rotor-chase-lab .rotor-chase-key-card { display: grid; gap: 8px; }
@@ -1168,3 +1174,281 @@
 }
 
 .rotor-chase-lab .rotor-chase-current-key { padding-top: 8px; }
+
+/* ── Lesson 4 coil loop ↔ Lesson 5 permanent magnet recap bridge ───────── */
+.rotor-chase-lab .rotor-chase-bridge-stage {
+  display: grid;
+  width: min(980px, 100%);
+  min-height: 0;
+  gap: 12px;
+  justify-items: center;
+  padding-top: 26px;
+}
+
+.rotor-chase-lab .rotor-chase-bridge-switch {
+  display: flex;
+  justify-content: center;
+}
+
+.rotor-chase-lab .rotor-chase-bridge-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 74vh;
+}
+
+.rc-bridge-card {
+  fill: rgba(13, 19, 31, 0.92);
+  stroke: rgba(148, 163, 184, 0.24);
+  stroke-width: 1.5;
+}
+
+.rc-bridge-card.is-highlight {
+  stroke: rgba(56, 189, 248, 0.44);
+}
+
+.rc-bridge-kicker {
+  fill: #fbbf24;
+  font: 800 11px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-anchor: middle;
+}
+
+.rc-bridge-kicker.is-cyan {
+  fill: #67e8f9;
+}
+
+.rc-bridge-sub {
+  fill: #94a3b8;
+  font: 500 12.5px var(--font-ui);
+  text-anchor: middle;
+}
+
+.rc-bridge-stator-outline {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 2;
+}
+
+.rc-bridge-stator-lbl {
+  font: 900 18px var(--font-sans);
+  text-anchor: middle;
+}
+
+.rc-bridge-stator-lbl.is-s { fill: #bfdbfe; }
+.rc-bridge-stator-lbl.is-n { fill: #fecaca; }
+
+.rc-bridge-rotor-lbl {
+  fill: #ffffff;
+  font: 900 18px var(--font-sans);
+  text-anchor: middle;
+}
+
+.rc-bridge-b-label {
+  fill: #67e8f9;
+  font: 800 14px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-current-small {
+  fill: #fcd34d;
+  font: 700 12px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-current-tag {
+  fill: #fbbf24;
+  font: 900 18px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-force-label {
+  fill: #4ade80;
+  font: 800 13.5px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-force-label.is-start { text-anchor: start; }
+.rc-bridge-force-label.is-end { text-anchor: end; }
+
+.rc-bridge-pole-n {
+  fill: #f87171;
+  font: 900 14px var(--font-sans);
+  text-anchor: middle;
+}
+
+.rc-bridge-pole-s {
+  fill: #60a5fa;
+  font: 900 14px var(--font-sans);
+  text-anchor: middle;
+}
+
+.rc-bridge-dipole-tag {
+  fill: #fca5a5;
+  font: 700 11.5px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-tau-label {
+  fill: #fbbf24;
+  font: 900 16px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-equiv-sym {
+  fill: #67e8f9;
+  font: 800 28px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-equiv-tag {
+  fill: #67e8f9;
+  font: 800 10px var(--font-mono);
+  letter-spacing: 0.06em;
+  text-anchor: middle;
+}
+
+.rc-bridge-formula-box {
+  fill: rgba(15, 23, 42, 0.88);
+  stroke: rgba(251, 191, 36, 0.34);
+  stroke-width: 1.25;
+}
+
+.rc-bridge-formula-box.is-cyan {
+  stroke: rgba(56, 189, 248, 0.38);
+}
+
+.rc-bridge-formula {
+  fill: #fbbf24;
+  font: 800 13px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-formula.is-cyan {
+  fill: #67e8f9;
+}
+
+.rc-bridge-formula-note {
+  fill: #cbd5e1;
+  font: 500 11.5px var(--font-ui);
+  text-anchor: middle;
+}
+
+.rc-bridge-formula-accent {
+  fill: #94a3b8;
+  font: 600 11.5px var(--font-ui);
+  text-anchor: middle;
+}
+
+.rc-bridge-cancel-label {
+  fill: #94a3b8;
+  font: 800 12px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-anchor: middle;
+}
+
+.rc-bridge-cancel-sub {
+  fill: #64748b;
+  font: 700 11px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-card-foot {
+  fill: #e2e8f0;
+  font: 600 12px var(--font-ui);
+  text-anchor: middle;
+}
+
+.rc-bridge-card-foot-muted {
+  fill: #94a3b8;
+  font: 600 11px var(--font-mono);
+  text-anchor: middle;
+}
+
+.rc-bridge-bottom-prompt {
+  fill: #e2e8f0;
+  font: 600 14.5px var(--font-ui);
+  text-anchor: middle;
+}
+
+/* Right-side Inspect recap card on Step 1 */
+.rotor-chase-lab .rotor-chase-recap-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 13px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 8px;
+  background:
+    linear-gradient(155deg, rgba(56, 189, 248, 0.08), transparent 56%),
+    rgba(13, 19, 31, 0.86);
+}
+
+.rotor-chase-lab .rotor-chase-recap-card > span {
+  color: #67e8f9;
+  font: 800 10px var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.rotor-chase-lab .rotor-chase-key-points {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 7px;
+  color: var(--text-secondary);
+  font: 12.5px/1.45 var(--font-ui);
+}
+
+.rotor-chase-lab .rotor-chase-key-points b {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+/* Collapsible secondary derivations/details on solved steps */
+.rotor-chase-lab .rotor-chase-details {
+  border: 1px solid rgba(71, 85, 105, 0.45);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.52);
+  overflow: hidden;
+}
+
+.rotor-chase-lab .rotor-chase-details > summary {
+  padding: 10px 12px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font: 650 12px/1.3 var(--font-ui);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rotor-chase-lab .rotor-chase-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.rotor-chase-lab .rotor-chase-details > summary::after {
+  content: '▸';
+  color: #67e8f9;
+  font-size: 11px;
+  transition: transform 140ms ease;
+}
+
+.rotor-chase-lab .rotor-chase-details[open] > summary::after {
+  transform: rotate(90deg);
+}
+
+.rotor-chase-lab .rotor-chase-details > summary:hover {
+  color: var(--text-primary);
+}
+
+.rotor-chase-lab .rotor-chase-details-body {
+  display: grid;
+  gap: 10px;
+  padding: 0 10px 10px;
+}
+
+.rotor-chase-lab .rotor-chase-details-body > .rotor-chase-readout-card,
+.rotor-chase-lab .rotor-chase-details-body > .rotor-chase-concept-card {
+  margin-top: 0;
+}

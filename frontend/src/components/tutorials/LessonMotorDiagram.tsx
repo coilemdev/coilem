@@ -1,5 +1,6 @@
 import React from 'react';
-import { BACK_EMF_PHASE_COLORS, type BackEmfPhaseId } from './phaseColors';
+import { BACK_EMF_PHASE_COLORS } from './phaseColors';
+import { concentratedSlotSides } from '../../public/toothCoils';
 import {
   DESIGN_MAGNET_N_FILL,
   DESIGN_MAGNET_S_FILL,
@@ -106,18 +107,17 @@ export const LessonMotorDiagram: React.FC<LessonMotorDiagramProps> = ({
   const statorLabel = vectorsAligned ? { x: 388, y: 246 } : { x: 426, y: 250 };
   const angleLabel = polarPoint(Math.max(18, Math.min(150, rotorAngle / 2)), 76);
   const statorFluxOpacity = 0.18 + currentScale * 0.44;
-  const windingSlotCenters = [0, 60, 120, 180, 240, 300];
-  const toothCoilPhaseByIndex: BackEmfPhaseId[] = ['A', 'C', 'B', 'A', 'C', 'B'];
-  const toothCoilPolarityByIndex = [
-    '+',
-    '−',
-    '+',
-    '−',
-    '+',
-    '−',
-  ] as const;
+  // One phase per slot, full pitch, as Design and the solver wind 2p/6s. The
+  // solver counts slots counter-clockwise; this SVG's angles run clockwise.
+  const windingSlots = concentratedSlotSides(6, 2, 1).map((side) => ({
+    centerDeg: -side.slot * 60,
+    phase: side.phase,
+    // The Design view draws a side the layout calls `in` as ⊙.
+    direction: side.direction === 'in' ? '⊙' : '⊗',
+  }));
   const statorInnerR = 156;
-  const statorOuterR = 184;
+  const shoeShoulderR = 164;
+  const statorOuterR = 186;
   const magnetOuterR = clampNumber(statorInnerR - designSettings.airgapMm * 6, 137, 153);
   const magnetInnerR = clampNumber(magnetOuterR - designSettings.magnetThicknessMm * 8, 86, magnetOuterR - 12);
   const rotorCoreR = Math.max(76, magnetInnerR - 2);
@@ -128,10 +128,11 @@ export const LessonMotorDiagram: React.FC<LessonMotorDiagramProps> = ({
   const magnetSLabel = polarPoint(magnetSouthCenterDeg, magnetLabelR);
   const magnetHalfSpanDeg = 90 * (designSettings.magnetArcPct / 100);
   const previewTorque = torqueValue(rotorAngle, currentMagnitude, 0, lessonTorqueScale(designSettings));
-  const windingHalfSpanDeg = 13.5;
+  const slotMouthHalfSpanDeg = 7.2;
+  const windingHalfSpanDeg = 14.2;
 
   return (
-    <svg className="learning-motor-svg" viewBox="0 0 520 520" role="img" aria-label="2 pole 6 slot SPM tutorial motor">
+    <svg className="learning-motor-svg" viewBox="0 0 520 520" role="img" aria-label="2 pole 6 slot SPM tutorial motor with stator tooth shoes">
       <defs>
         <marker id="lesson-arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
           <path d="M0 0L10 5L0 10Z" fill="#22d3ee" />
@@ -150,63 +151,44 @@ export const LessonMotorDiagram: React.FC<LessonMotorDiagramProps> = ({
 
       <circle cx="260" cy="260" r="225" fill="#475569" stroke="#3b4558" strokeWidth="5" />
       <circle cx="260" cy="260" r={statorOuterR} fill="#0d1119" stroke="#273348" strokeWidth="2" />
+      {/* Stator teeth with flared tooth shoes at the bore (matching the 2D FEA mesh and 3D machine) */}
       <path d={annulusPath(statorInnerR, statorOuterR)} fill="#9ca3af" stroke="#4b5563" strokeWidth="1.4" />
 
-      {windingSlotCenters.map((centerDeg, index) => {
-        const previousToothIndex = (index + windingSlotCenters.length - 1) % windingSlotCenters.length;
-        const previousPhase = toothCoilPhaseByIndex[previousToothIndex];
-        const currentPhase = toothCoilPhaseByIndex[index];
+      {/* Semi-closed slot mouths carved between adjacent tooth-shoe tips */}
+      {windingSlots.map((slot) => (
+        <path
+          key={`slot-mouth-${slot.centerDeg}`}
+          d={annularSectorPath(slot.centerDeg - slotMouthHalfSpanDeg, slot.centerDeg + slotMouthHalfSpanDeg, statorInnerR - 0.5, shoeShoulderR + 0.5)}
+          fill="#0d1119"
+          stroke="#4b5563"
+          strokeWidth="1"
+        />
+      ))}
+
+      {/* Copper coil sides tucked neatly behind the tooth-shoe shoulders */}
+      {windingSlots.map((slot) => (
+        <path
+          key={`slot-side-${slot.centerDeg}`}
+          d={annularSectorPath(slot.centerDeg - windingHalfSpanDeg, slot.centerDeg + windingHalfSpanDeg, shoeShoulderR, statorOuterR)}
+          fill={BACK_EMF_PHASE_COLORS[slot.phase]}
+          opacity="0.96"
+          stroke="#111827"
+          strokeWidth="1.1"
+        />
+      ))}
+      {windingSlots.map((slot) => {
+        const label = polarPoint(slot.centerDeg, (shoeShoulderR + statorOuterR) / 2);
         return (
-          <React.Fragment key={`slot-phase-sides-${centerDeg}`}>
-            <path
-              d={annularSectorPath(centerDeg - windingHalfSpanDeg, centerDeg, statorInnerR, statorOuterR)}
-              fill={BACK_EMF_PHASE_COLORS[previousPhase]}
-              opacity="0.96"
-              stroke="#111827"
-              strokeWidth="1.1"
-            />
-            <path
-              d={annularSectorPath(centerDeg, centerDeg + windingHalfSpanDeg, statorInnerR, statorOuterR)}
-              fill={BACK_EMF_PHASE_COLORS[currentPhase]}
-              opacity="0.96"
-              stroke="#111827"
-              strokeWidth="1.1"
-            />
-          </React.Fragment>
-        );
-      })}
-      {windingSlotCenters.map((centerDeg, index) => {
-        const previousToothIndex = (index + windingSlotCenters.length - 1) % windingSlotCenters.length;
-        const sides = [
-          {
-            angleDeg: centerDeg - windingHalfSpanDeg / 2,
-            phase: toothCoilPhaseByIndex[previousToothIndex],
-            direction: toothCoilPolarityByIndex[previousToothIndex] === '+' ? '⊙' : '⊗',
-          },
-          {
-            angleDeg: centerDeg + windingHalfSpanDeg / 2,
-            phase: toothCoilPhaseByIndex[index],
-            direction: toothCoilPolarityByIndex[index] === '−' ? '⊙' : '⊗',
-          },
-        ] as const;
-        return (
-          <React.Fragment key={`slot-side-${centerDeg}`}>
-            {sides.map((side, sideIndex) => {
-              const label = polarPoint(side.angleDeg, (statorInnerR + statorOuterR) / 2);
-              return (
-                <g
-                  key={`${centerDeg}-${sideIndex}`}
-                  className="lesson-nine-slot-assignment"
-                  transform={`translate(${label.x.toFixed(1)} ${label.y.toFixed(1)})`}
-                >
-                  <title>{`Phase ${side.phase} coil side · current ${side.direction === '⊙' ? 'out of' : 'into'} the screen`}</title>
-                  <circle r="11" fill="rgba(8, 13, 22, 0.9)" stroke={BACK_EMF_PHASE_COLORS[side.phase]} strokeWidth="1.8" />
-                  <text y="-1" textAnchor="middle" className="lesson-nine-slot-phase">{side.phase}</text>
-                  <text y="8" textAnchor="middle" className="lesson-nine-slot-direction">{side.direction}</text>
-                </g>
-              );
-            })}
-          </React.Fragment>
+          <g
+            key={`slot-label-${slot.centerDeg}`}
+            className="lesson-nine-slot-assignment"
+            transform={`translate(${label.x.toFixed(1)} ${label.y.toFixed(1)})`}
+          >
+            <title>{`Phase ${slot.phase} coil side behind the tooth shoes · current ${slot.direction === '⊙' ? 'out of' : 'into'} the screen`}</title>
+            <circle r="10.5" fill="rgba(8, 13, 22, 0.9)" stroke={BACK_EMF_PHASE_COLORS[slot.phase]} strokeWidth="1.8" />
+            <text y="-1" textAnchor="middle" className="lesson-nine-slot-phase">{slot.phase}</text>
+            <text y="8" textAnchor="middle" className="lesson-nine-slot-direction">{slot.direction}</text>
+          </g>
         );
       })}
 

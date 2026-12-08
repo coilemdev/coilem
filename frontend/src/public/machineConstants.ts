@@ -12,6 +12,8 @@
  * kept as a hover hint rather than a second row.
  */
 
+import { lineCurrentPerWinding, lineVoltagePerWinding, type WindingConnection } from './windingConnection';
+
 export interface MotorConstantsSummary {
   Kt_Nm_per_A?: number | null;
   Ke_Vs_per_rad_mech?: number | null;
@@ -62,8 +64,6 @@ export const CONSISTENCY_TOLERANCE_PCT = 10;
 export const CONSISTENCY_MAX_CURRENT_ANGLE_DEG = 5;
 
 const RAD_PER_S_PER_KRPM = (1000 * 2 * Math.PI) / 60;
-// Peak line-to-neutral to rms line-to-line: ×√3 / √2.
-const PEAK_LN_TO_RMS_LL = Math.sqrt(3) / Math.SQRT2;
 
 function finite(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -95,7 +95,12 @@ export function consistencyNotApplicable(dq: MotorConstantsSummary['dq_flux_link
     + 'Torque–λdq agreement is the check that applies.';
 }
 
-export function motorConstantsView(summary: MotorConstantsSummary): MotorConstantsView {
+/**
+ * Kt and Ke are stored per winding. Shown at the terminals, as a datasheet quotes them:
+ * Kt per rms line ampere (a delta's line current is √3 times its winding current) and
+ * Ke from the line-to-line voltage (√3 times the winding voltage for wye, equal for delta).
+ */
+export function motorConstantsView(summary: MotorConstantsSummary, connection: WindingConnection = 'wye'): MotorConstantsView {
   const kt = finite(summary.Kt_Nm_per_A);
   const ke = finite(summary.Ke_Vs_per_rad_mech);
   const lambdaPm = finite(summary.lambda_pm_Wb);
@@ -105,15 +110,16 @@ export function motorConstantsView(summary: MotorConstantsSummary): MotorConstan
   const shownPercent = consistency === null ? null : Number(formatPercent(consistency));
   const notApplicable = consistencyNotApplicable(summary.dq_flux_linkage);
   // Torque per rms ampere: I_rms = I_pk / √2, so Kt_rms = √2 · Kt_pk.
-  const ktShown = constantValue('kt-rms', 'N·m/A rms', kt === null ? null : kt * Math.SQRT2);
-  const keLineRmsPerKrpm = ke === null ? null : finite(ke * RAD_PER_S_PER_KRPM * PEAK_LN_TO_RMS_LL);
+  const ktShown = constantValue('kt-rms', 'N·m/A rms', kt === null ? null : (kt * Math.SQRT2) / lineCurrentPerWinding(connection));
+  // Peak winding volts to rms line-to-line volts.
+  const keLineRmsPerKrpm = ke === null ? null : finite((ke * RAD_PER_S_PER_KRPM * lineVoltagePerWinding(connection)) / Math.SQRT2);
   const keShown = constantValue('ke-krpm', 'V/krpm L-L rms', keLineRmsPerKrpm);
   // Use the peak voltage between leads at 1,000 mechanical RPM.
   const kvEstimate = keLineRmsPerKrpm !== null && keLineRmsPerKrpm > 0
     ? finite((1000 / Math.SQRT2) / keLineRmsPerKrpm)
     : null;
   return {
-    kt: kt === null ? ktShown : { ...ktShown, siHint: `${constantValue('kt-peak', '', kt).text} N·m/A per peak ampere (SI)` },
+    kt: kt === null ? ktShown : { ...ktShown, siHint: `${constantValue('kt-peak', '', kt).text} N·m/A per peak ${connection === 'delta' ? 'winding ' : ''}ampere (SI)` },
     ke: ke === null ? keShown : { ...keShown, siHint: `${constantValue('ke-si', '', ke).text} V·s/rad, phase peak per mechanical rad/s (SI)` },
     kv: constantValue('kv-estimate', 'RPM/V L-L peak', kvEstimate),
     lambdaPm: constantValue('lambda-pm', 'mWb', lambdaPm === null ? null : lambdaPm * 1000),

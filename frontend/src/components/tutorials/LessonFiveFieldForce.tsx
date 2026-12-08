@@ -5,16 +5,19 @@ import type {
   FieldForceMotorData,
   FieldForceWireData,
 } from './lessonSolveTypes';
-import { useLessonSolveClient } from './lessonSolveClient';
+import { snapToGrid, useLessonInputGrid, useLessonSolveClient } from './lessonSolveClient';
 import { useLearningProgress } from './useLearningProgress';
-import { oneOf, useLessonResume, useLessonSessionState } from './lessonSession';
+import { oneOf, useLessonSessionState } from './lessonSession';
 import {
   MeshViewer,
-  type MeshViewerDirectionVector,
+  type MeshViewerForceVector,
   type MeshViewerPointLabel,
 } from './MeshViewer';
+import { FieldTools, type FieldProbeReading } from './FieldTools';
+import type { FieldMesh } from './fieldProbe';
 import { FieldForce3D } from './FieldForce3D';
 import { MotorEffectLoop3D } from './MotorEffectLoop3D';
+import { MetricBar, MetricGrid, PresetRow, ProbeReadoutCard } from './foundationsShared';
 import type {
   LearningLessonHeaderProgress,
   LearningLessonProgressStep,
@@ -22,6 +25,7 @@ import type {
 } from './lessonStage';
 import { KnowledgeCheck } from './KnowledgeCheck';
 import {
+  LessonAccordion,
   LessonChoices,
   LessonDock,
   LessonDockGroup,
@@ -34,13 +38,16 @@ import {
   LessonLabViewport,
   LessonLink,
   LessonNextStep,
-  LessonOutline,
+  LessonQuestion,
+  LessonRestartContext,
   LessonSegmented,
   LessonTerms,
   type LessonTerm,
 } from './lab/LessonLab';
+import { Slider } from './lab/LessonControls';
 import type { KnowledgeCheckQuestion } from './magneticCircuit';
 import './learning.css';
+import './maxwell.css';
 import './field-force.css';
 
 interface LearningLessonFiveFieldForceProps {
@@ -51,105 +58,13 @@ interface LearningLessonFiveFieldForceProps {
   onHeaderProgressChange?: (progress: LearningLessonHeaderProgress | null) => void;
 }
 
-type Prediction = 'up' | 'down' | 'none';
-type FieldDisplayMode = 'pressure' | 'field';
+type LessonFourStepId = 'predict' | 'force' | 'angle' | 'motor' | 'check';
+type DirPrediction = 'up' | 'down' | 'none';
+type ScalePrediction = 'double' | 'quadruple' | 'same';
+type AnglePrediction = 'zero' | 'max' | 'reverse';
+type MotorPrediction = 'couple' | 'stronger' | 'endturns';
+type CanvasView = '2d' | 'fea' | '3d';
 type FieldSourceMode = 'combined' | 'magnet' | 'wire';
-type LessonFiveProgressStepId = 'predict' | 'positive' | 'reverse' | 'scale' | 'angle' | 'motor' | 'check';
-type CanvasViewTab = '2d' | '3d';
-/** Which of the three experiments the lab screen is showing. */
-type LabMode = 'baseline' | 'angle' | 'motor';
-
-const LESSON_FIVE_GOALS: Record<LessonFiveProgressStepId, { title: string; detail: string }> = {
-  predict: {
-    title: 'Predict I × B',
-    detail: 'Use the current and field directions to predict which way the conductor moves.',
-  },
-  positive: {
-    title: 'Establish the +8 A force',
-    detail: 'Solve the baseline operating point and compare the FEM force with BIL.',
-  },
-  reverse: {
-    title: 'Reverse current, reverse force',
-    detail: 'Keep the magnet field fixed, switch to −8 A, and watch the force change sign.',
-  },
-  scale: {
-    title: 'Double current, double force',
-    detail: 'Solve +16 A at the same gap to test the proportional BIL sin θ model.',
-  },
-  angle: {
-    title: 'Turn current away from the field',
-    detail: 'Run FEM checkpoints across θ and compare the solved wire force with BIL sin θ.',
-  },
-  motor: {
-    title: 'Energize a horizontal motor loop',
-    detail: 'Calibrate the side force with FEM, then sweep one full turn to reveal the torque cycle.',
-  },
-  check: {
-    title: 'Connect field to motion',
-    detail: 'Explain force direction, reversal, and scaling from the solved frames.',
-  },
-};
-
-// The lesson's vocabulary. Each screen lists the terms it uses (see
-// LESSON_FIVE_SCREEN_TERMS) so the box beside the canvas stays short.
-type LessonFiveTermId =
-  | 'axes' | 'field' | 'current' | 'force' | 'rightHand' | 'fem'
-  | 'bil' | 'pressure' | 'angle' | 'torque' | 'loopAngle';
-
-const LESSON_FIVE_TERMS: Record<LessonFiveTermId, LessonTerm> = {
-  axes: {
-    term: 'Directions (X, Y, Z)',
-    definition: '+X points right, +Y points up and +Z points out of the screen, toward you. A minus sign means the opposite way.',
-  },
-  field: {
-    term: 'Magnetic field, B',
-    definition: 'The direction and strength of the magnetism at a point, in tesla (T). Between these poles it points from N to S, which is +X.',
-  },
-  current: {
-    term: 'Current, I',
-    definition: 'The flow of electric charge along the wire, in amperes (A). ⊙ means it flows out of the screen (+Z); ⊗ means into the screen (−Z).',
-  },
-  force: {
-    term: 'Force, F',
-    definition: 'The push on the wire, in newtons (N). These forces are small, so they are shown in millinewtons: 1 mN = 0.001 N.',
-  },
-  rightHand: {
-    term: 'Right-hand rule (I × B)',
-    definition: 'How to find the force direction: point your right index finger along the current and your middle finger along the field. Your thumb points along the force. I × B, the cross product, is the maths name for this.',
-  },
-  fem: {
-    term: 'FEM solve',
-    definition: 'Finite element method. The solver splits the picture into small triangles (the mesh), works out the field in each one, then adds up the force on the wire.',
-  },
-  bil: {
-    term: 'BIL estimate',
-    definition: 'A hand calculation, F = B × I × L × sin θ, for a straight wire of length L (10 mm here) in an even field. It should land close to the solved force.',
-  },
-  pressure: {
-    term: 'Field pressure',
-    definition: 'A magnetic field pushes on what is beside it, harder where it is stronger: B² / 2μ₀, in pascals (Pa), where μ₀ is a fixed constant. Unequal pressure above and below the wire is the force.',
-  },
-  angle: {
-    term: 'Angle, θ',
-    definition: 'The angle between the current and the field, in degrees. Only the part of the current that crosses the field, I⊥ = I sin θ, makes force: full force at 90°, none at 0° or 180°.',
-  },
-  torque: {
-    term: 'Torque, τ',
-    definition: 'The turning effect of a force: force × lever arm (the distance from the turning axis), in newton-metres (N·m). Shown here in mN·m.',
-  },
-  loopAngle: {
-    term: 'Loop angle, δ',
-    definition: 'How far the loop has turned, in degrees: the angle between the field and a line sticking straight out of the loop’s flat face. Torque is zero at 0° and largest at 90°.',
-  },
-};
-
-const LESSON_FIVE_SCREEN_TERMS: Record<'predict' | LabMode | 'check', LessonFiveTermId[]> = {
-  predict: ['axes', 'field', 'current', 'force', 'rightHand', 'fem'],
-  baseline: ['axes', 'field', 'current', 'force', 'rightHand', 'fem', 'bil', 'pressure'],
-  angle: ['axes', 'field', 'current', 'force', 'rightHand', 'fem', 'bil', 'angle'],
-  motor: ['axes', 'field', 'current', 'force', 'rightHand', 'fem', 'torque', 'loopAngle'],
-  check: ['axes', 'field', 'current', 'force', 'rightHand', 'bil', 'angle', 'torque'],
-};
 
 interface ForceRun {
   currentA: number;
@@ -161,712 +76,790 @@ interface ForceRun {
   data: FieldForceData;
 }
 
-interface ForceAngleRun {
+interface AngleRun {
   angleDeg: number;
+  poleGapMm: number;
+  baseCurrentA: number;
   effectiveCurrentA: number;
-  run: ForceRun;
+  forceYN: number;
+  forceBilN: number;
+  data: FieldForceData;
+}
+
+interface MotorCalibration {
+  currentA: number;
+  loopAngleDeg: number;
+  poleGapMm: number;
+  meanBxT: number;
+  sideForceN: number;
+  torqueNm: number;
+  torqueMaxNm: number;
+  activeSideSpacingMm: number;
+  data: FieldForceMotorData;
 }
 
 const LESSON_ID = 'field-force';
+const LESSON_COUNT = 22;
 const DEFAULT_CURRENT_A = 8;
 const DEFAULT_POLE_GAP_MM = 8;
-const MIN_POLE_GAP_MM = 0.5;
-const MAX_POLE_GAP_MM = 16;
-const POLE_GAP_STEP_MM = 0.5;
 const TEACHING_DEPTH_M = 0.01;
-const MOTOR_SOLVE_TIMEOUT_MS = 30_000;
-const FORCE_ANGLE_SWEEP_DEGREES = [
-  0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360,
-] as const;
-const MOTOR_TORQUE_SWEEP_DEGREES = [
-  0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360,
-] as const;
+const NOOP_GATE: readonly [[number, number], [number, number]] = [[0, 0], [0, 0]];
+const STEP_ORDER: readonly LessonFourStepId[] = ['predict', 'force', 'angle', 'motor', 'check'];
+const ANGLE_SWEEP_DEGREES = [0, 30, 45, 60, 90, 180, 270] as const;
+const MOTOR_PRESET_DEGREES = [0, 45, 90, 180, 270] as const;
 
-const forceRunKey = (currentA: number, poleGapMm: number) => `${currentA.toFixed(3)}:${poleGapMm.toFixed(3)}`;
-const forceAngleRunKey = (angleDeg: number, poleGapMm: number) => `${angleDeg.toFixed(3)}:${poleGapMm.toFixed(3)}`;
-const effectiveAngleCurrentA = (currentA: number, angleDeg: number) => {
-  const projectedCurrentA = currentA * Math.sin((angleDeg * Math.PI) / 180);
-  return Math.abs(projectedCurrentA) < 1e-9 ? 0 : projectedCurrentA;
+const STEP_META: Record<LessonFourStepId, { label: string; shortLabel: string; title: string; detail: string }> = {
+  predict: {
+    label: 'Predict I × B',
+    shortLabel: 'I × B',
+    title: 'Predict which way the wire pushes',
+    detail: 'Magnetic field B points right (+X) and current flows out of the screen (⊙ +Z). Predict the force before FEA solves it.',
+  },
+  force: {
+    label: 'Wire & BIL',
+    shortLabel: 'Wire & BIL',
+    title: 'Reverse, double & dissect the force',
+    detail: 'Switch between Combined, Magnets, and Wire FEA to see magnetic pressure, then flip and double current to prove F = B·I·L.',
+  },
+  angle: {
+    label: 'Angle θ',
+    shortLabel: 'Angle θ',
+    title: 'Rotate current away from the field',
+    detail: 'Only the perpendicular component I⊥ = I·sin θ creates force. Watch F = B·I·L·sin θ drop to zero when wire and field align.',
+  },
+  motor: {
+    label: 'Motor Loop',
+    shortLabel: 'Motor Loop',
+    title: 'Turn opposite forces into torque',
+    detail: 'Close the wire into a rectangular loop: equal opposite forces cancel as push, but create a rotating torque couple τ = 2·r·F·sin δ.',
+  },
+  check: {
+    label: 'Check',
+    shortLabel: 'Check',
+    title: 'Connect field, current, angle & torque',
+    detail: 'Answer 5 quick questions from the live FEA plots; no memorization needed.',
+  },
 };
+
+const TERMS: LessonTerm[] = [
+  { term: 'Lorentz force (F = I × B)', definition: 'Current crossing a magnetic field feels a sidewise force F = B·I·L·sin θ perpendicular to both I and B.' },
+  { term: 'Right-hand rule', definition: 'Point your index finger along current I and middle finger along field B; your thumb points along the magnetic force F (I × B).' },
+  { term: 'Magnetic pressure (B² / 2μ₀)', definition: 'Where the wire’s circular field adds to the magnet field, |B| and pressure rise; where they oppose, pressure drops, pushing the wire toward the weaker side.' },
+  { term: 'Angle θ (sin θ)', definition: 'Angle between current I and field B. Only the perpendicular part I⊥ = I·sin θ makes force; parallel current (θ = 0° or 180°) makes zero force.' },
+  { term: 'Torque couple (τ)', definition: 'Two equal opposite forces separated by a lever arm d = w·sin δ produce zero net linear push but a strong twisting torque τ = F·d (in mN·m).' },
+  { term: 'Loop angle δ', definition: 'Angle between the loop face normal and the field B. Torque peaks when the loop lies flat along B (δ = 90°/270°) and hits dead spots at δ = 0°/180°.' },
+];
 
 const QUIZ: KnowledgeCheckQuestion[] = [
   {
     id: 'force-direction',
-    prompt: 'B points left to right (+X) and current points out of the screen (+Z). Which way is the force?',
-    options: ['Up (+Y)', 'Down (−Y)', 'Into the screen (−Z)'],
-    correctIndex: 0,
-    explanation: 'Use the right-hand cross-product rule: index along I, middle along B, and thumb along F. +Z × +X = +Y, so the conductor is pushed upward.',
+    prompt: 'B points left to right (+X) and current points out of the screen (⊙ +Z). Which way is the magnetic force?',
+    options: ['Down (−Y)', 'Up (+Y)', 'Into the screen (−Z)'],
+    correctIndex: 1,
+    explanation: 'Using the right-hand rule (+Z × +X = +Y), or magnetic pressure (CCW wire field adds to B below the wire and cancels above), the wire is pushed upward.',
   },
   {
     id: 'force-reversal',
-    prompt: 'What happens when the current reverses but the magnet field stays fixed?',
-    options: ['Force reverses', 'Force stays upward', 'Force becomes zero'],
-    correctIndex: 0,
-    explanation: 'Reversing I reverses the cross product, so the force changes sign.',
+    prompt: 'What happens when the current reverses (+8 A → −8 A) while the magnets stay fixed?',
+    options: ['The force stays upward', 'The force drops to zero', 'The force reverses sign'],
+    correctIndex: 2,
+    explanation: 'Flipping I reverses the cross product I × B (and moves the high-pressure crowding to the opposite side), reversing the force.',
   },
   {
     id: 'force-scale',
-    prompt: 'With B and conductor length fixed, what should doubling current do?',
-    options: ['Double force', 'Halve force', 'Square force'],
-    correctIndex: 0,
-    explanation: 'The conductor model is F = BIL sin θ. Here I is perpendicular to B, so θ = 90° and sin θ = 1.',
+    prompt: 'With B and conductor length L fixed, what does doubling the current (+8 A → +16 A) do to the force?',
+    options: ['Quadruples the force', 'Doubles the force (linear)', 'Leaves the force unchanged'],
+    correctIndex: 1,
+    explanation: 'Lorentz force is linear in current: F = B·I·L·sin θ, so 2× current gives 2× force.',
   },
   {
     id: 'force-angle',
-    prompt: 'What happens to magnetic force when current becomes parallel to B, so θ = 0°?',
-    options: ['Force falls to zero', 'Force stays at its maximum', 'Force doubles'],
+    prompt: 'What happens when the wire is rotated parallel to the magnetic field (θ = 0°)?',
+    options: ['Force drops to zero', 'Force stays at maximum', 'Force doubles'],
     correctIndex: 0,
-    explanation: 'The cross-product magnitude is F = BIL sin θ. Parallel current gives sin 0° = 0, so there is no transverse magnetic force.',
+    explanation: 'Only perpendicular current I⊥ = I·sin θ interacts with B to make transverse force. At θ = 0°, sin 0° = 0 so F = 0.',
   },
   {
     id: 'motor-effect',
-    prompt: 'A closed loop has equal opposite forces on its two active sides. Why can it still turn?',
-    options: ['The separated forces form a torque couple', 'One force is secretly larger', 'The end turns pull it around'],
-    correctIndex: 0,
-    explanation: 'The two forces cancel as a net translation, but act at different lever arms. Their torques add and rotate the loop.',
+    prompt: 'A closed motor loop has equal opposite vertical forces on its two sides. Why can it still rotate?',
+    options: ['One side carries more current', 'The end turns drag it sideways', 'The separated forces form a torque couple'],
+    correctIndex: 2,
+    explanation: 'Equal opposite forces cancel as linear translation, but acting at opposite lever arms around the shaft makes their torques add: τ = 2·r·F·sin δ.',
   },
 ];
 
-const runFromData = (data: FieldForceData): ForceRun => {
-  const metrics = data.metrics;
-  if (
-    !metrics
-    || metrics.wire_mean_bx_t === null
-    || metrics.wire_mean_bx_t === undefined
-    || metrics.wire_force_x_n === null
-    || metrics.wire_force_x_n === undefined
-    || metrics.wire_force_y_n === null
-    || metrics.wire_force_y_n === undefined
-    || metrics.wire_force_bil_n === null
-    || metrics.wire_force_bil_n === undefined
-  ) {
-    throw new Error('The solver returned no conductor-force integral.');
-  }
+// Module-level caches + in-flight deduplication so revisiting presets/steps is instant!
+const FORCE_CACHE = new Map<string, ForceRun>();
+const WIRE_ONLY_CACHE = new Map<string, FieldForceWireData>();
+const MAGNET_ONLY_CACHE = new Map<string, FieldForceMagnetData>();
+const MOTOR_CACHE = new Map<string, MotorCalibration>();
+const INFLIGHT = new Map<string, Promise<unknown>>();
+
+const runKey = (i: number, g: number) => `${i.toFixed(2)}:${g.toFixed(2)}`;
+const motorKey = (i: number, deg: number, g: number) => `${i.toFixed(2)}:${Math.round(((deg % 360) + 360) % 360)}:${g.toFixed(2)}`;
+const signed = (v: number, digits = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`;
+const effectiveAngleCurrentA = (baseI: number, deg: number) => {
+  const projected = baseI * Math.sin((deg * Math.PI) / 180);
+  return Math.abs(projected) < 1e-6 ? 0 : Number(projected.toFixed(3));
+};
+
+const parseForceRun = (data: FieldForceData): ForceRun => {
+  const m = data.metrics;
   return {
     currentA: data.current_a,
     poleGapMm: data.pole_gap_mm,
-    meanBxT: metrics.wire_mean_bx_t,
-    forceXN: metrics.wire_force_x_n,
-    forceYN: metrics.wire_force_y_n,
-    forceBilN: metrics.wire_force_bil_n,
+    meanBxT: m?.wire_mean_bx_t ?? 0,
+    forceXN: m?.wire_force_x_n ?? 0,
+    forceYN: m?.wire_force_y_n ?? 0,
+    forceBilN: m?.wire_force_bil_n ?? 0,
     data,
   };
 };
 
-const signed = (value: number, digits = 1) => `${value > 0 ? '+' : ''}${value.toFixed(digits)}`;
-const forceDirection = (forceYN: number) => (forceYN > 0 ? 'Up (+Y)' : forceYN < 0 ? 'Down (−Y)' : 'No vertical force');
-const currentSymbol = (currentA: number) => (currentA > 0 ? '⊙' : currentA < 0 ? '⊗' : '○');
-const currentAxisLabel = (currentA: number) => (currentA > 0 ? 'out (+Z)' : currentA < 0 ? 'into (−Z)' : 'off');
-const forceAxisLabel = (forceYN: number) => (forceYN > 0 ? '↑ up (+Y)' : forceYN < 0 ? '↓ down (−Y)' : 'no force');
-const formatMilliTesla = (tesla: number) => {
-  const milliTesla = tesla * 1e3;
-  return milliTesla < 0.1 ? milliTesla.toFixed(3) : milliTesla.toFixed(2);
-};
+const parseMotorCalibration = (data: FieldForceMotorData): MotorCalibration => ({
+  currentA: data.current_a,
+  loopAngleDeg: Math.round(((data.loop_angle_deg % 360) + 360) % 360),
+  poleGapMm: data.pole_gap_mm,
+  meanBxT: data.metrics?.wire_mean_bx_t ?? 0,
+  sideForceN: data.side_force_magnitude_n,
+  torqueNm: data.torque_nm,
+  torqueMaxNm: data.torque_max_nm,
+  activeSideSpacingMm: data.loop_active_side_spacing_mm,
+  data,
+});
 
-const quantileRange = (values: number[]): { low: number; high: number } | undefined => {
-  const sorted = values.filter((value) => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
-  if (sorted.length === 0) return undefined;
-  const at = (fraction: number) => {
-    const index = (sorted.length - 1) * fraction;
-    const lower = Math.floor(index);
-    const upper = Math.ceil(index);
-    if (lower === upper) return sorted[lower];
-    return sorted[lower] * (upper - index) + sorted[upper] * (index - lower);
-  };
-  const low = at(0.04);
-  const high = at(0.96);
-  return high > low ? { low, high } : undefined;
-};
+const WIRE_ONLY_FLUX_RANGE = { low: 0, high: 3e-3 } as const;
 
-interface ForceDirectionGuideProps {
+/** Step 1 & Step 2 clean 2D cross-section geometry (without FEA overlays). */
+const ForceGeometry2D: React.FC<{
   currentA: number;
-  forceYN: number;
-}
-
-const ForceDirectionGuide: React.FC<ForceDirectionGuideProps> = ({ currentA, forceYN }) => {
-  const currentSign = Math.sign(currentA);
-  const currentGlyph = currentSymbol(currentA);
-  const currentDirection = currentSign > 0 ? 'Out (+Z)' : currentSign < 0 ? 'Into (−Z)' : 'Off';
-  const wireFieldDirection = currentSign > 0 ? 'counterclockwise' : currentSign < 0 ? 'clockwise' : 'zero';
-  const aboveWireField = currentSign > 0 ? '←' : currentSign < 0 ? '→' : '—';
-  const belowWireField = currentSign > 0 ? '→' : currentSign < 0 ? '←' : '—';
-  const aboveStrength = currentSign > 0 ? 'weaker' : currentSign < 0 ? 'stronger' : 'unchanged';
-  const belowStrength = currentSign > 0 ? 'stronger' : currentSign < 0 ? 'weaker' : 'unchanged';
-  const forceGlyph = forceYN > 0 ? '↑' : forceYN < 0 ? '↓' : '—';
-  const strongerSide = currentSign > 0 ? 'below' : currentSign < 0 ? 'above' : 'neither side';
-  const weakerSide = currentSign > 0 ? 'above' : currentSign < 0 ? 'below' : 'neither side';
+  poleGapMm: number;
+  forceYN?: number | null;
+  revealed: boolean;
+  subtitle?: string;
+}> = ({ currentA, poleGapMm, forceYN = null, revealed, subtitle }) => {
+  const isOut = currentA >= 0;
+  const isZero = Math.abs(currentA) < 0.01;
+  const gapPx = Math.round(34 + Math.min(16, Math.max(2, poleGapMm)) * 6.5);
+  const wireCx = 380;
+  const wireCy = 216;
+  const wireR = 32;
+  const leftPoleRight = wireCx - wireR - gapPx;
+  const rightPoleLeft = wireCx + wireR + gapPx;
+  const poleW = 148;
+  const poleTop = 122;
+  const poleH = 188;
+  const forceUp = forceYN !== null ? forceYN > 0 : isOut;
+  const hasForce = revealed && !isZero && (forceYN === null || Math.abs(forceYN) > 1e-6);
 
   return (
-    <section className="field-force-direction-card">
-      <header><span>RIGHT-HAND SANITY CHECK</span><strong>Index I × middle B = thumb F</strong></header>
-      <div className="field-force-vector-proof" aria-label={`Magnetic field points right, current points ${currentDirection}, and force points ${forceDirection(forceYN)}`}>
-        <div><small>INDEX · CURRENT</small><b>{currentGlyph} {currentDirection}</b><em>I {signed(currentA, 0)} A</em></div>
-        <span className="field-force-proof-operator">×</span>
-        <div><small>MIDDLE · FIELD</small><b>N → S</b><em>B = +X</em></div>
-        <span className="field-force-proof-operator">=</span>
-        <div className="is-force"><small>THUMB · FORCE</small><b>{forceGlyph} {forceDirection(forceYN)}</b><em>I × B</em></div>
-      </div>
-      <p className="field-force-hand-instruction">Point your right index <b>{currentDirection}</b>, then your middle finger <b>N → S</b>. Your thumb gives <b>{forceDirection(forceYN)}</b>.</p>
-      <div className="field-force-balance" aria-label={`The wire's ${wireFieldDirection} field changes the field strength above and below it`}>
-        <div><span>Above wire</span><code>B → + wire {aboveWireField}</code><strong className={`is-${aboveStrength}`}>{aboveStrength} |B|</strong></div>
-        <div className="field-force-wire-field"><span>{currentGlyph}</span><p>Current makes a <b>{wireFieldDirection}</b> field around the wire.</p></div>
-        <div><span>Below wire</span><code>B → + wire {belowWireField}</code><strong className={`is-${belowStrength}`}>{belowStrength} |B|</strong></div>
-      </div>
-      <p className="field-force-stress-note">{currentSign === 0
-        ? 'With no current, the wire adds no circular field, so there is no magnetic force.'
-        : <>The field is stronger {strongerSide}, so magnetic stress pushes the wire toward the weaker field {weakerSide}: <b>{forceDirection(forceYN)}</b>.</>}</p>
-    </section>
-  );
-};
-
-interface FieldPressureOverlayProps {
-  currentA: number;
-  forceYN: number;
-}
-
-const FieldPressureOverlay: React.FC<FieldPressureOverlayProps> = ({ currentA, forceYN }) => {
-  const currentSign = Math.sign(currentA);
-  const forceSign = Math.sign(forceYN);
-  const pressureCurrentGlyph = currentSign > 0 ? '•' : currentSign < 0 ? '×' : '○';
-  const upperStrength = forceSign < 0 ? 'strong' : forceSign > 0 ? 'weak' : 'equal';
-  const lowerStrength = forceSign > 0 ? 'strong' : forceSign < 0 ? 'weak' : 'equal';
-  const aboveWireField = currentSign > 0 ? '←' : currentSign < 0 ? '→' : '—';
-  const belowWireField = currentSign > 0 ? '→' : currentSign < 0 ? '←' : '—';
-  const forceGlyph = forceSign > 0 ? '↑' : forceSign < 0 ? '↓' : '—';
-  const forceLabel = forceSign > 0 ? 'NET FORCE UP' : forceSign < 0 ? 'NET FORCE DOWN' : 'FORCES BALANCE';
-  const elementForceStartY = forceSign < 0 ? 315 : 365;
-  const elementForceEndY = forceSign < 0 ? 365 : 315;
-
-  return (
-    <div className="field-force-pressure-overlay" aria-label={`Magnetic field pressure is ${upperStrength} above the conductor and ${lowerStrength} below it, producing ${forceDirection(forceYN)}`}>
-      <div className="field-force-pressure-explainer">
-        <span>FIELD PRESSURE VIEW</span>
-        <strong>Stronger |B| pushes harder</strong>
-        <small>Relative stress shown · in air, p = B² / 2μ₀</small>
-      </div>
-      <svg viewBox="0 0 1000 680" role="img" aria-label="Relative magnetic pressure above and below the current-carrying conductor">
+    <div className="ff-geom2d-wrap">
+      <svg className="ff-geom2d-svg" viewBox="0 0 760 440" role="img" aria-label="2D cross-section of a copper wire between N and S magnetic poles">
         <defs>
-          <marker id="fieldPressureStrongArrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-            <path d="M0,0 L8,4 L0,8 Z" />
+          <radialGradient id="ffCuGrad" cx="40%" cy="35%" r="65%">
+            <stop offset="0%" stopColor="#fbbf24" />
+            <stop offset="55%" stopColor="#d97706" />
+            <stop offset="100%" stopColor="#92400e" />
+          </radialGradient>
+          <marker id="ffCyanArr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#38bdf8" />
           </marker>
-          <marker id="fieldPressureWeakArrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-            <path d="M0,0 L8,4 L0,8 Z" />
+          <marker id="ffAmberArr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#fbbf24" />
           </marker>
-          <marker id="fieldPressureNetArrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
-            <path d="M0,0 L9,4.5 L0,9 Z" />
+          <marker id="ffEmeraldArr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#34d399" />
           </marker>
-          <marker id="fieldPressureElementArrow" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
-            <path d="M0,0 L7,3.5 L0,7 Z" />
+          <marker id="ffMutedArr" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 Z" fill="#64748b" />
           </marker>
         </defs>
 
-        <g className={`field-force-pressure-zone is-${upperStrength}`}>
-          <rect x="390" y="176" width="220" height="112" rx="42" />
-          {[438, 475, 512, 549].map((x) => (
-            <line key={`upper-${x}`} x1={x} y1="205" x2={x} y2="279" />
-          ))}
-          <text x="500" y="159" className="field-force-pressure-zone-title">
-            {upperStrength === 'strong' ? 'HIGHER PRESSURE' : upperStrength === 'weak' ? 'LOWER PRESSURE' : 'BALANCED PRESSURE'}
-          </text>
-          <text x="500" y="245" className="field-force-pressure-zone-value">
-            {upperStrength === 'strong' ? 'STRONGER |B|' : upperStrength === 'weak' ? 'WEAKER |B|' : 'SAME |B|'}
-          </text>
-        </g>
+        <rect x="34" y="24" width="692" height="392" rx="18" className="ff-geom-domain" />
+        <text x="56" y="50" className="ff-geom-tag">2D CROSS-SECTION · WIRE BETWEEN N42 MAGNETIC POLES</text>
 
-        <g className="field-force-pressure-wire">
-          <circle className="field-force-conductor-body" cx="500" cy="340" r="64" />
-          <text className="field-force-conductor-heading" x="500" y="304">FIELD ACTS ON CURRENT</text>
-          <g className={`field-force-current-elements is-${forceSign > 0 ? 'up' : forceSign < 0 ? 'down' : 'zero'}`}>
-            {[476, 500, 524].map((x) => (
-              <g key={`current-element-${x}`}>
-                {forceSign !== 0 ? <line x1={x} y1={elementForceStartY} x2={x} y2={elementForceEndY} /> : null}
-                <circle cx={x} cy="340" r="11" />
-                <text x={x} y="346">{pressureCurrentGlyph}</text>
-              </g>
-            ))}
+        {/* Left magnet (S left half, N pole face facing wire) */}
+        <rect x={leftPoleRight - poleW} y={poleTop} width={poleW / 2} height={poleH} rx="6" className="ff-pole-s" />
+        <rect x={leftPoleRight - poleW / 2} y={poleTop} width={poleW / 2} height={poleH} rx="6" className="ff-pole-n" />
+        <text x={leftPoleRight - poleW * 0.75} y={wireCy + 9} textAnchor="middle" className="ff-pole-text" opacity="0.65">S</text>
+        <text x={leftPoleRight - poleW * 0.25} y={wireCy + 9} textAnchor="middle" className="ff-pole-text">N</text>
+        <text x={leftPoleRight - poleW / 2} y={poleTop - 10} textAnchor="middle" className="ff-pole-sub">LEFT MAGNET</text>
+
+        {/* Right magnet (S pole face facing wire, N right half) */}
+        <rect x={rightPoleLeft} y={poleTop} width={poleW / 2} height={poleH} rx="6" className="ff-pole-s" />
+        <rect x={rightPoleLeft + poleW / 2} y={poleTop} width={poleW / 2} height={poleH} rx="6" className="ff-pole-n" />
+        <text x={rightPoleLeft + poleW * 0.25} y={wireCy + 9} textAnchor="middle" className="ff-pole-text">S</text>
+        <text x={rightPoleLeft + poleW * 0.75} y={wireCy + 9} textAnchor="middle" className="ff-pole-text" opacity="0.65">N</text>
+        <text x={rightPoleLeft + poleW / 2} y={poleTop - 10} textAnchor="middle" className="ff-pole-sub">RIGHT MAGNET</text>
+
+        {/* Uniform horizontal B field lines from N -> S (+X) */}
+        {[wireCy - 56, wireCy, wireCy + 56].map((y) => (
+          <line
+            key={y}
+            x1={leftPoleRight + 10}
+            y1={y}
+            x2={rightPoleLeft - 12}
+            y2={y}
+            className="ff-b-arrow"
+            markerEnd="url(#ffCyanArr)"
+          />
+        ))}
+        <text x={wireCx} y={poleTop - 36} textAnchor="middle" className="ff-accent-blue">B → +X (N to S)</text>
+
+        {/* Neutral "?" up/down arrows BEFORE prediction; revealed F arrow AFTER */}
+        {!revealed ? (
+          <>
+            <line x1={wireCx} y1={wireCy - wireR - 10} x2={wireCx} y2={wireCy - wireR - 56} stroke="#64748b" strokeWidth="2.4" strokeDasharray="5 4" markerEnd="url(#ffMutedArr)" />
+            <text x={wireCx + 14} y={wireCy - wireR - 44} className="ff-dim">+Y?</text>
+            <line x1={wireCx} y1={wireCy + wireR + 10} x2={wireCx} y2={wireCy + wireR + 56} stroke="#64748b" strokeWidth="2.4" strokeDasharray="5 4" markerEnd="url(#ffMutedArr)" />
+            <text x={wireCx + 14} y={wireCy + wireR + 52} className="ff-dim">−Y?</text>
+          </>
+        ) : hasForce ? (
+          <>
+            <line
+              x1={wireCx}
+              y1={forceUp ? wireCy - wireR - 10 : wireCy + wireR + 10}
+              x2={wireCx}
+              y2={forceUp ? wireCy - wireR - 66 : wireCy + wireR + 66}
+              stroke="#fbbf24"
+              strokeWidth="4.2"
+              strokeLinecap="round"
+              markerEnd="url(#ffAmberArr)"
+            />
+            <text
+              x={wireCx}
+              y={forceUp ? wireCy - wireR - 78 : wireCy + wireR + 86}
+              textAnchor="middle"
+              className="ff-accent-amber"
+            >
+              {forceUp ? 'F ↑ (+Y)' : 'F ↓ (−Y)'}
+              {forceYN !== null ? ` · ${(Math.abs(forceYN) * 1e3).toFixed(1)} mN` : ''}
+            </text>
+            {/* Subtle pressure explanation note cleanly centered inside the airgap */}
+            <text x={wireCx} y={forceUp ? wireCy + 84 : wireCy - 74} textAnchor="middle" className="ff-accent-amber">
+              {forceUp ? 'Fields ADD below → ↑ pressure' : 'Fields ADD above → ↓ pressure'}
+            </text>
+          </>
+        ) : null}
+
+        {/* Copper conductor cross-section */}
+        <circle cx={wireCx} cy={wireCy} r={wireR} fill="url(#ffCuGrad)" stroke="#fde68a" strokeWidth="2.5" />
+        {isZero ? (
+          <text x={wireCx} y={wireCy + 5} textAnchor="middle" fill="#fffbeb" fontFamily="var(--font-mono)" fontWeight="800" fontSize="13">0 A</text>
+        ) : isOut ? (
+          <circle cx={wireCx} cy={wireCy} r="7.5" fill="#fffbeb" />
+        ) : (
+          <g stroke="#fffbeb" strokeWidth="3.2" strokeLinecap="round">
+            <line x1={wireCx - 10} y1={wireCy - 10} x2={wireCx + 10} y2={wireCy + 10} />
+            <line x1={wireCx + 10} y1={wireCy - 10} x2={wireCx - 10} y2={wireCy + 10} />
           </g>
-          <text className="field-force-current-direction" x="500" y="387">f = J × B · I {currentAxisLabel(currentA).toUpperCase()}</text>
-        </g>
+        )}
 
-        <g className={`field-force-pressure-zone is-${lowerStrength}`}>
-          <rect x="390" y="392" width="220" height="112" rx="42" />
-          {[438, 475, 512, 549].map((x) => (
-            <line key={`lower-${x}`} x1={x} y1="475" x2={x} y2="401" />
-          ))}
-          <text x="500" y="531" className="field-force-pressure-zone-title">
-            {lowerStrength === 'strong' ? 'HIGHER PRESSURE' : lowerStrength === 'weak' ? 'LOWER PRESSURE' : 'BALANCED PRESSURE'}
-          </text>
-          <text x="500" y="461" className="field-force-pressure-zone-value">
-            {lowerStrength === 'strong' ? 'STRONGER |B|' : lowerStrength === 'weak' ? 'WEAKER |B|' : 'SAME |B|'}
-          </text>
-        </g>
+        {/* Gap & Current labels (cleanly separated rows — zero overlap) */}
+        <line x1={leftPoleRight + 4} y1={poleTop + poleH + 22} x2={wireCx - wireR - 4} y2={poleTop + poleH + 22} stroke="#94a3b8" strokeWidth="1.4" strokeDasharray="3 3" />
+        <text x={(leftPoleRight + wireCx - wireR) / 2} y={poleTop + poleH + 38} textAnchor="middle" className="ff-dim">
+          gap {poleGapMm.toFixed(1)} mm
+        </text>
+        <text x={wireCx} y={poleTop + poleH + 62} textAnchor="middle" className="ff-accent-amber">
+          {isZero ? 'I = 0 A' : isOut ? `I = ⊙ +${currentA.toFixed(0)} A (+Z out)` : `I = ⊗ ${currentA.toFixed(0)} A (−Z in)`}
+        </text>
 
-        <g className={`field-force-pressure-combination is-${upperStrength}`}>
-          <rect x="74" y="190" width="270" height="68" rx="10" />
-          <text x="94" y="217">ABOVE THE WIRE</text>
-          <text x="94" y="243">Bₘₐg →  +  Bwire {aboveWireField}</text>
-        </g>
-        <g className={`field-force-pressure-combination is-${lowerStrength}`}>
-          <rect x="74" y="422" width="270" height="68" rx="10" />
-          <text x="94" y="449">BELOW THE WIRE</text>
-          <text x="94" y="475">Bₘₐg →  +  Bwire {belowWireField}</text>
-        </g>
-
-        <g className={`field-force-pressure-net is-${forceSign > 0 ? 'up' : forceSign < 0 ? 'down' : 'zero'}`}>
-          <line x1="676" y1={forceSign < 0 ? 270 : 410} x2="676" y2={forceSign < 0 ? 410 : 270} />
-          <text x="702" y="330">{forceGlyph} {forceLabel}</text>
-          <text x="702" y="354">sum of J × B → motion</text>
-        </g>
+        <text x="380" y="402" textAnchor="middle" className="ff-foot">
+          {subtitle ?? 'Switch to the FEA tab to see solved field lines, pressure crowding & hover-probe |B|.'}
+        </text>
       </svg>
-      <p className="field-force-pressure-caption">
-        <b>Inside copper:</b> B acts on the current density J. <b>Outside copper:</b> the unequal pressure bands account for that same force through the field.
-        {currentSign === 0 ? ' With no current, there is no J × B force.' : ` The wire field ${currentSign > 0 ? 'adds below and subtracts above' : 'adds above and subtracts below'}.`}
-      </p>
     </div>
   );
 };
 
-interface FieldForcePredictionDiagramProps {
-  currentA?: number;
-  poleGapMm?: number;
-  setupPreview?: boolean;
-}
-
-const FieldForcePredictionDiagram: React.FC<FieldForcePredictionDiagramProps> = ({
-  currentA = DEFAULT_CURRENT_A,
-  poleGapMm = DEFAULT_POLE_GAP_MM,
-  setupPreview = false,
-}) => {
-  const gapProgress = (poleGapMm - MIN_POLE_GAP_MM) / (MAX_POLE_GAP_MM - MIN_POLE_GAP_MM);
-  const visualGap = 12 + Math.min(1, Math.max(0, gapProgress)) * 98;
-  const wireRadius = 48;
-  const poleWidth = 235;
-  const leftInnerX = 430 - wireRadius - visualGap;
-  const rightInnerX = 430 + wireRadius + visualGap;
-  const leftPoleX = leftInnerX - poleWidth;
-  const currentMagnitude = Math.min(1, Math.abs(currentA) / 16);
-  const fieldOpacity = 0.42 + (1 - gapProgress) * 0.5;
-  const currentLabel = currentA > 0
-    ? `I = ${signed(currentA, 0)} A · OUT OF SCREEN`
-    : currentA < 0
-      ? `I = ${signed(currentA, 0)} A · INTO SCREEN`
-      : 'I = 0 A · CURRENT OFF';
+/** Step 3 clean top-down (X–Z plane) 2D schematic showing θ projection I⊥ = I sin θ. */
+const AngleGeometry2D: React.FC<{
+  angleDeg: number;
+  currentA: number;
+  forceYN: number;
+}> = ({ angleDeg, currentA, forceYN }) => {
+  const rad = (angleDeg * Math.PI) / 180;
+  const cx = 380;
+  const cy = 220;
+  const halfLen = 112;
+  const dx = Math.cos(rad) * halfLen;
+  const dz = Math.sin(rad) * halfLen; // +Z drawn downward on top-down X-Z view
+  const sinT = Math.sin(rad);
+  const cosT = Math.cos(rad);
+  const effI = currentA * sinT;
 
   return (
-  <svg className={`field-force-prediction${setupPreview ? ' is-setup-preview' : ''}`} viewBox="0 0 860 500" role="img" aria-label={`Conductor between poles with ${poleGapMm.toFixed(1)} millimeter gaps and ${signed(currentA, 0)} amperes current`}>
-    <defs>
-      <marker id="fieldForceBArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0,0 L8,4 L0,8 Z" fill="#67e8f9" />
-      </marker>
-    </defs>
-    <rect x={leftPoleX} y="105" width={poleWidth} height="285" rx="6" className="field-force-pole is-north" />
-    <rect x={rightInnerX} y="105" width={poleWidth} height="285" rx="6" className="field-force-pole is-south" />
-    <text x={leftPoleX + poleWidth / 2} y="270" className="field-force-pole-label">N</text>
-    <text x={rightInnerX + poleWidth / 2} y="270" className="field-force-pole-label">S</text>
-    {[185, 250, 315].map((y) => (
-      <line key={y} x1={leftInnerX + 8} y1={y} x2={rightInnerX - 8} y2={y} className="field-force-b-line" markerEnd="url(#fieldForceBArrow)" style={{ opacity: fieldOpacity }} />
-    ))}
-    <circle cx="430" cy="250" r={wireRadius} className="field-force-wire" style={{ opacity: 0.64 + currentMagnitude * 0.36 }} />
-    {currentA > 0 ? <circle cx="430" cy="250" r={5 + currentMagnitude * 6} className="field-force-dot" /> : null}
-    {currentA < 0 ? <g className="field-force-cross"><line x1="419" y1="239" x2="441" y2="261" /><line x1="441" y1="239" x2="419" y2="261" /></g> : null}
-    {currentA === 0 ? <circle cx="430" cy="250" r="11" className="field-force-zero" /> : null}
-    <rect x="322" y="330" width="216" height="36" rx="6" className="field-force-current-pill" />
-    <text x="430" y="354" className="field-force-current-label">{currentLabel}</text>
-    <text x="430" y="72" className="field-force-question">{setupPreview ? `LIVE SETUP · ${poleGapMm.toFixed(1)} mm EACH SIDE` : 'B IS +X. WHICH WAY IS I × B?'}</text>
-  </svg>
+    <div className="ff-geom2d-wrap">
+      <svg className="ff-geom2d-svg" viewBox="0 0 760 440" role="img" aria-label={`Top-down view of wire at angle ${angleDeg} degrees to the magnetic field`}>
+        <defs>
+          <marker id="ffAngCyan" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#38bdf8" />
+          </marker>
+          <marker id="ffAngGreen" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#34d399" />
+          </marker>
+          <marker id="ffAngAmber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#fbbf24" />
+          </marker>
+        </defs>
+
+        <rect x="34" y="24" width="692" height="392" rx="18" className="ff-geom-domain" />
+        <text x="56" y="50" className="ff-geom-tag">TOP-DOWN 2D VIEW (X–Z PLANE) · ANGLE θ BETWEEN I AND B</text>
+
+        {/* N & S magnet faces on left & right */}
+        <rect x="76" y="100" width="68" height="240" rx="8" className="ff-pole-n" />
+        <text x="110" y="228" textAnchor="middle" className="ff-pole-text">N</text>
+        <rect x="616" y="100" width="68" height="240" rx="8" className="ff-pole-s" />
+        <text x="650" y="228" textAnchor="middle" className="ff-pole-text">S</text>
+
+        {/* Horizontal B field lines (+X) */}
+        {[140, 220, 300].map((y) => (
+          <line key={y} x1="158" y1={y} x2="602" y2={y} className="ff-b-arrow" opacity="0.55" markerEnd="url(#ffAngCyan)" />
+        ))}
+        <text x="556" y="128" textAnchor="end" className="ff-accent-blue">B → +X</text>
+
+        {/* Reference circle for wire rotation */}
+        <circle cx={cx} cy={cy} r={halfLen} fill="none" stroke="rgba(148, 163, 184, 0.2)" strokeWidth="1.3" strokeDasharray="5 5" />
+
+        {/* Projection triangle: I∥ (horizontal, zero force) and I⊥ (vertical, makes force) */}
+        {Math.abs(sinT) > 0.04 && Math.abs(cosT) > 0.04 ? (
+          <>
+            <line x1={cx} y1={cy} x2={cx + dx} y2={cy} stroke="#94a3b8" strokeWidth="2" strokeDasharray="4 4" />
+            <line x1={cx + dx} y1={cy} x2={cx + dx} y2={cy + dz} stroke="#fbbf24" strokeWidth="2.8" markerEnd="url(#ffAngAmber)" />
+            <text
+              x={cx + dx * 0.72 + (dx >= 0 ? 10 : -10)}
+              y={dz >= 0 ? cy - 12 : cy + 20}
+              textAnchor={dx >= 0 ? 'start' : 'end'}
+              className="ff-dim"
+            >
+              I∥ = I·cos θ (0 force)
+            </text>
+            <text x={cx + dx + (dx >= 0 ? 12 : -12)} y={cy + dz / 2 + 4} textAnchor={dx >= 0 ? 'start' : 'end'} className="ff-accent-amber">
+              I⊥ = {signed(effI, 1)} A
+            </text>
+          </>
+        ) : null}
+
+        {/* Rotated copper wire bar */}
+        <line
+          x1={cx - dx}
+          y1={cy - dz}
+          x2={cx + dx}
+          y2={cy + dz}
+          stroke="#d97706"
+          strokeWidth="16"
+          strokeLinecap="round"
+        />
+        <line
+          x1={cx - dx * 0.72}
+          y1={cy - dz * 0.72}
+          x2={cx + dx * 0.72}
+          y2={cy + dz * 0.72}
+          stroke="#34d399"
+          strokeWidth="3.2"
+          markerEnd="url(#ffAngGreen)"
+        />
+        <circle cx={cx} cy={cy} r="5" fill="#fffbeb" />
+
+        {/* θ badge + Force readout */}
+        <rect x="56" y="346" width="648" height="44" rx="10" fill="rgba(8, 13, 24, 0.85)" stroke="rgba(148, 163, 184, 0.24)" />
+        <text x="80" y="373" className="ff-accent-green">θ = {angleDeg}°</text>
+        <text x="215" y="373" className="ff-accent-blue">sin θ = {sinT.toFixed(2)}</text>
+        <text x="385" y="373" className="ff-accent-amber">I⊥ = {signed(effI, 1)} A</text>
+        <text x="684" y="373" textAnchor="end" className="ff-accent-amber">
+          F = {signed(forceYN * 1e3, 1)} mN {Math.abs(forceYN) < 1e-5 ? '(zero!)' : forceYN > 0 ? '(↑ out)' : '(↓ in)'}
+        </text>
+      </svg>
+    </div>
   );
 };
 
-interface MotorEffectLoopDiagramProps {
+/** Step 4 clean end-on 2D schematic of the rotating motor loop & lever arm d = w sin δ. */
+const MotorLoopGeometry2D: React.FC<{
+  loopAngleDeg: number;
   currentA: number;
-  fieldT: number;
   sideForceN: number;
   torqueNm: number;
-  loopAngleDeg: number;
-}
-
-const MotorEffectLoopDiagram: React.FC<MotorEffectLoopDiagramProps> = ({
-  currentA,
-  fieldT,
-  sideForceN,
-  torqueNm,
-  loopAngleDeg,
-}) => {
+}> = ({ loopAngleDeg, currentA, sideForceN, torqueNm }) => {
   const positive = currentA >= 0;
-  const leftCurrent = positive ? '+Z ↑' : '−Z ↓';
-  const rightCurrent = positive ? '−Z ↓' : '+Z ↑';
-  const leftForce = positive ? '⊙' : '⊗';
-  const rightForce = positive ? '⊗' : '⊙';
-  const torqueDirection = Math.abs(torqueNm) < 1e-9 ? '0' : torqueNm > 0 ? '+Z' : '−Z';
-  const areaDirection = positive ? '+Y' : '−Y';
-  const projectedWidth = Math.sin((loopAngleDeg * Math.PI) / 180);
-  const projectedLoopTransform = `translate(500 0) scale(${projectedWidth.toFixed(4)} 1) translate(-500 0)`;
+  // At δ = 90° loop lies horizontal (max lever arm); at δ = 0° loop is vertical (zero lever arm)
+  const rotRad = ((loopAngleDeg - 90) * Math.PI) / 180;
+  const cx = 380;
+  const cy = 216;
+  const rPx = 92;
+
+  const lx = cx - Math.cos(rotRad) * rPx;
+  const ly = cy + Math.sin(rotRad) * rPx;
+  const rx = cx + Math.cos(rotRad) * rPx;
+  const ry = cy - Math.sin(rotRad) * rPx;
+
+  const fLen = 46;
+  const leftUp = positive;
+  const leverFraction = Math.abs(Math.sin((loopAngleDeg * Math.PI) / 180));
+  const deadSpot = leverFraction < 0.05;
 
   return (
-    <div className="motor-effect-diagram">
-      <svg viewBox="0 0 1000 680" role="img" aria-label={`Projected top view of a rectangular motor loop at torque angle ${loopAngleDeg} degrees between north and south poles. Two separated feed leads apply voltage to the loop. The active sides carry opposite Z-direction currents and experience opposite Y-direction forces that create torque about the ${torqueDirection} axis.`}>
+    <div className="ff-geom2d-wrap">
+      <svg className="ff-geom2d-svg" viewBox="0 0 760 440" role="img" aria-label={`End-on 2D view of rotating motor loop at ${loopAngleDeg} degrees`}>
         <defs>
-          <marker id="motorEffectFieldArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-            <path d="M0,0 L8,4 L0,8 Z" />
+          <marker id="ffLoopCyan" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#38bdf8" />
           </marker>
-          <marker id="motorEffectCurrentArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-            <path d="M0,0 L8,4 L0,8 Z" />
-          </marker>
-          <marker id="motorEffectTorqueArrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
-            <path d="M0,0 L9,4.5 L0,9 Z" />
+          <marker id="ffLoopAmber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#fbbf24" />
           </marker>
         </defs>
 
-        <g className="motor-effect-pole is-north">
-          <rect x="40" y="126" width="235" height="380" rx="10" />
-          <text x="158" y="335">N</text>
-        </g>
-        <g className="motor-effect-pole is-south">
-          <rect x="725" y="126" width="235" height="380" rx="10" />
-          <text x="842" y="335">S</text>
-        </g>
+        <rect x="34" y="24" width="692" height="392" rx="18" className="ff-geom-domain" />
+        <text x="56" y="50" className="ff-geom-tag">END-ON 2D MOTOR LOOP · OPPOSITE FORCES + LEVER ARM = TORQUE</text>
 
-        <g className="motor-effect-field">
-          {[205, 275, 345, 415].map((y) => (
-            <line key={y} x1="292" y1={y} x2="708" y2={y} markerEnd="url(#motorEffectFieldArrow)" />
-          ))}
-          <text x="500" y="175">B = {fieldT.toFixed(3)} T · N → S (+X)</text>
-        </g>
+        {/* N & S magnet faces */}
+        <rect x="76" y="102" width="76" height="228" rx="8" className="ff-pole-n" />
+        <text x="114" y="226" textAnchor="middle" className="ff-pole-text">N</text>
+        <rect x="608" y="102" width="76" height="228" rx="8" className="ff-pole-s" />
+        <text x="646" y="226" textAnchor="middle" className="ff-pole-text">S</text>
 
-        <text className="motor-effect-plane-label" x="500" y="95">PROJECTED TOP VIEW · δ = {loopAngleDeg}° · REFERENCE AREA A {areaDirection}</text>
-        <g className="motor-effect-loop" transform={projectedLoopTransform}>
-          <path d="M470 555 L470 520 L423 520 Q390 520 390 487 L390 165 Q390 132 423 132 L577 132 Q610 132 610 165 L610 487 Q610 520 577 520 L530 520 L530 555" />
-          <circle cx="390" cy="320" r="33" />
-          <circle cx="610" cy="320" r="33" />
-          <text className="motor-effect-force-glyph" x="390" y="331">{leftForce}</text>
-          <text className="motor-effect-force-glyph" x="610" y="331">{rightForce}</text>
-          <text className="motor-effect-point-label" x="370" y="542">A</text>
-          <text className="motor-effect-point-label" x="370" y="118">B</text>
-          <text className="motor-effect-point-label" x="630" y="118">C</text>
-          <text className="motor-effect-point-label" x="630" y="542">D</text>
-          <g className="motor-effect-voltage-source">
-            <rect x="448" y="556" width="52" height="42" rx="5" className={positive ? 'is-positive' : 'is-negative'} />
-            <rect x="500" y="556" width="52" height="42" rx="5" className={positive ? 'is-negative' : 'is-positive'} />
-            <text x="474" y="584">{positive ? '+V' : '−'}</text>
-            <text x="526" y="584">{positive ? '−' : '+V'}</text>
+        {/* B arrows */}
+        {[148, 216, 284].map((y) => (
+          <line key={y} x1="164" y1={y} x2="594" y2={y} className="ff-b-arrow" opacity="0.45" markerEnd="url(#ffLoopCyan)" />
+        ))}
+
+        {/* Orbit path circle & shaft center */}
+        <circle cx={cx} cy={cy} r={rPx} fill="none" stroke="rgba(148, 163, 184, 0.22)" strokeWidth="1.4" strokeDasharray="5 5" />
+
+        {/* Loop bar connecting active sides */}
+        <line x1={lx} y1={ly} x2={rx} y2={ry} stroke="#94a3b8" strokeWidth="6" strokeLinecap="round" />
+        <circle cx={cx} cy={cy} r="6.5" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2.4" />
+
+        {/* Horizontal lever arm d = w·sin δ cleanly below force arrows */}
+        {!deadSpot ? (
+          <>
+            <line x1={lx} y1={356} x2={rx} y2={356} stroke="#38bdf8" strokeWidth="2" strokeDasharray="4 4" />
+            <line x1={lx} y1={ly} x2={lx} y2={360} stroke="rgba(56, 189, 248, 0.3)" strokeWidth="1.2" strokeDasharray="3 3" />
+            <line x1={rx} y1={ry} x2={rx} y2={360} stroke="rgba(56, 189, 248, 0.3)" strokeWidth="1.2" strokeDasharray="3 3" />
+            <text x={cx} y="376" textAnchor="middle" className="ff-accent-blue">
+              Lever arm d = w·sin δ = {(leverFraction * 100).toFixed(0)}% of max
+            </text>
+          </>
+        ) : (
+          <text x={cx} y="376" textAnchor="middle" className="ff-accent-red">
+            Dead spot (δ = {loopAngleDeg}°): lever arm d = 0 → forces pull directly apart, τ = 0
+          </text>
+        )}
+
+        {/* Opposite vertical force arrows on the two active sides */}
+        <line
+          x1={lx}
+          y1={leftUp ? ly - 22 : ly + 22}
+          x2={lx}
+          y2={leftUp ? ly - 22 - fLen : ly + 22 + fLen}
+          stroke="#fbbf24"
+          strokeWidth="3.6"
+          markerEnd="url(#ffLoopAmber)"
+        />
+        <line
+          x1={rx}
+          y1={leftUp ? ry + 22 : ry - 22}
+          x2={rx}
+          y2={leftUp ? ry + 22 + fLen : ry - 22 - fLen}
+          stroke="#fbbf24"
+          strokeWidth="3.6"
+          markerEnd="url(#ffLoopAmber)"
+        />
+
+        {/* Left active conductor */}
+        <circle cx={lx} cy={ly} r="18" fill="#b45309" stroke="#fde68a" strokeWidth="2.4" />
+        {positive ? (
+          <circle cx={lx} cy={ly} r="4.8" fill="#fffbeb" />
+        ) : (
+          <g stroke="#fffbeb" strokeWidth="2.4" strokeLinecap="round">
+            <line x1={lx - 6} y1={ly - 6} x2={lx + 6} y2={ly + 6} />
+            <line x1={lx + 6} y1={ly - 6} x2={lx - 6} y2={ly + 6} />
           </g>
-        </g>
+        )}
 
-        <g className={`motor-effect-current ${positive ? 'is-positive' : 'is-negative'}`} transform={projectedLoopTransform}>
-          <line x1="355" y1={positive ? 420 : 220} x2="355" y2={positive ? 220 : 420} markerEnd="url(#motorEffectCurrentArrow)" />
-          <line x1="645" y1={positive ? 220 : 420} x2="645" y2={positive ? 420 : 220} markerEnd="url(#motorEffectCurrentArrow)" />
-          <text x="332" y="320">I {leftCurrent}</text>
-          <text x="668" y="320">I {rightCurrent}</text>
-        </g>
+        {/* Right active conductor */}
+        <circle cx={rx} cy={ry} r="18" fill="#b45309" stroke="#fde68a" strokeWidth="2.4" />
+        {!positive ? (
+          <circle cx={rx} cy={ry} r="4.8" fill="#fffbeb" />
+        ) : (
+          <g stroke="#fffbeb" strokeWidth="2.4" strokeLinecap="round">
+            <line x1={rx - 6} y1={ry - 6} x2={rx + 6} y2={ry + 6} />
+            <line x1={rx + 6} y1={ry - 6} x2={rx - 6} y2={ry + 6} />
+          </g>
+        )}
 
-        <g className="motor-effect-force-labels">
-          <text x="300" y="625">F<tspan baselineShift="sub">AB</tspan> {leftForce} {(sideForceN * 1e3).toFixed(1)} mN · {positive ? 'UP +Y' : 'DOWN −Y'}</text>
-          <text x="700" y="625">F<tspan baselineShift="sub">CD</tspan> {rightForce} {(sideForceN * 1e3).toFixed(1)} mN · {positive ? 'DOWN −Y' : 'UP +Y'}</text>
-        </g>
-
-        {Math.abs(torqueNm) >= 1e-9 ? (
-          <path
-            className={`motor-effect-torque-arrow ${torqueNm < 0 ? 'is-negative-z' : 'is-positive-z'}`}
-            d={torqueNm < 0 ? 'M428 350 C455 305 545 305 572 350' : 'M572 350 C545 395 455 395 428 350'}
-            markerEnd="url(#motorEffectTorqueArrow)"
-          />
-        ) : null}
-        <text className="motor-effect-torque-label" x="500" y="662">NET FORCE ≈ 0 · TORQUE ABOUT {torqueDirection} = {(torqueNm * 1e3).toFixed(2)} mN·m</text>
+        {/* Bottom summary strip */}
+        <text x="380" y="404" textAnchor="middle" className="ff-foot">
+          Side force F = ±{(sideForceN * 1e3).toFixed(1)} mN (net push = 0) · Torque τ = {signed(torqueNm * 1e3, 2)} mN·m
+        </text>
       </svg>
-      <div className="motor-effect-diagram-key">
-        <span><b>⊙</b> force up (+Y, above loop plane)</span>
-        <span><b>⊗</b> force down (−Y, below loop plane)</span>
-        <span>Voltage is applied across two separated feed leads.</span>
-        <span>AB and CD are the active sides; BC and DA close the circuit.</span>
-      </div>
     </div>
   );
 };
 
-interface MotorTorqueAnglePlotProps {
-  sampledAnglesDeg: number[];
-  activeAngleDeg: number;
-  torqueMaxNm: number;
-  currentA: number;
-  onSelect: (angleDeg: number) => void;
-}
-
-const MotorTorqueAnglePlot: React.FC<MotorTorqueAnglePlotProps> = ({
-  sampledAnglesDeg,
-  activeAngleDeg,
-  torqueMaxNm,
-  currentA,
-  onSelect,
-}) => {
-  // Drawn at the width of the Inspect card, so the axis text stays readable.
-  const width = 360;
-  const height = 230;
-  const margin = { top: 20, right: 20, bottom: 48, left: 56 };
-  const plotWidth = width - margin.left - margin.right;
-  const plotHeight = height - margin.top - margin.bottom;
-  const directionSign = currentA >= 0 ? -1 : 1;
-  const peakMN = Math.max(torqueMaxNm * 1e3, 0.01);
-  const torqueAt = (angleDeg: number) => directionSign * peakMN * Math.sin((angleDeg * Math.PI) / 180);
-  const xFor = (angleDeg: number) => margin.left + (angleDeg / 360) * plotWidth;
-  const yFor = (torqueMN: number) => margin.top + ((peakMN - torqueMN) / (2 * peakMN)) * plotHeight;
-  const curve = Array.from({ length: 73 }, (_, index) => index * 5)
-    .map((angleDeg) => `${xFor(angleDeg)},${yFor(torqueAt(angleDeg))}`)
-    .join(' ');
-  const xTicks = [0, 90, 180, 270, 360];
-  const yTicks = [-peakMN, 0, peakMN];
-  const activeTorqueMN = torqueAt(activeAngleDeg);
-
-  return (
-    <section className="motor-torque-plot-card" aria-label="Loop torque versus loop angle">
-      <header>
-        <div>
-          <p className="learning-kicker">Torque vs loop angle · from the solved side force</p>
-          <h3>One turn reveals the complete torque cycle.</h3>
-        </div>
-        <span>{sampledAnglesDeg.length} angles</span>
-      </header>
-      <svg className="motor-torque-plot" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Signed loop torque versus angle. The active point is ${activeAngleDeg} degrees and ${activeTorqueMN.toFixed(2)} millinewton meters.`}>
-        {xTicks.map((tick) => (
-          <g key={`x-${tick}`}>
-            <line className="motor-torque-grid" x1={xFor(tick)} y1={margin.top} x2={xFor(tick)} y2={margin.top + plotHeight} />
-            <text className="motor-torque-tick" x={xFor(tick)} y={margin.top + plotHeight + 16} textAnchor="middle">{tick}°</text>
-          </g>
-        ))}
-        {yTicks.map((tick) => (
-          <g key={`y-${tick}`}>
-            <line className={`motor-torque-grid${Math.abs(tick) < 1e-6 ? ' is-zero' : ''}`} x1={margin.left} y1={yFor(tick)} x2={margin.left + plotWidth} y2={yFor(tick)} />
-            <text className="motor-torque-tick" x={margin.left - 8} y={yFor(tick) + 4} textAnchor="end">{tick.toFixed(2)}</text>
-          </g>
-        ))}
-        <polyline className="motor-torque-curve" points={curve} />
-        {sampledAnglesDeg.map((angleDeg) => {
-          const active = Math.abs(angleDeg - activeAngleDeg) < 0.1;
-          return (
-            <circle
-              key={angleDeg}
-              className={`motor-torque-point${active ? ' is-active' : ''}`}
-              cx={xFor(angleDeg)}
-              cy={yFor(torqueAt(angleDeg))}
-              r={active ? 7 : 4.5}
-              role="button"
-              tabIndex={0}
-              aria-label={`Select ${angleDeg} degrees, torque ${torqueAt(angleDeg).toFixed(2)} millinewton meters`}
-              onClick={() => onSelect(angleDeg)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') onSelect(angleDeg);
-              }}
-            />
-          );
-        })}
-        <line className="motor-torque-active-guide" x1={xFor(activeAngleDeg)} y1={yFor(0)} x2={xFor(activeAngleDeg)} y2={yFor(activeTorqueMN)} />
-        <text className="motor-torque-axis-label" x={margin.left + plotWidth / 2} y={height - 8} textAnchor="middle">Loop angle δ</text>
-        <text className="motor-torque-axis-label" transform={`translate(12 ${margin.top + plotHeight / 2}) rotate(-90)`} textAnchor="middle">Torque τ (mN·m)</text>
-      </svg>
-      <div className="motor-torque-plot-readout">
-        <span>δ <b>{activeAngleDeg}°</b></span>
-        <span>sin δ <b>{Math.sin((activeAngleDeg * Math.PI) / 180).toFixed(3)}</b></span>
-        <span>τ <b>{signed(activeTorqueMN, 2)} mN·m</b></span>
-      </div>
-      <p>Zero at alignment, maximum a quarter-turn away, then equal negative torque over the second half-cycle.</p>
-    </section>
-  );
-};
-
-interface ForcePlotProps {
+/** Step 2 Right-Panel Plot: Signed FEA Force Fy vs Current I compared to F = B·I·L. */
+const ForceVsCurrentPlot: React.FC<{
   runs: ForceRun[];
   activeCurrentA: number | null;
+  meanBxT: number;
   onSelect: (currentA: number) => void;
-}
+}> = ({ runs, activeCurrentA, meanBxT, onSelect }) => {
+  const sorted = [...runs].sort((a, b) => a.currentA - b.currentA);
+  const width = 340;
+  const height = 204;
+  const margin = { top: 18, right: 16, bottom: 38, left: 48 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
 
-interface ForceAnglePlotProps {
-  activeAngleDeg: number;
-  runs: ForceAngleRun[];
-  forceAt90N: number;
-  bilForceAt90N: number;
-  onSelect: (angleDeg: number) => void;
-}
+  const bilMaxMn = Math.max(20, Math.abs(meanBxT * 16 * TEACHING_DEPTH_M * 1e3));
+  const dataMaxMn = Math.max(...sorted.map((r) => Math.abs(r.forceYN * 1e3)), bilMaxMn);
+  const yMax = Math.ceil((dataMaxMn * 1.15) / 10) * 10;
+  const yMin = -yMax;
+  const xMin = -16;
+  const xMax = 16;
+  const xFor = (i: number) => margin.left + ((i - xMin) / (xMax - xMin)) * plotW;
+  const yFor = (mn: number) => margin.top + plotH - ((mn - yMin) / (yMax - yMin)) * plotH;
 
-const ForceAnglePlot: React.FC<ForceAnglePlotProps> = ({
-  activeAngleDeg,
-  runs,
-  forceAt90N,
-  bilForceAt90N,
-  onSelect,
-}) => {
-  const sortedRuns = [...runs].sort((left, right) => left.angleDeg - right.angleDeg);
-  // Drawn at the width of the Inspect card, so the axis text stays readable.
-  const width = 360;
-  const height = 270;
-  const margin = { top: 28, right: 26, bottom: 50, left: 52 };
-  const plotWidth = width - margin.left - margin.right;
-  const plotHeight = height - margin.top - margin.bottom;
-  const forceMaxMN = Math.max(
-    Math.abs(forceAt90N),
-    Math.abs(bilForceAt90N),
-    ...sortedRuns.map((item) => Math.abs(item.run.forceYN)),
-  ) * 1e3;
-  const yMax = Math.max(1, forceMaxMN * 1.15);
-  const xTicks = [0, 60, 120, 180, 240, 300, 360];
-  const yTicks = [-yMax, -yMax / 2, 0, yMax / 2, yMax];
-  const xFor = (angleDeg: number) => margin.left + (angleDeg / 360) * plotWidth;
-  const yFor = (forceMN: number) => (
-    margin.top + plotHeight - ((forceMN + yMax) / (2 * yMax)) * plotHeight
-  );
-  const forceAt = (force90N: number, angleDeg: number) => (
-    force90N * Math.sin((angleDeg * Math.PI) / 180)
-  );
-  const bilPoints = Array.from({ length: 145 }, (_, index) => index * 2.5)
-    .map((angleDeg) => `${xFor(angleDeg)},${yFor(forceAt(bilForceAt90N, angleDeg) * 1e3)}`)
-    .join(' ');
-  const femCalibratedPoints = Array.from({ length: 361 }, (_, angleDeg) => angleDeg)
-    .map((angleDeg) => `${xFor(angleDeg)},${yFor(forceAt(forceAt90N, angleDeg) * 1e3)}`)
-    .join(' ');
-  const activeRun = sortedRuns.find((item) => Math.abs(item.angleDeg - activeAngleDeg) < 0.01) ?? null;
-  const activeForceMN = (activeRun?.run.forceYN ?? forceAt(forceAt90N, activeAngleDeg)) * 1e3;
-  const activeBilMN = forceAt(bilForceAt90N, activeAngleDeg) * 1e3;
-  const rawSinTheta = Math.sin((activeAngleDeg * Math.PI) / 180);
-  const sinTheta = Math.abs(rawSinTheta) < 1e-9 ? 0 : rawSinTheta;
+  const modelPts = `${xFor(-16).toFixed(1)},${yFor(-meanBxT * 16 * TEACHING_DEPTH_M * 1e3).toFixed(1)} ${xFor(16).toFixed(1)},${yFor(meanBxT * 16 * TEACHING_DEPTH_M * 1e3).toFixed(1)}`;
+  const femPts = sorted.map((r) => `${xFor(r.currentA).toFixed(1)},${yFor(r.forceYN * 1e3).toFixed(1)}`).join(' ');
+  const activeRun = sorted.find((r) => activeCurrentA !== null && Math.abs(r.currentA - activeCurrentA) < 0.05) ?? null;
 
   return (
-    <div className="field-force-angle-plot-wrap">
-      <div className="field-force-plot-legend">
-        <span className="is-fem-curve">Solved 90° force × sin θ</span>
-        <span className="is-checkpoint">{FORCE_ANGLE_SWEEP_DEGREES.length} solved points</span>
-        <span className="is-model">BIL estimate</span>
+    <div className="ff-plot-wrap">
+      <div className="ff-plot-legend">
+        <span className="is-fem">2D FEA (J × B)</span>
+        <span className="is-model">F = B·I·L</span>
       </div>
-      <svg
-        className="field-force-angle-plot"
-        viewBox={`0 0 ${width} ${height}`}
-        role="img"
-        aria-label={`Force on the wire versus the angle between current and field, over a full 360 degree turn, with ${sortedRuns.length} solved points. The selected angle is ${activeAngleDeg} degrees and its ${activeRun ? 'solved' : 'scaled'} force is ${activeForceMN.toFixed(1)} millinewtons.`}
-      >
-        <g className="field-force-plot-grid">
-          {yTicks.map((tick) => <line key={`y-${tick}`} x1={margin.left} y1={yFor(tick)} x2={width - margin.right} y2={yFor(tick)} />)}
-          {xTicks.map((tick) => <line key={`x-${tick}`} x1={xFor(tick)} y1={margin.top} x2={xFor(tick)} y2={height - margin.bottom} />)}
+      <svg className="ff-plot" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Signed conductor force versus current">
+        <g className="ff-plot-grid">
+          {[-yMax, -yMax / 2, 0, yMax / 2, yMax].map((t) => (
+            <line key={`y-${t}`} x1={margin.left} y1={yFor(t)} x2={width - margin.right} y2={yFor(t)} />
+          ))}
+          {[-16, -8, 0, 8, 16].map((t) => (
+            <line key={`x-${t}`} x1={xFor(t)} y1={margin.top} x2={xFor(t)} y2={height - margin.bottom} />
+          ))}
         </g>
-        <g className="field-force-plot-axes">
-          <line x1={margin.left} y1={margin.top} x2={margin.left} y2={height - margin.bottom} />
+        <g className="ff-plot-axes">
+          <line x1={xFor(0)} y1={margin.top} x2={xFor(0)} y2={height - margin.bottom} />
           <line x1={margin.left} y1={yFor(0)} x2={width - margin.right} y2={yFor(0)} />
         </g>
-        <g className="field-force-plot-ticks">
-          {yTicks.map((tick) => <text key={`yt-${tick}`} x={margin.left - 8} y={yFor(tick) + 4} textAnchor="end">{tick.toFixed(0)}</text>)}
-          {xTicks.map((tick) => <text key={`xt-${tick}`} x={xFor(tick)} y={height - margin.bottom + 20} textAnchor="middle">{tick}°</text>)}
+        <g className="ff-plot-ticks">
+          {[-yMax, 0, yMax].map((t) => (
+            <text key={`yt-${t}`} x={margin.left - 8} y={yFor(t) + 3.5} textAnchor="end">{t.toFixed(0)}</text>
+          ))}
+          {[-16, -8, 0, 8, 16].map((t) => (
+            <text key={`xt-${t}`} x={xFor(t)} y={height - margin.bottom + 15} textAnchor="middle">{t}</text>
+          ))}
         </g>
-        <text className="field-force-axis-title" x="12" y={margin.top + plotHeight / 2} transform={`rotate(-90 12 ${margin.top + plotHeight / 2})`} textAnchor="middle">Force on the wire (mN)</text>
-        <text className="field-force-axis-title" x={margin.left + plotWidth / 2} y={height - 8} textAnchor="middle">Angle θ between current and field</text>
-        <polyline className="field-force-model-line" points={bilPoints} />
-        <polyline className="field-force-angle-fem-curve" points={femCalibratedPoints} />
-        <g className="field-force-points field-force-angle-points">
-          {sortedRuns.map((item) => {
-            const active = Math.abs(item.angleDeg - activeAngleDeg) < 0.01;
-            const x = xFor(item.angleDeg);
-            const y = yFor(item.run.forceYN * 1e3);
+        <text className="ff-plot-axis-title" x={12} y={margin.top + plotH / 2} transform={`rotate(-90 12 ${margin.top + plotH / 2})`} textAnchor="middle">
+          Force Fᵧ (mN)
+        </text>
+        <text className="ff-plot-axis-title" x={margin.left + plotW / 2} y={height - 6} textAnchor="middle">
+          Current I (A)
+        </text>
+        <polyline className="ff-plot-line is-model" points={modelPts} />
+        {sorted.length > 1 ? <polyline className="ff-plot-line is-fem" points={femPts} /> : null}
+        <g className="ff-plot-points">
+          {sorted.map((r) => {
+            const active = activeCurrentA !== null && Math.abs(r.currentA - activeCurrentA) < 0.05;
+            const x = xFor(r.currentA);
+            const y = yFor(r.forceYN * 1e3);
             return (
               <g
-                key={item.angleDeg}
+                key={r.currentA}
                 className={active ? 'is-active' : ''}
                 role="button"
                 tabIndex={0}
-                aria-label={`Select the solved ${item.angleDeg} degree point, force ${(item.run.forceYN * 1e3).toFixed(1)} millinewtons`}
-                onClick={() => onSelect(item.angleDeg)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') onSelect(item.angleDeg);
-                }}
+                aria-label={`${r.currentA} A, ${(r.forceYN * 1e3).toFixed(1)} mN`}
+                onClick={() => onSelect(r.currentA)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(r.currentA); } }}
               >
-                <circle className="field-force-point-hit" cx={x} cy={y} r="18" />
-                <circle className="field-force-point-dot" cx={x} cy={y} r={active ? 7 : 5} />
-                {/* Only the two peaks are labelled; more would overlap at this width. */}
-                {(active || item.angleDeg % 180 === 90) ? (
-                  <text
-                    x={x}
-                    y={y - 13}
-                    textAnchor="middle"
-                  >
-                    {signed(item.run.forceYN * 1e3)} mN
-                  </text>
-                ) : null}
-              </g>
-            );
-          })}
-        </g>
-        <line className="field-force-angle-active-guide" x1={xFor(activeAngleDeg)} y1={yFor(0)} x2={xFor(activeAngleDeg)} y2={yFor(activeForceMN)} />
-        {!activeRun ? <circle className="field-force-angle-active-point is-projected" cx={xFor(activeAngleDeg)} cy={yFor(activeForceMN)} r="7" /> : null}
-      </svg>
-      <div className="field-force-angle-plot-readout">
-        <span>θ <b>{activeAngleDeg}°</b></span>
-        <span>sin θ <b>{sinTheta.toFixed(3)}</b></span>
-        <span>{activeRun ? 'Solved force' : 'Scaled from 90°'} <b>{activeForceMN.toFixed(1)} mN</b></span>
-        <span>BIL estimate <b>{activeBilMN.toFixed(1)} mN</b></span>
-      </div>
-    </div>
-  );
-};
-
-const ForcePlot: React.FC<ForcePlotProps> = ({ runs, activeCurrentA, onSelect }) => {
-  const sortedRuns = [...runs].sort((left, right) => left.currentA - right.currentA);
-  // Drawn at the width of the Inspect card, so the axis text stays readable.
-  const width = 360;
-  const height = 250;
-  const margin = { top: 28, right: 30, bottom: 50, left: 52 };
-  const plotWidth = width - margin.left - margin.right;
-  const plotHeight = height - margin.top - margin.bottom;
-  const xMin = -16;
-  const xMax = 16;
-  const referenceBxT = sortedRuns[0]?.meanBxT ?? 0.239;
-  const modelForceMN = (currentA: number) => referenceBxT * currentA * TEACHING_DEPTH_M * 1e3;
-  const yMax = Math.max(45, ...sortedRuns.map((run) => Math.abs(run.forceYN * 1e3) * 1.18));
-  const xTicks = [-16, -8, 0, 8, 16];
-  const yTicks = [-yMax, -yMax / 2, 0, yMax / 2, yMax];
-  const xFor = (currentA: number) => margin.left + ((currentA - xMin) / (xMax - xMin)) * plotWidth;
-  const yFor = (forceMN: number) => margin.top + plotHeight - ((forceMN + yMax) / (2 * yMax)) * plotHeight;
-  const modelPoints = Array.from({ length: 33 }, (_, index) => xMin + index)
-    .map((currentA) => `${xFor(currentA)},${yFor(modelForceMN(currentA))}`).join(' ');
-  const femPoints = sortedRuns.map((run) => `${xFor(run.currentA)},${yFor(run.forceYN * 1e3)}`).join(' ');
-  const activeRun = sortedRuns.find((run) => activeCurrentA !== null && Math.abs(run.currentA - activeCurrentA) < 0.01) ?? null;
-  const deltaPct = activeRun && activeRun.forceBilN !== 0
-    ? ((activeRun.forceYN - activeRun.forceBilN) / activeRun.forceBilN) * 100
-    : 0;
-
-  return (
-    <div className="field-force-plot-wrap">
-      <div className="field-force-plot-legend"><span className="is-fem">Solved force (FEM)</span><span className="is-model">BIL estimate · θ = 90°</span></div>
-      <svg className="field-force-plot" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Force on the wire versus current">
-        <g className="field-force-plot-grid">
-          {yTicks.map((tick) => <line key={`y-${tick}`} x1={margin.left} y1={yFor(tick)} x2={width - margin.right} y2={yFor(tick)} />)}
-          {xTicks.map((tick) => <line key={`x-${tick}`} x1={xFor(tick)} y1={margin.top} x2={xFor(tick)} y2={height - margin.bottom} />)}
-        </g>
-        <g className="field-force-plot-axes"><line x1={margin.left} y1={margin.top} x2={margin.left} y2={height - margin.bottom} /><line x1={margin.left} y1={yFor(0)} x2={width - margin.right} y2={yFor(0)} /></g>
-        <g className="field-force-plot-ticks">
-          {yTicks.map((tick) => <text key={`yt-${tick}`} x={margin.left - 8} y={yFor(tick) + 4} textAnchor="end">{tick.toFixed(0)}</text>)}
-          {xTicks.map((tick) => <text key={`xt-${tick}`} x={xFor(tick)} y={height - margin.bottom + 20} textAnchor="middle">{tick}</text>)}
-        </g>
-        <text className="field-force-axis-title" x="12" y={margin.top + plotHeight / 2} transform={`rotate(-90 12 ${margin.top + plotHeight / 2})`} textAnchor="middle">Force on the wire (mN)</text>
-        <text className="field-force-axis-title" x={margin.left + plotWidth / 2} y={height - 8} textAnchor="middle">Current I (A)</text>
-        <polyline className="field-force-model-line" points={modelPoints} />
-        {sortedRuns.length > 1 ? <polyline className="field-force-fem-line" points={femPoints} /> : null}
-        <g className="field-force-points">
-          {sortedRuns.map((run) => {
-            const active = activeCurrentA !== null && Math.abs(run.currentA - activeCurrentA) < 0.01;
-            const x = xFor(run.currentA);
-            const y = yFor(run.forceYN * 1e3);
-            return (
-              <g key={run.currentA} className={active ? 'is-active' : ''} role="button" tabIndex={0} onClick={() => onSelect(run.currentA)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') onSelect(run.currentA); }}>
-                <circle className="field-force-point-hit" cx={x} cy={y} r="18" />
-                <circle className="field-force-point-dot" cx={x} cy={y} r={active ? 7 : 5} />
-                <text x={x} y={y - 13} textAnchor="middle">{signed(run.forceYN * 1e3)} mN</text>
+                <circle className="ff-plot-hit" cx={x} cy={y} r="14" />
+                <circle className="ff-plot-dot" cx={x} cy={y} r={active ? 6.2 : 4.5} />
               </g>
             );
           })}
         </g>
       </svg>
       {activeRun ? (
-        <div className="field-force-plot-comparison">
+        <div className="ff-plot-note">
           <span>I = {signed(activeRun.currentA, 0)} A</span>
-          <strong>Solved force {signed(activeRun.forceYN * 1e3)} mN</strong>
-          <strong>BIL estimate {signed(activeRun.forceBilN * 1e3)} mN</strong>
-          <em>solved vs BIL estimate: {signed(deltaPct, 2)}%</em>
+          <span className="is-amber">FEA {signed(activeRun.forceYN * 1e3, 1)} mN</span>
+          <span className="is-blue">BIL {signed(activeRun.forceBilN * 1e3, 1)} mN</span>
         </div>
       ) : null}
+    </div>
+  );
+};
+
+/** Step 3 Right-Panel Plot: Force vs Angle θ (BIL sin θ curve + FEA checkpoints). */
+const ForceVsAnglePlot: React.FC<{
+  runs: AngleRun[];
+  activeAngleDeg: number;
+  peakForceMn: number;
+  onSelect: (angleDeg: number) => void;
+}> = ({ runs, activeAngleDeg, peakForceMn, onSelect }) => {
+  const width = 340;
+  const height = 204;
+  const margin = { top: 18, right: 16, bottom: 38, left: 48 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+  const yMax = Math.max(20, Math.ceil((Math.abs(peakForceMn) * 1.18) / 10) * 10);
+  const xFor = (deg: number) => margin.left + (deg / 360) * plotW;
+  const yFor = (mn: number) => margin.top + plotH - ((mn + yMax) / (2 * yMax)) * plotH;
+
+  const sinePts = Array.from({ length: 73 }, (_, i) => {
+    const deg = i * 5;
+    const mn = peakForceMn * Math.sin((deg * Math.PI) / 180);
+    return `${xFor(deg).toFixed(1)},${yFor(mn).toFixed(1)}`;
+  }).join(' ');
+  const activeY = peakForceMn * Math.sin((activeAngleDeg * Math.PI) / 180);
+
+  return (
+    <div className="ff-plot-wrap">
+      <div className="ff-plot-legend">
+        <span className="is-model">F = B·I·L·sin θ</span>
+        <span className="is-fem">FEA checkpoints</span>
+      </div>
+      <svg className="ff-plot" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Wire force versus angle theta">
+        <g className="ff-plot-grid">
+          {[-yMax, 0, yMax].map((t) => (
+            <line key={`y-${t}`} x1={margin.left} y1={yFor(t)} x2={width - margin.right} y2={yFor(t)} />
+          ))}
+          {[0, 90, 180, 270, 360].map((t) => (
+            <line key={`x-${t}`} x1={xFor(t)} y1={margin.top} x2={xFor(t)} y2={height - margin.bottom} />
+          ))}
+        </g>
+        <g className="ff-plot-axes">
+          <line x1={margin.left} y1={margin.top} x2={margin.left} y2={height - margin.bottom} />
+          <line x1={margin.left} y1={yFor(0)} x2={width - margin.right} y2={yFor(0)} />
+        </g>
+        <g className="ff-plot-ticks">
+          {[-yMax, 0, yMax].map((t) => (
+            <text key={`yt-${t}`} x={margin.left - 8} y={yFor(t) + 3.5} textAnchor="end">{t.toFixed(0)}</text>
+          ))}
+          {[0, 90, 180, 270, 360].map((t) => (
+            <text key={`xt-${t}`} x={xFor(t)} y={height - margin.bottom + 15} textAnchor="middle">{t}°</text>
+          ))}
+        </g>
+        <text className="ff-plot-axis-title" x={12} y={margin.top + plotH / 2} transform={`rotate(-90 12 ${margin.top + plotH / 2})`} textAnchor="middle">
+          Force Fᵧ (mN)
+        </text>
+        <text className="ff-plot-axis-title" x={margin.left + plotW / 2} y={height - 6} textAnchor="middle">
+          Angle θ between I and B
+        </text>
+        <polyline className="ff-plot-line is-model" points={sinePts} />
+        {/* Current cursor vertical marker */}
+        <line x1={xFor(activeAngleDeg)} y1={margin.top} x2={xFor(activeAngleDeg)} y2={height - margin.bottom} stroke="rgba(251, 191, 36, 0.35)" strokeWidth="1.2" strokeDasharray="3 3" />
+        <circle cx={xFor(activeAngleDeg)} cy={yFor(activeY)} r="6" fill="none" stroke="#38bdf8" strokeWidth="2" />
+        <g className="ff-plot-points">
+          {runs.map((r) => {
+            const active = Math.abs(r.angleDeg - activeAngleDeg) < 0.5;
+            const x = xFor(r.angleDeg);
+            const y = yFor(r.forceYN * 1e3);
+            return (
+              <g
+                key={r.angleDeg}
+                className={active ? 'is-active' : ''}
+                role="button"
+                tabIndex={0}
+                aria-label={`θ = ${r.angleDeg}°, ${(r.forceYN * 1e3).toFixed(1)} mN`}
+                onClick={() => onSelect(r.angleDeg)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(r.angleDeg); } }}
+              >
+                <circle className="ff-plot-hit" cx={x} cy={y} r="13" />
+                <circle className="ff-plot-dot" cx={x} cy={y} r={active ? 6.2 : 4.5} />
+              </g>
+            );
+          })}
+        </g>
+      </svg>
+    </div>
+  );
+};
+
+/** Step 4 Right-Panel Plot: Torque τ vs Loop Angle δ with real 2-conductor FEA checkpoints. */
+const TorqueVsAnglePlot: React.FC<{
+  activeAngleDeg: number;
+  activeTorqueMnm: number;
+  torqueMaxMnm: number;
+  currentSign: number;
+  feaPoints: ReadonlyArray<{ angleDeg: number; torqueMnm: number }>;
+  onSelect: (angleDeg: number) => void;
+}> = ({ activeAngleDeg, activeTorqueMnm, torqueMaxMnm, currentSign, feaPoints, onSelect }) => {
+  const width = 340;
+  const height = 204;
+  const margin = { top: 18, right: 16, bottom: 38, left: 48 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+  const maxVal = Math.max(Math.abs(torqueMaxMnm), ...feaPoints.map((p) => Math.abs(p.torqueMnm)), 0.12);
+  const yMax = Math.max(0.2, Math.ceil((maxVal * 1.25) * 10) / 10);
+  const xFor = (deg: number) => margin.left + (deg / 360) * plotW;
+  const yFor = (val: number) => margin.top + plotH - ((val + yMax) / (2 * yMax)) * plotH;
+
+  // True right-hand-rule Z-torque: +I on left & -I on right gives CW (-Z) torque for 0° < δ < 180°
+  const torqueAt = (deg: number) => -currentSign * torqueMaxMnm * Math.sin((deg * Math.PI) / 180);
+  const pts = Array.from({ length: 73 }, (_, i) => {
+    const deg = i * 5;
+    return `${xFor(deg).toFixed(1)},${yFor(torqueAt(deg)).toFixed(1)}`;
+  }).join(' ');
+
+  return (
+    <div className="ff-plot-wrap">
+      <div className="ff-plot-legend">
+        <span className="is-emerald">−2·r·F·sin δ model</span>
+        <span className="is-fem">2-wire FEA τ</span>
+      </div>
+      <svg className="ff-plot" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Loop torque versus rotation angle delta">
+        <g className="ff-plot-grid">
+          {[-yMax, 0, yMax].map((t) => (
+            <line key={`y-${t}`} x1={margin.left} y1={yFor(t)} x2={width - margin.right} y2={yFor(t)} />
+          ))}
+          {[0, 90, 180, 270, 360].map((t) => (
+            <line key={`x-${t}`} x1={xFor(t)} y1={margin.top} x2={xFor(t)} y2={height - margin.bottom} />
+          ))}
+        </g>
+        <g className="ff-plot-axes">
+          <line x1={margin.left} y1={margin.top} x2={margin.left} y2={height - margin.bottom} />
+          <line x1={margin.left} y1={yFor(0)} x2={width - margin.right} y2={yFor(0)} />
+        </g>
+        <g className="ff-plot-ticks">
+          {[-yMax, 0, yMax].map((t) => (
+            <text key={`yt-${t}`} x={margin.left - 8} y={yFor(t) + 3.5} textAnchor="end">{t.toFixed(1)}</text>
+          ))}
+          {[0, 90, 180, 270, 360].map((t) => (
+            <text key={`xt-${t}`} x={xFor(t)} y={height - margin.bottom + 15} textAnchor="middle">{t}°</text>
+          ))}
+        </g>
+        <text className="ff-plot-axis-title" x={12} y={margin.top + plotH / 2} transform={`rotate(-90 12 ${margin.top + plotH / 2})`} textAnchor="middle">
+          Torque τ (mN·m)
+        </text>
+        <text className="ff-plot-axis-title" x={margin.left + plotW / 2} y={height - 6} textAnchor="middle">
+          Loop angle δ
+        </text>
+        <polyline className="ff-plot-line is-emerald" points={pts} />
+        <g className="ff-plot-points">
+          {feaPoints.map((pt) => {
+            const active = Math.abs(pt.angleDeg - activeAngleDeg) < 2;
+            return (
+              <g
+                key={pt.angleDeg}
+                className={active ? 'is-active' : ''}
+                role="button"
+                tabIndex={0}
+                aria-label={`FEA δ = ${pt.angleDeg}°, ${pt.torqueMnm.toFixed(2)} mN·m`}
+                onClick={() => onSelect(pt.angleDeg)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(pt.angleDeg); } }}
+              >
+                <circle className="ff-plot-hit" cx={xFor(pt.angleDeg)} cy={yFor(pt.torqueMnm)} r="12" />
+                <circle className="ff-plot-dot" cx={xFor(pt.angleDeg)} cy={yFor(pt.torqueMnm)} r={active ? 6 : 4.2} />
+              </g>
+            );
+          })}
+        </g>
+        <circle cx={xFor(activeAngleDeg)} cy={yFor(activeTorqueMnm)} r="6.2" fill="#fef3c7" stroke="#f59e0b" strokeWidth="2.4" />
+      </svg>
     </div>
   );
 };
@@ -874,905 +867,502 @@ const ForcePlot: React.FC<ForcePlotProps> = ({ runs, activeCurrentA, onSelect })
 export const LearningLessonFiveFieldForce: React.FC<LearningLessonFiveFieldForceProps> = ({
   onBackToCatalog,
   onBackHome,
-  stage = 'design',
+  stage,
   onStageChange,
   onHeaderProgressChange,
 }) => {
-  const lessonStage: 'design' | 'solve' = stage === 'design' ? 'design' : 'solve';
-  const [prediction, setPrediction] = useLessonSessionState<Prediction | null>(
-    LESSON_ID, 'prediction', null, oneOf<Prediction>(['up', 'down', 'none']),
+  const [stepId, setStepId] = useLessonSessionState<LessonFourStepId>(
+    LESSON_ID,
+    'step',
+    'predict',
+    oneOf<LessonFourStepId>(STEP_ORDER),
   );
-  // The wire solves done so far as [current, pole gap] (newest first). The
-  // fields are not stored; they are solved again when the lesson is reopened.
-  const [solvedRunKeys, setSolvedRunKeys] = useLessonSessionState<Array<[number, number]>>(
-    LESSON_ID, 'solvedRuns', [],
-    (value) => Array.isArray(value) && value.length <= 12 && value.every((item) => (
-      Array.isArray(item) && item.length === 2
-      && typeof item[0] === 'number' && Math.abs(item[0]) <= 16
-      && typeof item[1] === 'number' && item[1] >= 2 && item[1] <= 16
-    )),
+  const [dirPrediction, setDirPrediction] = useLessonSessionState<DirPrediction | null>(
+    LESSON_ID, 'dirPrediction', null, oneOf<DirPrediction>(['up', 'down', 'none']),
   );
-  // How far the student got, so a reload does not lock the later steps again.
-  const [angleReached, setAngleReached] = useLessonSessionState(LESSON_ID, 'angleReached', false);
-  const [motorReached, setMotorReached] = useLessonSessionState(LESSON_ID, 'motorReached', false);
-  const [currentA, setCurrentA] = React.useState(DEFAULT_CURRENT_A);
-  const [poleGapMm, setPoleGapMm] = React.useState(DEFAULT_POLE_GAP_MM);
-  const [runs, setRuns] = React.useState<ForceRun[]>([]);
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [quizOpen, setQuizOpen] = React.useState(false);
-  const [quizPassed, setQuizPassed] = React.useState(false);
-  const [forceAngleOpen, setForceAngleOpen] = useLessonSessionState(LESSON_ID, 'forceAngleOpen', false);
-  const [forceAngleDeg, setForceAngleDeg] = React.useState(90);
-  const [forceAngleReviewed, setForceAngleReviewed] = React.useState(false);
-  const [forceAngleRuns, setForceAngleRuns] = React.useState<ForceAngleRun[]>([]);
-  const [forceAngleSolveBusy, setForceAngleSolveBusy] = React.useState(false);
-  const [forceAngleSolveError, setForceAngleSolveError] = React.useState<string | null>(null);
-  const [forceAngleSolveProgress, setForceAngleSolveProgress] = React.useState({ complete: 0, total: 0 });
-  const [motorEffectOpen, setMotorEffectOpen] = useLessonSessionState(LESSON_ID, 'motorEffectOpen', false);
-  const [motorLoopCurrentA, setMotorLoopCurrentA] = React.useState(8);
-  const [motorLoopAngleDeg, setMotorLoopAngleDeg] = React.useState(90);
-  const [motorTorqueAnglesDeg, setMotorTorqueAnglesDeg] = React.useState<number[]>([]);
-  const [motorEffectReviewed, setMotorEffectReviewed] = React.useState(false);
-  const [motorSolve, setMotorSolve] = React.useState<FieldForceMotorData | null>(null);
-  const [motorSolveBusy, setMotorSolveBusy] = React.useState(false);
-  const [motorSolveError, setMotorSolveError] = React.useState<string | null>(null);
-  const [motorSolveNonce, setMotorSolveNonce] = React.useState(0);
-  const [fieldDisplayMode, setFieldDisplayMode] = React.useState<FieldDisplayMode>('field');
-  const [showFluxLines, setShowFluxLines] = React.useState(true);
-  const [showFieldIntensity, setShowFieldIntensity] = React.useState(false);
-  const [showField3D, setShowField3D] = React.useState(false);
-  const [fieldSourceMode, setFieldSourceMode] = React.useState<FieldSourceMode>('combined');
-  const [wireFieldRuns, setWireFieldRuns] = React.useState<Record<string, FieldForceWireData>>({});
-  const [wireFieldLoadingKey, setWireFieldLoadingKey] = React.useState<string | null>(null);
-  const [wireFieldError, setWireFieldError] = React.useState<string | null>(null);
-  const [magnetFieldRuns, setMagnetFieldRuns] = React.useState<Record<string, FieldForceMagnetData>>({});
-  const [magnetFieldLoadingKey, setMagnetFieldLoadingKey] = React.useState<string | null>(null);
-  const [magnetFieldError, setMagnetFieldError] = React.useState<string | null>(null);
+  const [scalePrediction, setScalePrediction] = useLessonSessionState<ScalePrediction | null>(
+    LESSON_ID, 'scalePrediction', null, oneOf<ScalePrediction>(['double', 'quadruple', 'same']),
+  );
+  const [anglePrediction, setAnglePrediction] = useLessonSessionState<AnglePrediction | null>(
+    LESSON_ID, 'anglePrediction', null, oneOf<AnglePrediction>(['zero', 'max', 'reverse']),
+  );
+  const [motorPrediction, setMotorPrediction] = useLessonSessionState<MotorPrediction | null>(
+    LESSON_ID, 'motorPrediction', null, oneOf<MotorPrediction>(['couple', 'stronger', 'endturns']),
+  );
+
+  // Step 1 preview toggle
+  const [predictView, setPredictView] = React.useState<'2d' | '3d'>('2d');
+  const [previewCurrentA, setPreviewCurrentA] = React.useState<number>(DEFAULT_CURRENT_A);
+
+  // Shared lab view state: clean 2D | solved FEA | persistent 3D
+  const [canvasView, setCanvasView] = React.useState<CanvasView>('fea');
+  const [fieldSource, setFieldSource] = React.useState<FieldSourceMode>('combined');
+  const [showFieldLines, setShowFieldLines] = React.useState(true);
+  const [showFluxDensity, setShowFluxDensity] = React.useState(true);
+  const [showPressure, setShowPressure] = React.useState(false);
   const [showMesh, setShowMesh] = React.useState(false);
-  // Both panels stay docked beside the canvas, as in the motor workspace.
-  const inspectorRef = React.useRef<HTMLElement | null>(null);
-  const [inspectorFlash, setInspectorFlash] = React.useState(false);
-  const inspectorFlashTimerRef = React.useRef<number | null>(null);
-  // The viewer draws its zoom buttons into the dock's title bar.
   const [zoomSlot, setZoomSlot] = React.useState<HTMLSpanElement | null>(null);
-  const [angleEvidenceReviewed, setAngleEvidenceReviewed] = React.useState(false);
-  const [motorEvidenceReviewed, setMotorEvidenceReviewed] = React.useState(false);
-  // Set below, once the solve function exists; step buttons defined earlier call it.
-  const restoreGuidedRunsRef = React.useRef<() => void>(() => undefined);
-  const motorSolveRequestIdRef = React.useRef(0);
-  const motorSolveStartedKeyRef = React.useRef<string | null>(null);
+  const [probeReading, setProbeReading] = React.useState<FieldProbeReading | null>(null);
+
+  // Experiment controls
+  const webGrid = useLessonInputGrid().fieldForce;
+  const snapGap = React.useCallback(
+    (g: number) => (webGrid ? snapToGrid(g, webGrid.poleGapMm) : Math.round(g * 2) / 2),
+    [webGrid],
+  );
+  const [currentA, setCurrentA] = React.useState<number>(DEFAULT_CURRENT_A);
+  const [poleGapMm, setPoleGapMm] = React.useState<number>(() => snapGap(DEFAULT_POLE_GAP_MM));
+  const [angleDeg, setAngleDeg] = React.useState<number>(90);
+  const [loopAngleDeg, setLoopAngleDeg] = React.useState<number>(90);
+  const [motorCurrentA, setMotorCurrentA] = React.useState<number>(DEFAULT_CURRENT_A);
+  const [loopSpinning, setLoopSpinning] = React.useState(false);
+  const [visitedAngles, setVisitedAngles] = React.useState<number[]>([90]);
+  const [visitedLoopAngles, setVisitedLoopAngles] = React.useState<number[]>([90]);
+
+  // Solved FEA collections (hydrated from module cache!)
+  const [forceRuns, setForceRuns] = React.useState<ForceRun[]>(() => [...FORCE_CACHE.values()]);
+  const [wireOnlyMap, setWireOnlyMap] = React.useState<Record<string, FieldForceWireData>>(() => Object.fromEntries(WIRE_ONLY_CACHE));
+  const [magnetOnlyMap, setMagnetOnlyMap] = React.useState<Record<string, FieldForceMagnetData>>(() => Object.fromEntries(MAGNET_ONLY_CACHE));
+  const [angleRuns, setAngleRuns] = React.useState<AngleRun[]>([]);
+  const [motorMap, setMotorMap] = React.useState<Record<string, MotorCalibration>>(() => Object.fromEntries(MOTOR_CACHE));
+
+  const [busy, setBusy] = React.useState(false);
+  const [sweepingAngles, setSweepingAngles] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [quizPassed, setQuizPassed] = React.useState(false);
+
   const { isLessonComplete, setLessonComplete } = useLearningProgress();
   const solveClient = useLessonSolveClient();
   const lessonComplete = isLessonComplete(LESSON_ID);
-
-  // New evidence lands in the Inspect panel while the student is looking at
-  // the canvas: ring the panel briefly so the eye finds it.
-  const flashInspector = React.useCallback(() => {
-    inspectorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    setInspectorFlash(true);
-    if (inspectorFlashTimerRef.current !== null) window.clearTimeout(inspectorFlashTimerRef.current);
-    inspectorFlashTimerRef.current = window.setTimeout(() => setInspectorFlash(false), 1_600);
-  }, []);
-
-  React.useEffect(() => () => {
-    if (inspectorFlashTimerRef.current !== null) window.clearTimeout(inspectorFlashTimerRef.current);
-  }, []);
-
-  const predictionCorrect = prediction === 'up';
-  const runsAtGap = runs.filter((run) => Math.abs(run.poleGapMm - poleGapMm) < 0.01);
-  const positiveRun = runsAtGap.find((run) => Math.abs(run.currentA - 8) < 0.01) ?? null;
-  const negativeRun = runsAtGap.find((run) => Math.abs(run.currentA + 8) < 0.01) ?? null;
-  const doubledRun = runsAtGap.find((run) => Math.abs(run.currentA - 16) < 0.01) ?? null;
-  const solvedGaps = [...new Set(runs.map((run) => run.poleGapMm.toFixed(3)))];
-  const positiveRunAny = runs.find((run) => Math.abs(run.currentA - 8) < 0.01) ?? null;
-  const reversePairGapKey = solvedGaps.find((gapKey) => {
-    const gapRuns = runs.filter((run) => run.poleGapMm.toFixed(3) === gapKey);
-    return [8, -8].every((target) => gapRuns.some((run) => Math.abs(run.currentA - target) < 0.01));
-  }) ?? null;
-  const comparisonGapKey = solvedGaps.find((gapKey) => {
-    const gapRuns = runs.filter((run) => run.poleGapMm.toFixed(3) === gapKey);
-    return [8, -8, 16].every((target) => gapRuns.some((run) => Math.abs(run.currentA - target) < 0.01));
-  }) ?? null;
-  const comparisonReady = Boolean(comparisonGapKey);
-  const angleReferenceRun = comparisonGapKey
-    ? runs.find((run) => (
-        run.poleGapMm.toFixed(3) === comparisonGapKey
-        && Math.abs(run.currentA - 16) < 0.01
-      )) ?? null
-    : null;
-  const currentRun = runsAtGap.find((run) => Math.abs(run.currentA - currentA) < 0.01) ?? null;
-  const shownRun = currentRun ?? runsAtGap[0] ?? runs[0] ?? null;
-  const motorReferenceRun = positiveRun ?? positiveRunAny ?? shownRun;
-  const motorSolveMatchesControls = Boolean(
-    motorSolve
-    && motorReferenceRun
-    && Math.abs(motorSolve.current_a - motorLoopCurrentA) < 0.01
-    && Math.abs(motorSolve.loop_angle_deg - motorLoopAngleDeg) < 0.01
-    && Math.abs(motorSolve.pole_gap_mm - motorReferenceRun.poleGapMm) < 0.01,
-  );
-  const activeMotorSolve = motorSolveMatchesControls ? motorSolve : null;
-  const motorSideForceN = activeMotorSolve?.side_force_magnitude_n ?? 0;
-  const motorTorqueMaxNm = activeMotorSolve?.torque_max_nm ?? 0;
-  const motorTorqueNm = activeMotorSolve?.torque_nm ?? 0;
-  const motorFieldT = activeMotorSolve?.metrics?.wire_mean_bx_t ?? 0;
-  const motorSolvePending = motorEffectOpen && (motorSolveBusy || !activeMotorSolve);
-  const motorTorqueDirection = Math.abs(motorTorqueNm) < 1e-9 ? '0' : motorTorqueNm > 0 ? '+Z' : '−Z';
-  const rawForceAngleSin = Math.sin((forceAngleDeg * Math.PI) / 180);
-  const forceAngleSin = Math.abs(rawForceAngleSin) < 1e-9 ? 0 : rawForceAngleSin;
-  const storedForceAngleRunsAtReference = angleReferenceRun
-    ? forceAngleRuns.filter((item) => (
-        Math.abs(item.run.poleGapMm - angleReferenceRun.poleGapMm) < 0.01
-      ))
-    : [];
-  const forceAngleRunsAtReference = angleReferenceRun
-    ? storedForceAngleRunsAtReference.some((item) => Math.abs(item.angleDeg - 90) < 0.01)
-      ? storedForceAngleRunsAtReference
-      : [
-          ...storedForceAngleRunsAtReference,
-          {
-            angleDeg: 90,
-            effectiveCurrentA: angleReferenceRun.currentA,
-            run: angleReferenceRun,
-          },
-        ]
-    : [];
-  const activeForceAngleRun = forceAngleRunsAtReference.find((item) => (
-    Math.abs(item.angleDeg - forceAngleDeg) < 0.01
-  )) ?? null;
-  const forceAngleEffectiveCurrentA = effectiveAngleCurrentA(
-    angleReferenceRun?.currentA ?? 0,
-    forceAngleDeg,
-  );
-  const forceAngleProjectedFEMN = (angleReferenceRun?.forceYN ?? 0) * forceAngleSin;
-  const forceAngleFEMN = activeForceAngleRun?.run.forceYN ?? forceAngleProjectedFEMN;
-  const forceAngleBilN = activeForceAngleRun?.run.forceBilN
-    ?? (angleReferenceRun?.forceBilN ?? 0) * forceAngleSin;
-  const forceAngleSweepSolvedCount = FORCE_ANGLE_SWEEP_DEGREES.filter((angleDeg) => (
-    forceAngleRunsAtReference.some((item) => Math.abs(item.angleDeg - angleDeg) < 0.01)
-  )).length;
-  const forceAngleSweepComplete = forceAngleSweepSolvedCount === FORCE_ANGLE_SWEEP_DEGREES.length;
-  const forceAngleFieldRun = activeForceAngleRun?.run ?? angleReferenceRun;
-  const forceAngleFieldCurrentA = activeForceAngleRun?.effectiveCurrentA
-    ?? angleReferenceRun?.currentA
-    ?? 0;
-  const forceAngleShowFluxLayer = !showField3D
-    && fieldDisplayMode === 'field'
-    && showFluxLines;
-  const forceAngleShowDensityLayer = !showField3D
-    && fieldDisplayMode === 'field'
-    && showFieldIntensity;
-  const forceAngleIntensityRange = quantileRange(
-    forceAngleFieldRun?.data.element_b_mag_t ?? [],
-  );
-  const forceAngleArrowLength = Math.min(18, 7 + Math.abs(forceAngleFEMN) * 280);
-  const forceAngleForceVectors = Math.abs(forceAngleFEMN) > 1e-9
-    ? [{
-        x1Mm: 0,
-        y1Mm: 0,
-        x2Mm: 0,
-        y2Mm: forceAngleFEMN > 0 ? forceAngleArrowLength : -forceAngleArrowLength,
-        label: `F ${forceDirection(forceAngleFEMN)}`,
-      }]
-    : [];
-  const requestedRunPending = Boolean(shownRun && !currentRun);
-  const shownWireField = shownRun ? wireFieldRuns[forceRunKey(shownRun.currentA, shownRun.poleGapMm)] ?? null : null;
-  const shownMagnetField = shownRun ? magnetFieldRuns[shownRun.poleGapMm.toFixed(3)] ?? null : null;
-  const sourceField = fieldSourceMode === 'wire'
-    ? shownWireField
-    : fieldSourceMode === 'magnet'
-      ? shownMagnetField
-      : shownRun?.data ?? null;
-  const sourceFieldReady = fieldSourceMode === 'combined' || Boolean(sourceField);
-  const showFluxLayer = fieldDisplayMode === 'field' && showFluxLines && sourceFieldReady;
-  const showDensityLayer = fieldDisplayMode === 'field' && showFieldIntensity && sourceFieldReady;
-  const combinedIntensityRange = quantileRange(
-    runsAtGap.flatMap((run) => run.data.element_b_mag_t ?? []),
-  );
-  const wireIntensityRange = shownWireField && Math.abs(shownRun?.currentA ?? 0) > 1e-6
-    ? (() => {
-        const range = quantileRange(shownWireField.element_b_mag_t ?? []);
-        if (!range) return undefined;
-        return {
-          low: 0,
-          high: range.high * (16 / Math.abs(shownRun?.currentA ?? 16)),
-        };
-      })()
-    : undefined;
-  const fieldIntensityRange = fieldSourceMode === 'combined'
-    ? combinedIntensityRange
-    : fieldSourceMode === 'wire'
-      ? wireIntensityRange
-      : undefined;
-  const sameCurrentGapRuns = shownRun
-    ? runs.filter((run) => Math.abs(run.currentA - shownRun.currentA) < 0.01).sort((left, right) => left.poleGapMm - right.poleGapMm)
-    : [];
-  const guidedCurrent = !positiveRun ? 8 : !negativeRun ? -8 : !doubledRun ? 16 : currentA;
-
-  React.useEffect(() => {
-    if (quizPassed) setLessonComplete(LESSON_ID, true);
-  }, [quizPassed, setLessonComplete]);
 
   React.useEffect(() => {
     if (stage === 'mesh') onStageChange?.('solve');
   }, [stage, onStageChange]);
 
-  const setStage = React.useCallback((next: 'design' | 'solve') => {
-    setQuizOpen(false);
-    if (next === 'design') {
-      setForceAngleOpen(false);
-      setMotorEffectOpen(false);
-    }
-    onStageChange?.(next);
-  }, [onStageChange]);
-
-  const selectForceAngle = React.useCallback((angleDeg: number) => {
-    const normalized = Math.min(360, Math.max(0, Math.round(angleDeg)));
-    setForceAngleDeg(normalized);
-    if (Math.abs(normalized - 90) >= 1) setForceAngleReviewed(true);
-  }, []);
-
-  const selectMotorLoopAngle = React.useCallback((angleDeg: number) => {
-    const normalized = Math.min(360, Math.max(0, Math.round(angleDeg)));
-    setMotorLoopAngleDeg(normalized);
-  }, []);
-
   React.useEffect(() => {
-    if (!motorEffectOpen || !motorReferenceRun) {
-      motorSolveRequestIdRef.current += 1;
-      motorSolveStartedKeyRef.current = null;
-      setMotorSolveBusy(false);
-      return undefined;
-    }
+    if (quizPassed) setLessonComplete(LESSON_ID, true);
+  }, [quizPassed, setLessonComplete]);
 
-    // Keep Magneto2D on a single local lane. Controls stay responsive while a
-    // solve is running; when it settles, the busy-state change reruns this
-    // effect with the newest current/angle and launches only that latest request.
-    if (motorSolveBusy) return undefined;
-
-    const requestKey = [
-      motorLoopCurrentA.toFixed(3),
-      motorLoopAngleDeg.toFixed(3),
-      motorReferenceRun.poleGapMm.toFixed(3),
-      motorSolveNonce,
-    ].join(':');
-    if (motorSolveStartedKeyRef.current === requestKey) return undefined;
-    motorSolveStartedKeyRef.current = requestKey;
-    const requestId = motorSolveRequestIdRef.current + 1;
-    motorSolveRequestIdRef.current = requestId;
-    const requestedCurrentA = motorLoopCurrentA;
-    const requestedAngleDeg = motorLoopAngleDeg;
-    const requestedPoleGapMm = motorReferenceRun.poleGapMm;
-
-    const timeoutId = window.setTimeout(() => {
-      setMotorSolveBusy(true);
-      setMotorSolveError(null);
-
-      let solveDeadlineId: number | undefined;
-      const solveTimeout = new Promise<never>((_, reject) => {
-        solveDeadlineId = window.setTimeout(() => {
-          reject(new Error('The motor-effect FEM solve took longer than 30 seconds. Retry when the local solver is ready.'));
-        }, MOTOR_SOLVE_TIMEOUT_MS);
-      });
-
-      void Promise.race([
-        solveClient.fetchFieldForceMotorSolve(
-          requestedCurrentA,
-          requestedAngleDeg,
-          requestedPoleGapMm,
-        ),
-        solveTimeout,
-      ]).then((result) => {
-        if (motorSolveRequestIdRef.current !== requestId) return;
-        setMotorSolve(result);
-        setMotorTorqueAnglesDeg((previous) => (
-          previous.includes(result.loop_angle_deg)
-            ? previous
-            : [...previous, result.loop_angle_deg].sort((left, right) => left - right)
-        ));
-        setMotorSolveBusy(false);
-      }).catch((solveError) => {
-        if (motorSolveRequestIdRef.current !== requestId) return;
-        setMotorSolveError(
-          solveError instanceof Error
-            ? solveError.message
-            : 'The motor-effect FEM solve failed.',
-        );
-        setMotorSolveBusy(false);
-      }).finally(() => {
-        if (solveDeadlineId !== undefined) window.clearTimeout(solveDeadlineId);
-      });
-    }, 280);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [
-    motorEffectOpen,
-    motorLoopAngleDeg,
-    motorLoopCurrentA,
-    motorReferenceRun,
-    motorSolveBusy,
-    motorSolveNonce,
-    solveClient,
-  ]);
-
-  const loadWireField = async (runCurrentA: number, runPoleGapMm: number) => {
-    const key = forceRunKey(runCurrentA, runPoleGapMm);
-    if (wireFieldRuns[key] || wireFieldLoadingKey !== null) return;
-    setWireFieldLoadingKey(key);
-    setWireFieldError(null);
-    try {
-      const wireField = await solveClient.fetchFieldForceWireSolve(runCurrentA, runPoleGapMm);
-      setWireFieldRuns((previous) => ({ ...previous, [key]: wireField }));
-    } catch (wireSolveError) {
-      setWireFieldError(wireSolveError instanceof Error ? wireSolveError.message : 'The wire-only FEM solve failed.');
-    } finally {
-      setWireFieldLoadingKey(null);
-    }
-  };
-
-  const loadMagnetField = async (runPoleGapMm: number) => {
-    const key = runPoleGapMm.toFixed(3);
-    if (magnetFieldRuns[key] || magnetFieldLoadingKey !== null) return;
-    setMagnetFieldLoadingKey(key);
-    setMagnetFieldError(null);
-    try {
-      const magnetField = await solveClient.fetchFieldForceMagnetSolve(runPoleGapMm);
-      setMagnetFieldRuns((previous) => ({ ...previous, [key]: magnetField }));
-    } catch (magnetSolveError) {
-      setMagnetFieldError(magnetSolveError instanceof Error ? magnetSolveError.message : 'The magnet-only FEM solve failed.');
-    } finally {
-      setMagnetFieldLoadingKey(null);
-    }
-  };
-
-  const selectFieldSource = (source: FieldSourceMode) => {
-    setFieldSourceMode(source);
-    if (source !== 'combined' && fieldDisplayMode === 'pressure') {
-      setFieldDisplayMode('field');
-      setShowFluxLines(true);
-      setShowFieldIntensity(false);
-    }
-    if (source === 'wire' && shownRun) void loadWireField(shownRun.currentA, shownRun.poleGapMm);
-    if (source === 'magnet' && shownRun) void loadMagnetField(shownRun.poleGapMm);
-  };
-
-  // Field lines and flux density can be drawn together. The pressure view
-  // replaces both, so switching it on turns them off, and the reverse.
-  const toggleFluxLines = (pressed: boolean) => {
-    setShowFluxLines(pressed);
-    if (pressed) setFieldDisplayMode('field');
-  };
-  const toggleFieldIntensity = (pressed: boolean) => {
-    setShowFieldIntensity(pressed);
-    if (pressed) setFieldDisplayMode('field');
-  };
-  const togglePressure = (pressed: boolean) => {
-    setFieldDisplayMode(pressed ? 'pressure' : 'field');
-    if (pressed) {
-      setShowFluxLines(false);
-      setShowFieldIntensity(false);
-    }
-  };
-
-  const selectSolvedCurrent = (nextCurrentA: number) => {
-    setCurrentA(nextCurrentA);
-    if (fieldSourceMode === 'wire') void loadWireField(nextCurrentA, poleGapMm);
-    if (fieldSourceMode === 'magnet') void loadMagnetField(poleGapMm);
-  };
-
-  const selectSolvedRun = (run: ForceRun) => {
-    setCurrentA(run.currentA);
-    setPoleGapMm(run.poleGapMm);
-    if (fieldSourceMode === 'wire') void loadWireField(run.currentA, run.poleGapMm);
-    if (fieldSourceMode === 'magnet') void loadMagnetField(run.poleGapMm);
-  };
-
-  const solveCurrent = async (
-    requestedCurrentA = currentA,
-    requestedPoleGapMm = poleGapMm,
-  ) => {
-    setBusy(true);
+  // Reset probe & pick optimal default view per step
+  React.useEffect(() => {
+    setProbeReading(null);
     setError(null);
-    try {
-      const run = runFromData(await solveClient.fetchFieldForceSolve(requestedCurrentA, requestedPoleGapMm));
-      setCurrentA(requestedCurrentA);
-      setPoleGapMm(requestedPoleGapMm);
-      setRuns((previous) => [run, ...previous.filter((item) => forceRunKey(item.currentA, item.poleGapMm) !== forceRunKey(requestedCurrentA, requestedPoleGapMm))].slice(0, 16));
-      if (fieldSourceMode === 'wire') void loadWireField(run.currentA, run.poleGapMm);
-      if (fieldSourceMode === 'magnet') void loadMagnetField(run.poleGapMm);
-      flashInspector();
-    } catch (solveError) {
-      setError(solveError instanceof Error ? solveError.message : 'The conductor-force solve failed.');
-    } finally {
-      setBusy(false);
+    setLoopSpinning(false);
+    if (stepId === 'force') {
+      setCanvasView('fea');
+      setFieldSource('combined');
+    } else if (stepId === 'angle') {
+      setCanvasView('3d');
+    } else if (stepId === 'motor') {
+      setCanvasView('3d');
     }
-  };
+  }, [stepId]);
 
-  // Solve several wire runs in turn, oldest first, so the last one solved is
-  // the one shown. Each takes about a second or less.
-  const restoreRuns = async (runKeys: ReadonlyArray<readonly [number, number]>) => {
-    for (const [storedCurrentA, storedPoleGapMm] of runKeys) {
-      await solveCurrent(storedCurrentA, storedPoleGapMm);
-    }
-  };
-  restoreGuidedRunsRef.current = () => {
-    if (busy || runs.length > 0) return;
-    void restoreRuns(solvedRunKeys.length > 0
-      ? [...solvedRunKeys].reverse()
-      : [[8, DEFAULT_POLE_GAP_MM], [-8, DEFAULT_POLE_GAP_MM], [16, DEFAULT_POLE_GAP_MM]]);
-  };
+  // Smooth 60 FPS motor loop spin animation
+  React.useEffect(() => {
+    if (!loopSpinning || stepId !== 'motor') return undefined;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      setLoopAngleDeg((prev) => (prev + dt * 52) % 360);
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [loopSpinning, stepId]);
+
+  // Track visited angles for checklist progression
+  React.useEffect(() => {
+    const rounded = Math.round(angleDeg);
+    setVisitedAngles((prev) => (prev.includes(rounded) ? prev : [...prev, rounded]));
+  }, [angleDeg]);
 
   React.useEffect(() => {
-    if (runs.length > 0) setSolvedRunKeys(runs.slice(0, 12).map((run) => [run.currentA, run.poleGapMm]));
-  }, [runs, setSolvedRunKeys]);
+    const rounded = Math.round(loopAngleDeg);
+    setVisitedLoopAngles((prev) => (prev.includes(rounded) ? prev : [...prev, rounded]));
+  }, [loopAngleDeg]);
 
-  const solveForceAngles = async (anglesDeg: number[]) => {
-    if (!angleReferenceRun || forceAngleSolveBusy || anglesDeg.length === 0) return;
-    setForceAngleSolveBusy(true);
-    setForceAngleSolveError(null);
-    setForceAngleSolveProgress({ complete: 0, total: anglesDeg.length });
+  // ── Cached & deduplicated FEA fetchers ──
+  const fetchForce = React.useCallback(async (curr: number, gap: number, quiet = false): Promise<ForceRun | null> => {
+    const k = runKey(curr, gap);
+    const cached = FORCE_CACHE.get(k);
+    if (cached) {
+      setForceRuns((prev) => (prev.some((r) => runKey(r.currentA, r.poleGapMm) === k) ? prev : [cached, ...prev]));
+      return cached;
+    }
+    const inflightKey = `force:${k}`;
+    let p = INFLIGHT.get(inflightKey) as Promise<ForceRun> | undefined;
+    if (!p) {
+      p = solveClient.fetchFieldForceSolve(curr, gap).then((data) => {
+        const parsed = parseForceRun(data);
+        FORCE_CACHE.set(k, parsed);
+        return parsed;
+      });
+      INFLIGHT.set(inflightKey, p);
+    }
+    if (!quiet) { setBusy(true); setError(null); }
+    try {
+      const run = await p;
+      setForceRuns((prev) => (prev.some((r) => runKey(r.currentA, r.poleGapMm) === k) ? prev : [run, ...prev]));
+      return run;
+    } catch (e) {
+      if (!quiet) setError(e instanceof Error ? e.message : 'Field-force solve failed.');
+      return null;
+    } finally {
+      INFLIGHT.delete(inflightKey);
+      if (!quiet) setBusy(false);
+    }
+  }, [solveClient]);
 
-    const referenceGapMm = angleReferenceRun.poleGapMm;
-    const solvedByCurrent = new Map<string, ForceRun>();
-    runs
-      .filter((run) => Math.abs(run.poleGapMm - referenceGapMm) < 0.01)
-      .forEach((run) => solvedByCurrent.set(forceRunKey(run.currentA, referenceGapMm), run));
-    forceAngleRunsAtReference.forEach((item) => {
-      solvedByCurrent.set(forceRunKey(item.effectiveCurrentA, referenceGapMm), item.run);
+  const fetchWireOnly = React.useCallback(async (curr: number, gap: number, quiet = false): Promise<FieldForceWireData | null> => {
+    const k = runKey(curr, gap);
+    const cached = WIRE_ONLY_CACHE.get(k);
+    if (cached) return cached;
+    const inflightKey = `wire:${k}`;
+    let p = INFLIGHT.get(inflightKey) as Promise<FieldForceWireData> | undefined;
+    if (!p) {
+      p = solveClient.fetchFieldForceWireSolve(curr, gap).then((data) => {
+        WIRE_ONLY_CACHE.set(k, data);
+        return data;
+      });
+      INFLIGHT.set(inflightKey, p);
+    }
+    try {
+      const data = await p;
+      setWireOnlyMap((prev) => ({ ...prev, [k]: data }));
+      return data;
+    } catch (e) {
+      if (!quiet) setError(e instanceof Error ? e.message : 'Wire-only solve failed.');
+      return null;
+    } finally {
+      INFLIGHT.delete(inflightKey);
+    }
+  }, [solveClient]);
+
+  const fetchMagnetOnly = React.useCallback(async (gap: number, quiet = false): Promise<FieldForceMagnetData | null> => {
+    const k = gap.toFixed(2);
+    const cached = MAGNET_ONLY_CACHE.get(k);
+    if (cached) return cached;
+    const inflightKey = `mag:${k}`;
+    let p = INFLIGHT.get(inflightKey) as Promise<FieldForceMagnetData> | undefined;
+    if (!p) {
+      p = solveClient.fetchFieldForceMagnetSolve(gap).then((data) => {
+        MAGNET_ONLY_CACHE.set(k, data);
+        return data;
+      });
+      INFLIGHT.set(inflightKey, p);
+    }
+    try {
+      const data = await p;
+      setMagnetOnlyMap((prev) => ({ ...prev, [k]: data }));
+      return data;
+    } catch (e) {
+      if (!quiet) setError(e instanceof Error ? e.message : 'Magnet-only solve failed.');
+      return null;
+    } finally {
+      INFLIGHT.delete(inflightKey);
+    }
+  }, [solveClient]);
+
+  const fetchAnglePoint = React.useCallback(async (deg: number, baseI: number, gap: number, quiet = false): Promise<AngleRun | null> => {
+    const effI = effectiveAngleCurrentA(baseI, deg);
+    const run = await fetchForce(effI, gap, quiet);
+    if (!run) return null;
+    const entry: AngleRun = {
+      angleDeg: deg,
+      poleGapMm: gap,
+      baseCurrentA: baseI,
+      effectiveCurrentA: effI,
+      forceYN: run.forceYN,
+      forceBilN: run.forceBilN,
+      data: run.data,
+    };
+    setAngleRuns((prev) => {
+      const exists = prev.some((a) => Math.abs(a.angleDeg - deg) < 0.5 && Math.abs(a.poleGapMm - gap) < 0.05);
+      return exists ? prev : [...prev, entry].sort((a, b) => a.angleDeg - b.angleDeg);
     });
+    return entry;
+  }, [fetchForce]);
 
+  const fetchMotorCal = React.useCallback(async (curr: number, deg: number, gap: number, quiet = false): Promise<MotorCalibration | null> => {
+    const roundedDeg = Math.round(((deg % 360) + 360) % 360);
+    const k = motorKey(curr, roundedDeg, gap);
+    const cached = MOTOR_CACHE.get(k);
+    if (cached) return cached;
+    const inflightKey = `motor:${k}`;
+    let p = INFLIGHT.get(inflightKey) as Promise<MotorCalibration> | undefined;
+    if (!p) {
+      p = solveClient.fetchFieldForceMotorSolve(curr, roundedDeg, gap).then((data) => {
+        const cal = parseMotorCalibration(data);
+        MOTOR_CACHE.set(k, cal);
+        return cal;
+      });
+      INFLIGHT.set(inflightKey, p);
+    }
+    if (!quiet) { setBusy(true); setError(null); }
     try {
-      for (let index = 0; index < anglesDeg.length; index += 1) {
-        const angleDeg = Math.min(360, Math.max(0, Math.round(anglesDeg[index])));
-        const effectiveCurrentA = effectiveAngleCurrentA(angleReferenceRun.currentA, angleDeg);
-        const currentKey = forceRunKey(effectiveCurrentA, referenceGapMm);
-        let run = solvedByCurrent.get(currentKey);
-        if (!run) {
-          run = runFromData(
-            await solveClient.fetchFieldForceSolve(effectiveCurrentA, referenceGapMm),
-          );
-          solvedByCurrent.set(currentKey, run);
-        }
-        const nextAngleRun: ForceAngleRun = { angleDeg, effectiveCurrentA, run };
-        setForceAngleRuns((previous) => [
-          nextAngleRun,
-          ...previous.filter((item) => (
-            forceAngleRunKey(item.angleDeg, item.run.poleGapMm)
-            !== forceAngleRunKey(angleDeg, referenceGapMm)
-          )),
-        ].slice(0, 48));
-        setForceAngleSolveProgress({ complete: index + 1, total: anglesDeg.length });
-      }
-      setForceAngleReviewed(true);
-      setAngleEvidenceReviewed(false);
-      flashInspector();
-    } catch (angleSolveError) {
-      setForceAngleSolveError(
-        angleSolveError instanceof Error
-          ? angleSolveError.message
-          : 'The FEM angle checkpoint solve failed.',
-      );
+      const cal = await p;
+      setMotorMap((prev) => ({ ...prev, [k]: cal }));
+      return cal;
+    } catch (e) {
+      if (!quiet) setError(e instanceof Error ? e.message : 'Motor-loop FEA solve failed.');
+      return null;
     } finally {
-      setForceAngleSolveBusy(false);
+      INFLIGHT.delete(inflightKey);
+      if (!quiet) setBusy(false);
+    }
+  }, [solveClient]);
+
+  // Auto-solve active step parameters (debounced on motor angle scrub; paused during smooth 60 FPS spin on 2D/3D)
+  React.useEffect(() => {
+    if (stepId === 'force') {
+      void fetchForce(currentA, poleGapMm);
+      if (fieldSource === 'wire') void fetchWireOnly(currentA, poleGapMm);
+      if (fieldSource === 'magnet') void fetchMagnetOnly(poleGapMm);
+    } else if (stepId === 'angle') {
+      void fetchAnglePoint(angleDeg, DEFAULT_CURRENT_A, poleGapMm);
+    } else if (stepId === 'motor') {
+      const motorAngleStep = webGrid?.motorLoopAngleStepDeg ?? 5;
+      const rawDeg = Math.round(((loopAngleDeg % 360) + 360) % 360);
+      const snappedDeg = (Math.round(rawDeg / motorAngleStep) * motorAngleStep) % 360;
+      if (snappedDeg !== 90) void fetchMotorCal(motorCurrentA, 90, poleGapMm, true);
+      if (loopSpinning && canvasView !== 'fea') return undefined;
+      const isPreset = (MOTOR_PRESET_DEGREES as readonly number[]).includes(snappedDeg);
+      const delayMs = isPreset ? 0 : 140;
+      const timer = window.setTimeout(() => {
+        void fetchMotorCal(motorCurrentA, snappedDeg, poleGapMm, canvasView !== 'fea');
+      }, delayMs);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [stepId, currentA, poleGapMm, fieldSource, angleDeg, motorCurrentA, loopAngleDeg, loopSpinning, canvasView, webGrid, fetchForce, fetchWireOnly, fetchMagnetOnly, fetchAnglePoint, fetchMotorCal]);
+
+  // Silent background prefetch on desktop so switching steps/presets feels instantaneous;
+  // skipped on web where precomputed R2 responses are already instant.
+  React.useEffect(() => {
+    if (solveClient.inputGrid) return undefined;
+    const timer = window.setTimeout(() => {
+      if (stepId === 'predict') {
+        void fetchForce(8, poleGapMm, true);
+        void fetchForce(-8, poleGapMm, true);
+      } else if (stepId === 'force') {
+        void fetchForce(16, poleGapMm, true);
+        void fetchMagnetOnly(poleGapMm, true);
+        void fetchWireOnly(currentA, poleGapMm, true);
+      } else if (stepId === 'angle') {
+        void fetchAnglePoint(0, DEFAULT_CURRENT_A, poleGapMm, true);
+        void fetchAnglePoint(45, DEFAULT_CURRENT_A, poleGapMm, true);
+        void fetchMotorCal(DEFAULT_CURRENT_A, 90, poleGapMm, true);
+      } else if (stepId === 'motor') {
+        for (const deg of MOTOR_PRESET_DEGREES) {
+          void fetchMotorCal(motorCurrentA, deg, poleGapMm, true);
+        }
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [stepId, poleGapMm, currentA, motorCurrentA, solveClient, fetchForce, fetchMagnetOnly, fetchWireOnly, fetchAnglePoint, fetchMotorCal]);
+
+  const handleSweepAngles = async () => {
+    setSweepingAngles(true);
+    try {
+      for (const deg of ANGLE_SWEEP_DEGREES) {
+        await fetchAnglePoint(deg, DEFAULT_CURRENT_A, poleGapMm, true);
+      }
+    } finally {
+      setSweepingAngles(false);
     }
   };
 
-  const positiveComplete = Boolean(positiveRunAny);
-  const reverseComplete = Boolean(reversePairGapKey);
-  const angleSolved = forceAngleReviewed && forceAngleSweepComplete;
-  const angleComplete = angleSolved && angleEvidenceReviewed;
-  const motorEffectSolved = motorEffectReviewed && Boolean(activeMotorSolve) && !motorSolveBusy;
-  const motorEffectComplete = motorEffectSolved && motorEvidenceReviewed;
-  // A finished lesson reopens with every step available, and a reload keeps
-  // the steps the student had reached.
-  const predictionDone = lessonComplete || predictionCorrect;
-  const laterStepsOpen = lessonComplete || angleReached;
-  const positiveDone = laterStepsOpen || positiveComplete;
-  const reverseDone = laterStepsOpen || reverseComplete;
-  const comparisonDone = laterStepsOpen || comparisonReady;
-  const angleDone = lessonComplete || angleReached || angleComplete;
-  const motorDone = lessonComplete || motorReached || motorEffectComplete;
+  // ── Derived active solves & step completion ──
+  const gapRuns = forceRuns.filter((r) => Math.abs(r.poleGapMm - poleGapMm) < 0.05);
+  const activeForceRun = gapRuns.find((r) => Math.abs(r.currentA - currentA) < 0.05) ?? gapRuns[0] ?? null;
+  const baseline8Run = gapRuns.find((r) => Math.abs(r.currentA - DEFAULT_CURRENT_A) < 0.05) ?? activeForceRun;
+  const activeWireOnly = wireOnlyMap[runKey(currentA, poleGapMm)] ?? null;
+  const activeMagnetOnly = magnetOnlyMap[poleGapMm.toFixed(2)] ?? null;
 
-  React.useEffect(() => {
-    if (angleComplete) setAngleReached(true);
-    if (motorEffectComplete) setMotorReached(true);
-  }, [angleComplete, motorEffectComplete, setAngleReached, setMotorReached]);
+  const gapAngleRuns = angleRuns.filter((r) => Math.abs(r.poleGapMm - poleGapMm) < 0.05);
+  const activeAngleRun = gapAngleRuns.find((r) => Math.abs(r.angleDeg - angleDeg) < 0.5) ?? null;
+  const peakAngleForceMn = baseline8Run ? Math.abs(baseline8Run.forceYN * 1e3) : 26;
+  const liveAngleForceN = activeAngleRun
+    ? activeAngleRun.forceYN
+    : ((baseline8Run?.forceYN ?? 0.026) * Math.sin((angleDeg * Math.PI) / 180));
 
-  // Reopened after a reload or a trip to the catalog: back into the lab, with
-  // the wire runs the student had solved solved again. The angle sweep and the
-  // loop solve are run again from their own buttons.
-  useLessonResume(LESSON_ID, lessonStage, predictionDone ? () => {
-    onStageChange?.('solve');
-    if (solvedRunKeys.length > 0 || forceAngleOpen || motorEffectOpen) restoreGuidedRunsRef.current();
-  } : null);
-  const activeProgressStepId: LessonFiveProgressStepId = quizOpen
-    ? 'check'
-    : motorEffectOpen
-      ? 'motor'
-      : forceAngleOpen
-        ? 'angle'
-        : lessonStage === 'design'
-          ? 'predict'
-          : !positiveComplete
-            ? 'positive'
-            : !reverseComplete
-              ? 'reverse'
-              : !comparisonReady
-                ? 'scale'
-                : 'angle';
+  const roundedLoopDeg = Math.round(((loopAngleDeg % 360) + 360) % 360);
+  const matchingMotorFrames = Object.values(motorMap)
+    .filter((m) => Math.abs(m.currentA - motorCurrentA) < 0.05 && Math.abs(m.poleGapMm - poleGapMm) < 0.05)
+    .sort((a, b) => a.loopAngleDeg - b.loopAngleDeg);
+  const exactMotorFrame = motorMap[motorKey(motorCurrentA, roundedLoopDeg, poleGapMm)] ?? null;
+  const peakMotorCal = motorMap[motorKey(motorCurrentA, 90, poleGapMm)]
+    ?? motorMap[motorKey(DEFAULT_CURRENT_A, 90, poleGapMm)]
+    ?? matchingMotorFrames[0]
+    ?? null;
+  const activeMotorCal = exactMotorFrame
+    ?? matchingMotorFrames.reduce<MotorCalibration | null>((best, item) => {
+      if (!best) return item;
+      const dItem = Math.min(Math.abs(item.loopAngleDeg - roundedLoopDeg), 360 - Math.abs(item.loopAngleDeg - roundedLoopDeg));
+      const dBest = Math.min(Math.abs(best.loopAngleDeg - roundedLoopDeg), 360 - Math.abs(best.loopAngleDeg - roundedLoopDeg));
+      return dItem < dBest ? item : best;
+    }, null)
+    ?? peakMotorCal;
+  const motorSign = motorCurrentA >= 0 ? 1 : -1;
+  const liveSideForceN = exactMotorFrame?.sideForceN ?? peakMotorCal?.sideForceN ?? Math.abs(baseline8Run?.forceYN ?? 0.01);
+  const liveTorqueMaxNm = peakMotorCal ? Math.abs(peakMotorCal.torqueNm || peakMotorCal.torqueMaxNm) : (liveSideForceN * 0.015);
+  // True right-hand-rule Z-torque: exact FEA torque when solved at this angle, smooth -2rF sin(δ) while spinning
+  const liveTorqueNm = exactMotorFrame
+    ? exactMotorFrame.torqueNm
+    : (-motorSign * liveTorqueMaxNm * Math.sin((loopAngleDeg * Math.PI) / 180));
 
-  const selectProgressStep = React.useCallback((stepId: string) => {
-    const nextStep = stepId as LessonFiveProgressStepId;
-    if (nextStep === 'predict') {
-      setStage('design');
-      return;
-    }
-    if (nextStep === 'positive' && predictionDone) {
-      setStage('solve');
-      setForceAngleOpen(false);
-      setMotorEffectOpen(false);
-      setCurrentA(8);
-      if (positiveRunAny) setPoleGapMm(positiveRunAny.poleGapMm);
-      return;
-    }
-    if (nextStep === 'reverse' && positiveDone) {
-      setStage('solve');
-      setForceAngleOpen(false);
-      setMotorEffectOpen(false);
-      if (positiveRunAny) setPoleGapMm(positiveRunAny.poleGapMm);
-      setCurrentA(-8);
-      return;
-    }
-    if (nextStep === 'scale' && reverseDone) {
-      setStage('solve');
-      setForceAngleOpen(false);
-      setMotorEffectOpen(false);
-      if (reversePairGapKey) setPoleGapMm(Number(reversePairGapKey));
-      setCurrentA(16);
-      return;
-    }
-    if (nextStep === 'angle' && comparisonDone) {
-      setQuizOpen(false);
-      onStageChange?.('solve');
-      setMotorEffectOpen(false);
-      setForceAngleOpen(true);
-      if (angleReferenceRun) {
-        setCurrentA(angleReferenceRun.currentA);
-        setPoleGapMm(angleReferenceRun.poleGapMm);
-        setShowField3D(true);
-      } else {
-        // Reopened without its solved runs: the angle experiment builds on the
-        // three guided wire solves, so solve them again first.
-        restoreGuidedRunsRef.current();
-      }
-      return;
-    }
-    if (nextStep === 'motor' && angleDone) {
-      setQuizOpen(false);
-      onStageChange?.('solve');
-      setForceAngleOpen(false);
-      setMotorEffectOpen(true);
-      setShowField3D(false);
-      if (!positiveRunAny) restoreGuidedRunsRef.current();
-      return;
-    }
-    if (nextStep === 'check' && motorDone) {
-      onStageChange?.('solve');
-      setQuizOpen(true);
-    }
-  }, [
-    angleDone,
-    angleReferenceRun,
-    comparisonDone,
-    motorDone,
-    onStageChange,
-    positiveDone,
-    positiveRunAny,
-    predictionDone,
-    reverseDone,
-    reversePairGapKey,
-    setStage,
-  ]);
+  // Completion flags
+  const forceFlipped = gapRuns.some((r) => r.currentA > 1) && gapRuns.some((r) => r.currentA < -1);
+  const forceMags = [...new Set(gapRuns.filter((r) => Math.abs(r.currentA) >= 4).map((r) => Math.abs(r.currentA)))].sort((a, b) => a - b);
+  const forceDoubled = forceMags.length >= 2 && forceMags[forceMags.length - 1] >= forceMags[0] * 1.9;
+  const angleExplored = visitedAngles.some((a) => a === 0 || a === 180) || visitedAngles.length >= 3 || angleRuns.length >= 4;
+  const motorExplored = visitedLoopAngles.some((a) => a <= 15 || Math.abs(a - 180) <= 15) || visitedLoopAngles.length >= 4;
 
-  const lessonProgressSteps = React.useMemo<LearningLessonProgressStep[]>(() => [
-    { id: 'predict', label: 'Predict', complete: predictionCorrect, available: true },
-    { id: 'positive', label: '+8 A', complete: positiveComplete, available: predictionDone },
-    { id: 'reverse', label: 'Reverse', complete: reverseComplete, available: positiveDone },
-    { id: 'scale', label: 'Double', complete: comparisonReady, available: reverseDone },
-    { id: 'angle', label: 'θ angle', complete: angleComplete, available: comparisonDone },
-    { id: 'motor', label: 'Motor effect', complete: motorEffectComplete, available: angleDone },
-    { id: 'check', label: 'Check', complete: quizPassed, available: motorDone },
-  ], [
-    angleComplete,
-    angleDone,
-    comparisonDone,
-    comparisonReady,
-    motorDone,
-    motorEffectComplete,
-    positiveComplete,
-    positiveDone,
-    predictionCorrect,
-    predictionDone,
-    quizPassed,
-    reverseComplete,
-    reverseDone,
-  ]);
+  const stepDone: Record<LessonFourStepId, boolean> = {
+    predict: lessonComplete || dirPrediction !== null,
+    force: lessonComplete || (forceFlipped && forceDoubled),
+    angle: lessonComplete || (anglePrediction !== null && angleExplored),
+    motor: lessonComplete || (motorPrediction !== null && motorExplored),
+    check: lessonComplete || quizPassed,
+  };
+
+  const progressSteps = React.useMemo<LearningLessonProgressStep[]>(() => (
+    STEP_ORDER.map((id, idx) => ({
+      id,
+      label: STEP_META[id].shortLabel,
+      complete: stepDone[id],
+      available: idx === 0 || stepDone[STEP_ORDER[idx - 1]] || lessonComplete,
+    }))
+  ), [lessonComplete, stepDone.predict, stepDone.force, stepDone.angle, stepDone.motor, stepDone.check]);
+
+  const goStep = React.useCallback((id: string) => {
+    const next = id as LessonFourStepId;
+    const target = progressSteps.find((s) => s.id === next);
+    if (!target?.available) return;
+    setStepId(next);
+    onStageChange?.(next === 'predict' ? 'design' : 'solve');
+  }, [onStageChange, progressSteps, setStepId]);
 
   const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
-    lessonNumber: 5,
-    lessonCount: 10,
+    lessonNumber: 4,
+    lessonCount: LESSON_COUNT,
     title: 'Turn Field into Force',
-    currentStepId: activeProgressStepId,
-    steps: lessonProgressSteps,
-    onStepSelect: selectProgressStep,
-  }), [activeProgressStepId, lessonProgressSteps, selectProgressStep]);
-  const currentGoal = LESSON_FIVE_GOALS[activeProgressStepId];
+    currentStepId: stepId,
+    steps: progressSteps,
+    onStepSelect: goStep,
+  }), [goStep, progressSteps, stepId]);
 
   React.useEffect(() => {
     onHeaderProgressChange?.(headerProgress);
   }, [headerProgress, onHeaderProgressChange]);
 
-  const forceArrowLength = shownRun ? Math.min(18, 7 + Math.abs(shownRun.forceYN) * 280) : 10;
-  const forceVectors = shownRun && Math.abs(shownRun.forceYN) > 1e-9
-    ? [{ x1Mm: 0, y1Mm: 0, x2Mm: 0, y2Mm: shownRun.forceYN > 0 ? forceArrowLength : -forceArrowLength, label: `F ${forceDirection(shownRun.forceYN)}` }]
-    : [];
-  const showMagnetPathGuide = Boolean(shownRun && fieldSourceMode === 'magnet' && showFluxLayer);
-  const magnetHalfHeightMm = shownRun?.data.magnet_half_height_mm ?? 6;
-  const internalArrowYmm = -magnetHalfHeightMm * 0.42;
-  const gapArrowYmm = magnetHalfHeightMm - 1;
-  const outerReturnYmm = magnetHalfHeightMm + 8;
-  const poleFaceLabels: MeshViewerPointLabel[] = shownRun && fieldSourceMode !== 'wire'
-    ? [
-        { xMm: -shownRun.data.magnet_outer_x_mm + 2.5, yMm: 0, label: 'S', tone: 'south' },
-        { xMm: -shownRun.data.magnet_inner_x_mm - 2.5, yMm: 0, label: 'N', tone: 'north' },
-        { xMm: shownRun.data.magnet_inner_x_mm + 2.5, yMm: 0, label: 'S', tone: 'south' },
-        { xMm: shownRun.data.magnet_outer_x_mm - 2.5, yMm: 0, label: 'N', tone: 'north' },
-      ]
-    : [];
-  const magnetPathVectors: MeshViewerDirectionVector[] = shownRun && showMagnetPathGuide
-    ? [
-        {
-          x1Mm: -shownRun.data.magnet_outer_x_mm + 4,
-          y1Mm: internalArrowYmm,
-          x2Mm: -shownRun.data.magnet_inner_x_mm - 4,
-          y2Mm: internalArrowYmm,
-          label: 'inside S → N',
-          labelYmm: -magnetHalfHeightMm * 0.78,
-          tone: 'slate',
-        },
-        {
-          x1Mm: shownRun.data.magnet_inner_x_mm + 4,
-          y1Mm: internalArrowYmm,
-          x2Mm: shownRun.data.magnet_outer_x_mm - 4,
-          y2Mm: internalArrowYmm,
-          label: 'inside S → N',
-          labelYmm: -magnetHalfHeightMm * 0.78,
-          tone: 'slate',
-        },
-        {
-          x1Mm: -shownRun.data.magnet_inner_x_mm + 0.8,
-          y1Mm: gapArrowYmm,
-          x2Mm: shownRun.data.magnet_inner_x_mm - 0.8,
-          y2Mm: gapArrowYmm,
-          label: 'useful gap field N → S',
-          labelYmm: magnetHalfHeightMm + 2,
-          tone: 'cyan',
-        },
-        {
-          x1Mm: shownRun.data.magnet_outer_x_mm - 1,
-          y1Mm: outerReturnYmm,
-          x2Mm: -shownRun.data.magnet_outer_x_mm + 1,
-          y2Mm: outerReturnYmm,
-          label: 'outer return N → S',
-          labelYmm: outerReturnYmm + 2.5,
-          tone: 'blue',
-          dashed: true,
-        },
-      ]
-    : [];
-
-  const openAngleLab = () => {
-    if (!angleReferenceRun) return;
-    setQuizOpen(false);
-    onStageChange?.('solve');
-    setMotorEffectOpen(false);
-    setForceAngleOpen(true);
-    setCurrentA(angleReferenceRun.currentA);
-    setPoleGapMm(angleReferenceRun.poleGapMm);
-    setShowField3D(true);
-  };
-
-  const openMotorLab = () => {
-    setAngleEvidenceReviewed(true);
-    setForceAngleOpen(false);
-    setMotorEffectOpen(true);
-    setShowField3D(false);
-  };
-
-  const runMotorTorqueSweep = () => {
-    if (!activeMotorSolve || motorSolveBusy || motorSolveError) return;
-    setMotorTorqueAnglesDeg([...MOTOR_TORQUE_SWEEP_DEGREES]);
-    setMotorEffectReviewed(true);
-    setMotorEvidenceReviewed(false);
-    flashInspector();
-  };
-
-  const continueToCheck = () => {
-    setMotorEvidenceReviewed(true);
-    setQuizOpen(true);
-  };
-
-  // One experiment is on screen at a time. The angle and motor experiments each
-  // need a solved run to build on; without one the lab shows the first experiment.
-  const labMode: LabMode = motorEffectOpen && motorReferenceRun
-    ? 'motor'
-    : forceAngleOpen && angleReferenceRun
-      ? 'angle'
-      : 'baseline';
-
-  const labInsight = motorEffectOpen
-    ? !motorEffectReviewed
-      ? 'One FEM side-force solve calibrates the loop. Run the full torque-angle sweep.'
-      : !motorEvidenceReviewed
-        ? 'Torque rises, reverses, and returns to zero. Inspect the full-cycle evidence.'
-        : 'Force becomes useful motion when opposite forces act through a lever arm.'
-    : forceAngleOpen
-      ? !forceAngleSweepComplete
-        ? 'Rotate current through a full cycle, then solve the thirteen signed FEM checkpoints.'
-        : !angleEvidenceReviewed
-          ? 'The curve reveals sin θ. Inspect the evidence before moving to a loop.'
-          : 'Only the current perpendicular to B produces force.'
-      : !positiveComplete
-        ? 'Start at +8 A and reveal the force direction.'
-        : !reverseComplete
-          ? 'Reverse current. The force should reverse with it.'
-          : !comparisonReady
-            ? 'Double current. The force should double too.'
-            : 'Direction and scale are established. Now change the vector angle.';
-
-  // The one next action of the lab, shown at the foot of the left card. The
-  // evidence is always on screen in the Inspect panel, so a "Review" click
-  // draws the eye to it and marks it reviewed; the next click moves on.
-  const labPrimary: { label: string; disabled?: boolean; onClick: () => void } = (() => {
-    if (labMode === 'motor') {
-      if (!motorEffectReviewed) {
-        return {
-          label: motorSolvePending ? 'Solving FEM reference…' : 'Run motor sweep',
-          disabled: motorSolvePending || Boolean(motorSolveError),
-          onClick: runMotorTorqueSweep,
-        };
-      }
-      if (!motorEvidenceReviewed) {
-        return {
-          label: 'Review torque evidence',
-          onClick: () => {
-            setMotorEvidenceReviewed(true);
-            flashInspector();
-          },
-        };
-      }
-      return { label: 'Continue to Check', onClick: continueToCheck };
+  // Active FEA data for MeshViewer + FieldTools hover probe
+  type AnyFieldForceFea = FieldForceData | FieldForceMotorData | FieldForceWireData | FieldForceMagnetData;
+  const shownFeaData = React.useMemo<AnyFieldForceFea | null>(() => {
+    if (stepId === 'force') {
+      if (fieldSource === 'wire') return activeWireOnly ?? activeForceRun?.data ?? null;
+      if (fieldSource === 'magnet') return activeMagnetOnly ?? activeForceRun?.data ?? null;
+      return activeForceRun?.data ?? null;
     }
-    if (labMode === 'angle') {
-      if (!forceAngleSweepComplete) {
-        return {
-          label: forceAngleSolveBusy
-            ? `Solving ${forceAngleSolveProgress.complete}/${forceAngleSolveProgress.total}…`
-            : 'Run angle sweep',
-          disabled: forceAngleSolveBusy,
-          onClick: () => void solveForceAngles([...FORCE_ANGLE_SWEEP_DEGREES]),
-        };
-      }
-      if (!angleEvidenceReviewed) {
-        return {
-          label: 'Review angle evidence',
-          onClick: () => {
-            setAngleEvidenceReviewed(true);
-            flashInspector();
-          },
-        };
-      }
-      return { label: 'Continue: Motor effect', onClick: openMotorLab };
-    }
-    if (requestedRunPending) {
-      return {
-        label: busy ? 'Solving…' : `Solve ${signed(currentA, 0)} A · ${poleGapMm.toFixed(1)} mm`,
-        disabled: busy,
-        onClick: () => void solveCurrent(currentA, poleGapMm),
-      };
-    }
-    if (!comparisonReady) {
-      // Once the setup on screen is solved, the next solve is the next current
-      // the lesson needs (+8 A, then −8 A, then +16 A) at the first solved gap.
-      const nextCurrentA = currentRun ? guidedCurrent : currentA;
-      const nextPoleGapMm = positiveRunAny?.poleGapMm ?? poleGapMm;
-      return {
-        label: busy ? 'Solving…' : `Solve ${signed(nextCurrentA, 0)} A · ${nextPoleGapMm.toFixed(1)} mm`,
-        disabled: busy,
-        onClick: () => void solveCurrent(nextCurrentA, nextPoleGapMm),
-      };
-    }
-    return { label: 'Continue: Change θ', onClick: openAngleLab };
-  })();
+    if (stepId === 'angle') return activeAngleRun?.data ?? baseline8Run?.data ?? null;
+    if (stepId === 'motor') return activeMotorCal?.data ?? baseline8Run?.data ?? null;
+    return null;
+  }, [stepId, fieldSource, activeWireOnly, activeMagnetOnly, activeForceRun, activeAngleRun, baseline8Run, activeMotorCal]);
 
-  const selectCanvasView = (tab: CanvasViewTab) => {
-    setShowField3D(tab === '3d');
-    // The angle experiment has no pressure view. Coming back from 3D with
-    // pressure still selected would draw bare geometry, so show field lines.
-    if (tab === '2d' && labMode === 'angle' && fieldDisplayMode === 'pressure') {
-      setFieldDisplayMode('field');
-      setShowFluxLines(true);
-      setShowFieldIntensity(false);
+  const activeFieldMesh = React.useMemo<{ mesh: FieldMesh; bounds: { xMin: number; xMax: number; yMin: number; yMax: number } } | null>(() => {
+    if (
+      !shownFeaData?.nodes_mm?.length ||
+      !shownFeaData?.triangles?.length ||
+      !shownFeaData.element_bx_t ||
+      !shownFeaData.element_by_t ||
+      !shownFeaData.az_nodal
+    ) {
+      return null;
     }
-  };
+    let xMin = Infinity;
+    let xMax = -Infinity;
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    for (const [x, y] of shownFeaData.nodes_mm) {
+      if (x < xMin) xMin = x;
+      if (x > xMax) xMax = x;
+      if (y < yMin) yMin = y;
+      if (y > yMax) yMax = y;
+    }
+    return {
+      mesh: {
+        nodes: shownFeaData.nodes_mm,
+        triangles: shownFeaData.triangles,
+        bx: shownFeaData.element_bx_t,
+        by: shownFeaData.element_by_t,
+        az: shownFeaData.az_nodal,
+      },
+      bounds: { xMin, xMax, yMin, yMax },
+    };
+  }, [shownFeaData]);
 
-  // The canvas controls, in the same dock as the motor workspace: view tabs and
-  // zoom in the title bar, then the labelled layers. Before the first solve it
-  // is shown greyed out, so the canvas keeps its size when the field appears.
-  // The field layers belong to the 2D solve, so they are off in the 3D view.
-  const renderFieldDock = (kind: 'baseline' | 'angle', unsolved: boolean) => {
-    const in3D = !unsolved && showField3D;
-    const layersOff = unsolved || in3D;
-    const sourceLoading = kind === 'baseline' && !sourceFieldReady;
+  const intensityRange = stepId === 'force' && fieldSource === 'wire'
+    ? WIRE_ONLY_FLUX_RANGE
+    : undefined;
+
+  // Shared 2D | FEA | 3D Dock (matching Lesson 2 & Lesson 3!)
+  const renderLabDock = (hasFea: boolean, allowSourceAndPressure: boolean) => {
+    const activeTab: CanvasView = !hasFea && canvasView === 'fea' ? '2d' : canvasView;
+    const layersOff = !hasFea || activeTab !== 'fea';
     return (
       <LessonDock
         tabs={[
-          { id: '2d', label: '2D' },
-          { id: '3d', label: '3D', disabled: unsolved, title: unsolved ? 'Solve the field first' : undefined },
+          { id: '2d', label: '2D', title: 'Clean 2D engineering schematic without FEA overlays' },
+          { id: 'fea', label: 'FEA', disabled: !hasFea, title: hasFea ? 'Real 2D Magneto2D FEA field + hover probe' : 'Solving FEA…' },
+          { id: '3d', label: '3D', title: 'Persistent 60 FPS interactive 3D model' },
         ]}
-        tab={in3D ? '3d' : '2d'}
-        onTab={selectCanvasView}
-        end={unsolved ? 'Solve to see the field' : <span ref={setZoomSlot} />}
+        tab={activeTab}
+        onTab={(t) => setCanvasView(t as CanvasView)}
+        end={
+          activeTab === 'fea' && hasFea
+            ? <span ref={setZoomSlot} />
+            : activeTab === '2d'
+              ? '2D geometry · switch to FEA for field'
+              : 'Interactive 3D · 60 FPS'
+        }
       >
-        {kind === 'baseline' ? (
+        {allowSourceAndPressure && activeTab === 'fea' ? (
           <LessonDockGroup label="Source">
             <LessonSegmented
               label="Field source"
-              value={fieldSourceMode}
-              onChange={selectFieldSource}
+              value={fieldSource}
+              onChange={(s) => {
+                setFieldSource(s as FieldSourceMode);
+                if (s !== 'combined') setShowPressure(false);
+              }}
               options={[
-                { id: 'combined', label: 'Combined', disabled: unsolved, title: 'The magnets and the wire current together' },
-                { id: 'magnet', label: 'Magnets', disabled: unsolved, title: 'The same setup solved with the wire current switched off' },
-                { id: 'wire', label: 'Wire', disabled: unsolved, title: 'The same setup solved with the magnets switched off' },
+                { id: 'combined', label: 'Combined' },
+                { id: 'magnet', label: 'Magnets' },
+                { id: 'wire', label: 'Wire' },
               ]}
             />
           </LessonDockGroup>
         ) : null}
         <LessonDockGroup label="Show">
-          <LessonDockToggle
-            pressed={!layersOff && fieldDisplayMode === 'field' && showFluxLines}
-            onChange={toggleFluxLines}
-            disabled={layersOff || sourceLoading}
-            title="Lines that follow the direction of the field"
-          >
+          <LessonDockToggle pressed={showFieldLines} onChange={setShowFieldLines} disabled={layersOff}>
             Field lines
           </LessonDockToggle>
-          <LessonDockToggle
-            pressed={!layersOff && fieldDisplayMode === 'field' && showFieldIntensity}
-            onChange={toggleFieldIntensity}
-            disabled={layersOff || sourceLoading}
-            title="Colour by field strength, |B|"
-          >
-            Flux density
+          <LessonDockToggle pressed={showFluxDensity} onChange={setShowFluxDensity} disabled={layersOff}>
+            Flux density |B|
           </LessonDockToggle>
-          {kind === 'baseline' ? (
+          {allowSourceAndPressure ? (
             <LessonDockToggle
-              pressed={!layersOff && fieldDisplayMode === 'pressure'}
-              onChange={togglePressure}
-              disabled={layersOff || fieldSourceMode !== 'combined'}
-              title="Where the field pushes harder on the wire. Needs the combined field."
+              pressed={showPressure && fieldSource === 'combined'}
+              onChange={(on) => { setShowPressure(on); if (on) { setFieldSource('combined'); setShowFluxDensity(true); } }}
+              disabled={layersOff || fieldSource !== 'combined'}
             >
               Pressure
             </LessonDockToggle>
           ) : null}
-          <LessonDockToggle
-            pressed={showMesh}
-            onChange={setShowMesh}
-            disabled={layersOff}
-            title="The triangles the solver divides the space into"
-          >
+          <LessonDockToggle pressed={showMesh} onChange={setShowMesh} disabled={layersOff}>
             Mesh
           </LessonDockToggle>
         </LessonDockGroup>
@@ -1780,632 +1370,937 @@ export const LearningLessonFiveFieldForce: React.FC<LearningLessonFiveFieldForce
     );
   };
 
-  const renderBaselineCanvas = (run: ForceRun) => (
-    <LessonLabCanvas className="field-force-viewer">
-      <LessonLabViewport
-        className="field-force-canvas"
-        label={`${fieldSourceMode === 'combined'
-          ? 'Wire between the poles'
-          : fieldSourceMode === 'magnet' ? 'Magnets only' : 'Wire only'} · ${
-          fieldSourceMode === 'magnet' ? '0 A' : `${signed(run.currentA, 0)} A`
-        } · ${run.poleGapMm.toFixed(1)} mm gaps`}
-      >
-        {showField3D ? (
-          <FieldForce3D
-            currentA={run.currentA}
-            fieldSource={fieldSourceMode}
-            forceYN={run.forceYN}
-            poleGapMm={run.poleGapMm}
-          />
-        ) : (
-          <>
-            {fieldSourceMode === 'combined' && fieldDisplayMode !== 'pressure' ? (
-              <div className="field-force-vector-key" aria-label="Local vector directions at the conductor">
-                <span><small>FIELD</small><b>B: N → S (+X)</b></span>
-                <span><small>CURRENT</small><b>I: {currentSymbol(run.currentA)} {currentAxisLabel(run.currentA)}</b></span>
-                <span className="is-force"><small>RESULT</small><b>F: {forceAxisLabel(run.forceYN)}</b></span>
-              </div>
-            ) : null}
-            {fieldSourceMode === 'wire' && shownWireField ? (
-              <div className="field-force-wire-strength-key" aria-label={`Wire field strength at ${signed(run.currentA, 0)} amperes`}>
-                <span>WIRE FIELD STRENGTH</span>
-                <strong>|I| {Math.abs(run.currentA).toFixed(0)} A · {shownWireField.contour_levels.length} ring{shownWireField.contour_levels.length === 1 ? '' : 's'}</strong>
-                <small>Fixed contour spacing: more rings = stronger field · peak {formatMilliTesla(shownWireField.metrics?.peak_b_t ?? 0)} mT</small>
-              </div>
-            ) : null}
-            {showMagnetPathGuide ? (
-              <div className="field-force-magnet-path-key" aria-label="How the permanent-magnet field closes its loop">
-                <span>EVERY MAGNET HAS BOTH POLE FACES</span>
-                <strong>Gap: left magnet N → right magnet S</strong>
-                <small>Inside each magnet: S → N · outer air and leakage close the loop</small>
-              </div>
-            ) : null}
-            <MeshViewer
-              meshData={sourceField ?? run.data}
-              embedded
-              compactEmbedded
-              toolbarMode="zoom-only"
-              zoomControlsSlot={zoomSlot}
-              splitForceMagnetPolarity
-              showMeshEdges={showMesh}
-              showFieldIntensity={showDensityLayer}
-              fieldIntensityRange={fieldIntensityRange}
-              smoothFieldIntensity
-              fieldLinesVisible={showFluxLayer}
-              animateFieldArrows={showFluxLayer}
-              viewportPanEnabled={false}
-              pointLabels={[
-                ...poleFaceLabels,
-                ...(fieldDisplayMode === 'pressure' ? [] : [{ xMm: 0, yMm: 0, label: fieldSourceMode === 'magnet' ? 'I=0' : currentSymbol(run.currentA), tone: 'neutral' } as MeshViewerPointLabel]),
-              ]}
-              directionVectors={magnetPathVectors}
-              forceVectors={fieldSourceMode === 'combined' && fieldDisplayMode !== 'pressure' ? forceVectors : []}
+  const renderFeaViewer = (data: AnyFieldForceFea, forceYN: number, showForceVec: boolean, showPressureNote: boolean) => {
+    const gapMm = 'pole_gap_mm' in data && typeof data.pole_gap_mm === 'number' ? data.pole_gap_mm : poleGapMm;
+    const innerX = ('magnet_inner_x_mm' in data && typeof data.magnet_inner_x_mm === 'number') ? data.magnet_inner_x_mm : (4 + gapMm);
+    const outerX = ('magnet_outer_x_mm' in data && typeof data.magnet_outer_x_mm === 'number') ? data.magnet_outer_x_mm : (innerX + 24);
+    const midX = (innerX + outerX) / 2;
+    const curA = 'current_a' in data && typeof data.current_a === 'number' ? data.current_a : currentA;
+
+    const isTwoWireMotor = data.fixture === 'current_force_motor'
+      && typeof data.side1_x_mm === 'number'
+      && typeof data.side1_y_mm === 'number'
+      && typeof data.side2_x_mm === 'number'
+      && typeof data.side2_y_mm === 'number';
+
+    const poleLabels: MeshViewerPointLabel[] = isTwoWireMotor
+      ? [
+          { xMm: -midX, yMm: 0, label: 'N', tone: 'north' },
+          { xMm: midX, yMm: 0, label: 'S', tone: 'south' },
+          {
+            xMm: data.side1_x_mm!,
+            yMm: data.side1_y_mm!,
+            label: curA >= 0 ? '•' : '×',
+            tone: 'neutral',
+            textScale: 1.55,
+          },
+          {
+            xMm: data.side2_x_mm!,
+            yMm: data.side2_y_mm!,
+            label: curA >= 0 ? '×' : '•',
+            tone: 'neutral',
+            textScale: 1.55,
+          },
+        ]
+      : fieldSource === 'wire'
+        ? [{
+            xMm: 0,
+            yMm: 0,
+            label: curA > 0 ? '•' : curA < 0 ? '×' : '0 A',
+            tone: 'neutral',
+            textScale: Math.abs(curA) < 0.01 ? 1.0 : 1.7,
+          }]
+        : [
+            { xMm: -midX, yMm: 0, label: 'N', tone: 'north' },
+            { xMm: midX, yMm: 0, label: 'S', tone: 'south' },
+            {
+              xMm: 0,
+              yMm: 0,
+              label: fieldSource === 'magnet' ? '0 A' : curA > 0 ? '•' : curA < 0 ? '×' : '0 A',
+              tone: 'neutral',
+              textScale: fieldSource === 'magnet' || Math.abs(curA) < 0.01 ? 1.0 : 1.7,
+            },
+          ];
+
+    let forceVectors: MeshViewerForceVector[] = [];
+    if (isTwoWireMotor && showForceVec) {
+      const f1x = data.side1_force_x_n ?? 0;
+      const f1y = data.side1_force_y_n ?? data.active_side_force_y_n ?? 0;
+      const f2x = data.side2_force_x_n ?? 0;
+      const f2y = data.side2_force_y_n ?? data.opposite_side_force_y_n ?? 0;
+      const f1Mag = Math.hypot(f1x, f1y);
+      const f2Mag = Math.hypot(f2x, f2y);
+      const scaleMm = (mag: number) => Math.min(18, Math.max(9.5, mag * 1500));
+      if (f1Mag > 1e-6) {
+        const len1 = scaleMm(f1Mag);
+        forceVectors.push({
+          x1Mm: data.side1_x_mm!,
+          y1Mm: data.side1_y_mm!,
+          x2Mm: data.side1_x_mm! + (f1x / f1Mag) * len1,
+          y2Mm: data.side1_y_mm! + (f1y / f1Mag) * len1,
+          label: `F₁ ${(f1Mag * 1e3).toFixed(1)} mN`,
+        });
+      }
+      if (f2Mag > 1e-6) {
+        const len2 = scaleMm(f2Mag);
+        forceVectors.push({
+          x1Mm: data.side2_x_mm!,
+          y1Mm: data.side2_y_mm!,
+          x2Mm: data.side2_x_mm! + (f2x / f2Mag) * len2,
+          y2Mm: data.side2_y_mm! + (f2y / f2Mag) * len2,
+          label: `F₂ ${(f2Mag * 1e3).toFixed(1)} mN`,
+        });
+      }
+    } else if (showForceVec && Math.abs(forceYN) > 1e-6) {
+      const arrowLenMm = Math.min(28, Math.max(12, Math.abs(forceYN) * 140));
+      forceVectors = [{
+        x1Mm: 0,
+        y1Mm: 0,
+        x2Mm: 0,
+        y2Mm: (forceYN >= 0 ? 1 : -1) * arrowLenMm,
+        label: `F ${signed(forceYN * 1e3, 1)} mN`,
+      }];
+    }
+
+    const forceUp = forceYN >= 0;
+    return (
+      <>
+        <MeshViewer
+          meshData={data}
+          embedded
+          compactEmbedded
+          toolbarMode="zoom-only"
+          zoomControlsSlot={zoomSlot}
+          splitForceMagnetPolarity
+          showMeshEdges={showMesh}
+          showFieldIntensity={showFluxDensity || showPressureNote}
+          fieldIntensityRange={intensityRange}
+          smoothFieldIntensity
+          fieldLinesVisible={showFieldLines}
+          animateFieldArrows={showFieldLines}
+          viewportPanEnabled={false}
+          pointLabels={poleLabels}
+          forceVectors={forceVectors}
+          modelOverlay={activeFieldMesh ? (
+            <FieldTools
+              tool="probe"
+              mesh={activeFieldMesh.mesh}
+              bounds={activeFieldMesh.bounds}
+              lines={[]}
+              onTrace={() => undefined}
+              gate={NOOP_GATE}
+              onGateChange={() => undefined}
+              onProbeChange={setProbeReading}
             />
-            {fieldSourceMode === 'combined' && fieldDisplayMode === 'pressure' ? (
-              <FieldPressureOverlay currentA={run.currentA} forceYN={run.forceYN} />
-            ) : null}
-            {fieldSourceMode === 'wire' && !shownWireField ? (
-              <div className={`field-force-wire-load${wireFieldError ? ' is-error' : ''}`} role="status">
-                <strong>{wireFieldError ? 'Wire-only solve failed' : 'Solving the conductor field…'}</strong>
-                <span>{wireFieldError ?? 'Permanent-magnet sources are disabled; Gmsh and Magneto2D are solving the same geometry.'}</span>
-                {wireFieldError ? <button type="button" onClick={() => void loadWireField(run.currentA, run.poleGapMm)}>Retry</button> : null}
-              </div>
-            ) : null}
-            {fieldSourceMode === 'magnet' && !shownMagnetField ? (
-              <div className={`field-force-wire-load${magnetFieldError ? ' is-error' : ''}`} role="status">
-                <strong>{magnetFieldError ? 'Magnet-only solve failed' : 'Solving the permanent-magnet field…'}</strong>
-                <span>{magnetFieldError ?? 'The conductor current is set to zero; Gmsh and Magneto2D are solving the same pole geometry.'}</span>
-                {magnetFieldError ? <button type="button" onClick={() => void loadMagnetField(run.poleGapMm)}>Retry</button> : null}
-              </div>
-            ) : null}
-          </>
-        )}
-      </LessonLabViewport>
-      {renderFieldDock('baseline', false)}
-    </LessonLabCanvas>
-  );
-
-  // Shown until the setup on screen has been solved: the picture follows the
-  // controls at once, and the dock is greyed out until there is a field to draw.
-  const renderSetupPreview = () => (
-    <LessonLabCanvas className="field-force-viewer">
-      <LessonLabViewport
-        className="is-centered"
-        label={`Wire between magnetic poles · ${signed(currentA, 0)} A · ${poleGapMm.toFixed(1)} mm each side`}
-        hint={requestedRunPending ? 'Setup changed · not solved yet' : 'Not solved yet'}
-      >
-        <section className="field-force-empty-stage">
-          <FieldForcePredictionDiagram currentA={currentA} poleGapMm={poleGapMm} setupPreview />
-          <div>
-            <h2>{requestedRunPending ? 'The setup moved with you.' : 'Start at +8 A.'}</h2>
-            <p>{requestedRunPending ? 'Solve once to replace this geometry preview with the new FEM field and force.' : 'Magneto2D solves B, then integrates J × B over the conductor’s 10 mm depth.'}</p>
-          </div>
-        </section>
-      </LessonLabViewport>
-      {renderFieldDock('baseline', true)}
-    </LessonLabCanvas>
-  );
-
-  const renderAngleCanvas = (referenceRun: ForceRun) => (
-    <LessonLabCanvas className="field-force-viewer field-force-angle-viewer">
-      <LessonLabViewport
-        className="field-force-canvas"
-        label={`${signed(referenceRun.currentA, 0)} A current turned to θ = ${forceAngleDeg}°`}
-        hint={activeForceAngleRun
-          ? `Solved with I⊥ = ${signed(activeForceAngleRun.effectiveCurrentA, 2)} A`
-          : 'Preview · this angle is not solved yet'}
-      >
-        {showField3D ? (
-          <FieldForce3D
-            angleDeg={forceAngleDeg}
-            currentA={referenceRun.currentA}
-            fieldSource="combined"
-            forceYN={forceAngleFEMN}
-            poleGapMm={referenceRun.poleGapMm}
-          />
-        ) : (
-          <>
-            <MeshViewer
-              meshData={forceAngleFieldRun?.data ?? referenceRun.data}
-              embedded
-              compactEmbedded
-              toolbarMode="zoom-only"
-              zoomControlsSlot={zoomSlot}
-              splitForceMagnetPolarity
-              showMeshEdges={showMesh}
-              showFieldIntensity={forceAngleShowDensityLayer}
-              fieldIntensityRange={forceAngleIntensityRange}
-              smoothFieldIntensity
-              fieldLinesVisible={forceAngleShowFluxLayer}
-              animateFieldArrows={forceAngleShowFluxLayer}
-              viewportPanEnabled={false}
-              pointLabels={[
-                ...poleFaceLabels,
-                {
-                  xMm: 0,
-                  yMm: 0,
-                  label: currentSymbol(forceAngleFieldCurrentA),
-                  tone: 'neutral',
-                } as MeshViewerPointLabel,
-              ]}
-              forceVectors={forceAngleForceVectors}
-            />
-            {!activeForceAngleRun ? (
-              <div className="field-force-angle-reference-note" role="status">
-                Showing the θ = 90° reference field. Run θ = {forceAngleDeg}° FEM to replace it.
-              </div>
-            ) : null}
-          </>
-        )}
-        {forceAngleSolveBusy ? (
-          <div className="field-force-angle-solve-overlay" role="status">
-            <strong>Running Magneto2D angle sweep…</strong>
-            <span>{forceAngleSolveProgress.complete} / {forceAngleSolveProgress.total} checkpoints · current view θ {forceAngleDeg}°</span>
-          </div>
-        ) : null}
-      </LessonLabViewport>
-      {renderFieldDock('angle', false)}
-    </LessonLabCanvas>
-  );
-
-  // The loop is a drawing, not a solved field, so its dock has the two views
-  // and no field layers.
-  const renderMotorCanvas = (referenceRun: ForceRun) => (
-    <LessonLabCanvas className="field-force-viewer motor-effect-viewer">
-      <LessonLabViewport
-        className="field-force-canvas motor-effect-canvas"
-        label="One current loop between the poles"
-        hint={`${signed(motorLoopCurrentA, 0)} A · loop angle δ = ${motorLoopAngleDeg}°`}
-      >
-        {showField3D ? (
-          <MotorEffectLoop3D
-            currentA={motorLoopCurrentA}
-            fieldT={motorFieldT}
-            sideForceN={motorSideForceN}
-            loopAngleDeg={motorLoopAngleDeg}
-            torqueNm={motorTorqueNm}
-          />
-        ) : (
-          <MotorEffectLoopDiagram
-            currentA={motorLoopCurrentA}
-            fieldT={motorFieldT}
-            sideForceN={motorSideForceN}
-            torqueNm={motorTorqueNm}
-            loopAngleDeg={motorLoopAngleDeg}
-          />
-        )}
-        {motorSolvePending || motorSolveError ? (
-          <div className={`motor-effect-solve-overlay${motorSolveError ? ' is-error' : ''}`} role="status">
-            <strong>{motorSolveError ? 'Motor-effect FEM solve failed' : 'Running Magneto2D FEM solve…'}</strong>
-            <span>
-              {motorSolveError
-                ? motorSolveError
-                : `${signed(motorLoopCurrentA, 0)} A · δ ${motorLoopAngleDeg}° · ${referenceRun.poleGapMm.toFixed(1)} mm gap`}
+          ) : undefined}
+        />
+        {showPressureNote && Math.abs(forceYN) > 1e-6 ? (
+          <div className="ff-pressure-overlay" aria-hidden="true">
+            <span className={`ff-pressure-badge ${forceUp ? 'is-low' : 'is-high'}`}>
+              {forceUp ? 'Low B²/2μ₀ pressure (fields oppose) → wire pushed toward here ↑' : 'High B²/2μ₀ pressure (fields add) → pushes wire DOWN ↓'}
             </span>
-            {motorSolveError ? (
-              <button type="button" onClick={() => setMotorSolveNonce((nonce) => nonce + 1)}>Retry</button>
-            ) : null}
+            <span className={`ff-pressure-badge ${forceUp ? 'is-high' : 'is-low'}`}>
+              {forceUp ? 'High B²/2μ₀ pressure (fields add) → pushes wire UP ↑' : 'Low B²/2μ₀ pressure (fields oppose) → wire pushed toward here ↓'}
+            </span>
           </div>
         ) : null}
-      </LessonLabViewport>
-      <LessonDock
-        tabs={[{ id: '2d', label: '2D' }, { id: '3d', label: '3D' }]}
-        tab={showField3D ? '3d' : '2d'}
-        onTab={selectCanvasView}
-        end={showField3D ? 'Drag to orbit' : 'Seen from above'}
-      />
-    </LessonLabCanvas>
-  );
+      </>
+    );
+  };
 
-  const currentStepNumber = Math.max(1, lessonProgressSteps.findIndex((item) => item.id === activeProgressStepId) + 1);
-  const currentStepLabel = lessonProgressSteps.find((item) => item.id === activeProgressStepId)?.label ?? '';
-  const goalCard = (
-    <LessonGoal step={currentStepNumber} total={lessonProgressSteps.length} title={currentGoal.title} detail={currentGoal.detail} />
-  );
+  const stepIndex = STEP_ORDER.indexOf(stepId) + 1;
+  const meta = STEP_META[stepId];
+  const goalCard = <LessonGoal step={stepIndex} total={STEP_ORDER.length} title={meta.title} detail={meta.detail} />;
 
-  // The lesson's terms sit beside whatever is being read or measured.
-  const screenTerms = LESSON_FIVE_SCREEN_TERMS[quizOpen ? 'check' : lessonStage === 'design' ? 'predict' : labMode];
-  const termsBox = <LessonTerms terms={screenTerms.map((id) => LESSON_FIVE_TERMS[id])} />;
+  // ── Center Stage ──
+  const renderStage = () => {
+    if (stepId === 'check') {
+      return (
+        <LessonLabViewport label={`Knowledge Check · ${QUIZ.length} Questions`} className="is-scroll">
+          <KnowledgeCheck questions={QUIZ} onPassedChange={setQuizPassed} />
+        </LessonLabViewport>
+      );
+    }
 
+    if (stepId === 'predict') {
+      const revealed = dirPrediction !== null;
+      return (
+        <LessonLabCanvas className="field-force-viewer">
+          <LessonLabViewport
+            label={predictView === '2d' ? 'Wire Between N42 Poles · Predict F = I × B' : 'Interactive 3D Wire & Poles · Predict I × B'}
+            hint={predictView === '2d' ? 'Toggle ⊙ / ⊗ or switch to 3D, then predict 1–3' : undefined}
+            className={predictView === '2d' ? 'is-centered' : ''}
+          >
+            {predictView === '2d' ? (
+              <ForceGeometry2D
+                currentA={previewCurrentA}
+                poleGapMm={poleGapMm}
+                revealed={revealed}
+                subtitle={revealed ? 'Right-hand rule (+Z × +X = +Y) and magnetic pressure agree: net upward push!' : 'Compare the 2D slice with the 3D view, then pick 1–3 on the left.'}
+              />
+            ) : (
+              <FieldForce3D
+                currentA={previewCurrentA}
+                fieldSource="combined"
+                forceYN={previewCurrentA >= 0 ? 0.026 : -0.026}
+                poleGapMm={poleGapMm}
+                previewOnly={!revealed}
+              />
+            )}
+          </LessonLabViewport>
+          <LessonDock
+            tabs={[
+              { id: '2d', label: '2D' },
+              { id: '3d', label: '3D' },
+            ]}
+            tab={predictView}
+            onTab={(t) => setPredictView(t as '2d' | '3d')}
+            end={(
+              <button
+                type="button"
+                className="ff-dock-flip"
+                onClick={() => setPreviewCurrentA((v) => -v)}
+              >
+                Flip: {previewCurrentA >= 0 ? '⊙ +8 A' : '⊗ −8 A'}
+              </button>
+            )}
+          />
+        </LessonLabCanvas>
+      );
+    }
+
+    if (stepId === 'force') {
+      const showing2d = canvasView === '2d' || (!shownFeaData && canvasView === 'fea');
+      return (
+        <LessonLabCanvas className="field-force-viewer">
+          <LessonLabViewport
+            label={`Wire Between Poles · ${signed(currentA, 0)} A · ${poleGapMm.toFixed(1)} mm gap`}
+            hint={
+              busy
+                ? 'Solving Magneto2D FEA…'
+                : showing2d
+                  ? 'Clean 2D geometry (no FEA)'
+                  : canvasView === 'fea'
+                    ? 'Hover above & below the wire to compare |B|'
+                    : undefined
+            }
+            className={showing2d ? 'is-centered' : ''}
+          >
+            {showing2d ? (
+              <ForceGeometry2D
+                currentA={currentA}
+                poleGapMm={poleGapMm}
+                forceYN={activeForceRun?.forceYN ?? null}
+                revealed
+              />
+            ) : canvasView === '3d' ? (
+              <FieldForce3D
+                currentA={currentA}
+                fieldSource={fieldSource}
+                forceYN={activeForceRun?.forceYN ?? 0}
+                poleGapMm={poleGapMm}
+              />
+            ) : shownFeaData ? (
+              renderFeaViewer(shownFeaData, activeForceRun?.forceYN ?? 0, fieldSource === 'combined', showPressure && fieldSource === 'combined')
+            ) : null}
+          </LessonLabViewport>
+          {renderLabDock(Boolean(shownFeaData), true)}
+        </LessonLabCanvas>
+      );
+    }
+
+    if (stepId === 'angle') {
+      const showing2d = canvasView === '2d' || (!shownFeaData && canvasView === 'fea');
+      return (
+        <LessonLabCanvas className="field-force-viewer">
+          <LessonLabViewport
+            label={`Angle Sweep · θ = ${angleDeg}° · I⊥ = ${signed(effectiveAngleCurrentA(DEFAULT_CURRENT_A, angleDeg), 1)} A`}
+            hint={
+              busy
+                ? 'Solving θ checkpoint FEA…'
+                : showing2d
+                  ? 'Top-down X–Z projection (no FEA)'
+                  : canvasView === 'fea'
+                    ? '2D FEA solved at effective perpendicular current I⊥ = I·sin θ'
+                    : undefined
+            }
+            className={showing2d ? 'is-centered' : ''}
+          >
+            {showing2d ? (
+              <AngleGeometry2D angleDeg={angleDeg} currentA={DEFAULT_CURRENT_A} forceYN={liveAngleForceN} />
+            ) : canvasView === '3d' ? (
+              <FieldForce3D
+                angleDeg={angleDeg}
+                currentA={DEFAULT_CURRENT_A}
+                fieldSource="combined"
+                forceYN={liveAngleForceN}
+                poleGapMm={poleGapMm}
+              />
+            ) : shownFeaData ? (
+              renderFeaViewer(shownFeaData, liveAngleForceN, true, false)
+            ) : null}
+          </LessonLabViewport>
+          {renderLabDock(Boolean(shownFeaData), false)}
+        </LessonLabCanvas>
+      );
+    }
+
+    // stepId === 'motor'
+    const showing2d = canvasView === '2d' || (!shownFeaData && canvasView === 'fea');
+    return (
+      <LessonLabCanvas className="field-force-viewer">
+        <LessonLabViewport
+          label={`Motor Effect Loop · δ = ${Math.round(loopAngleDeg)}° · τ = ${signed(liveTorqueNm * 1e3, 2)} mN·m`}
+          hint={
+            busy
+              ? 'Solving 2-conductor rotating loop FEA…'
+              : showing2d
+                ? 'End-on 2D cross-section & lever arm (no FEA)'
+                : canvasView === 'fea'
+                  ? 'Real 2-conductor loop FEA · hover anywhere to probe |B|'
+                  : undefined
+          }
+          className={showing2d ? 'is-centered' : ''}
+        >
+          {showing2d ? (
+            <MotorLoopGeometry2D
+              loopAngleDeg={Math.round(loopAngleDeg)}
+              currentA={motorCurrentA}
+              sideForceN={liveSideForceN}
+              torqueNm={liveTorqueNm}
+            />
+          ) : canvasView === '3d' ? (
+            <MotorEffectLoop3D
+              currentA={motorCurrentA}
+              fieldT={activeMotorCal?.meanBxT ?? baseline8Run?.meanBxT ?? 0.32}
+              sideForceN={liveSideForceN}
+              loopAngleDeg={Math.round(loopAngleDeg)}
+              torqueNm={liveTorqueNm}
+            />
+          ) : shownFeaData ? (
+            renderFeaViewer(shownFeaData, motorSign * liveSideForceN, true, false)
+          ) : null}
+        </LessonLabViewport>
+        {renderLabDock(Boolean(shownFeaData), false)}
+      </LessonLabCanvas>
+    );
+  };
+
+  // ── Left Panel Footer ──
+  const onRestart = React.useContext(LessonRestartContext);
+  const renderFooter = () => {
+    if (stepId === 'predict') {
+      return (
+        <LessonNextStep restart={false}>
+          <button type="button" className="learning-primary-button" disabled={!dirPrediction} onClick={() => goStep('force')}>
+            {dirPrediction ? 'Next: Solve Wire Force (FEA) →' : 'Pick 1–3 above ↑'}
+          </button>
+          <div className="lesson-lab-next-row">
+            <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
+            {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+          </div>
+        </LessonNextStep>
+      );
+    }
+
+    if (stepId === 'force') {
+      const nextI = !gapRuns.some((r) => r.currentA < -1) ? -8 : !forceDoubled ? 16 : null;
+      return (
+        <LessonNextStep restart={false}>
+          {forceFlipped && forceDoubled ? (
+            <button type="button" className="learning-primary-button" onClick={() => goStep('angle')}>
+              Next: Rotate Wire Angle θ →
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="learning-primary-button"
+              disabled={busy}
+              onClick={() => { if (nextI !== null) setCurrentA(nextI); }}
+            >
+              {busy ? 'Solving…' : `Try ${signed(nextI ?? -8, 0)} A →`}
+            </button>
+          )}
+          <div className="lesson-lab-next-row">
+            <LessonLink variant="back" onClick={() => goStep('predict')}>← Predict</LessonLink>
+            <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+            {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+          </div>
+        </LessonNextStep>
+      );
+    }
+
+    if (stepId === 'angle') {
+      const ready = anglePrediction !== null && angleExplored;
+      return (
+        <LessonNextStep restart={false}>
+          {ready ? (
+            <button type="button" className="learning-primary-button" onClick={() => goStep('motor')}>
+              Next: Build the Motor Loop →
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="learning-primary-button"
+              disabled={!anglePrediction}
+              onClick={() => setAngleDeg(0)}
+            >
+              {!anglePrediction ? 'Pick prediction above ↑' : 'Try θ = 0° (Parallel) →'}
+            </button>
+          )}
+          <div className="lesson-lab-next-row">
+            <LessonLink variant="back" onClick={() => goStep('force')}>← Wire &amp; BIL</LessonLink>
+            <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+            {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+          </div>
+        </LessonNextStep>
+      );
+    }
+
+    if (stepId === 'motor') {
+      const ready = motorPrediction !== null && motorExplored;
+      return (
+        <LessonNextStep restart={false}>
+          {ready ? (
+            <button type="button" className="learning-primary-button" onClick={() => goStep('check')}>
+              Next: Knowledge Check →
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="learning-primary-button"
+              disabled={!motorPrediction}
+              onClick={() => setLoopAngleDeg(0)}
+            >
+              {!motorPrediction ? 'Pick prediction above ↑' : 'Inspect δ = 0° Dead Spot →'}
+            </button>
+          )}
+          <div className="lesson-lab-next-row">
+            <LessonLink variant="back" onClick={() => goStep('angle')}>← Angle θ</LessonLink>
+            <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+            {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+          </div>
+        </LessonNextStep>
+      );
+    }
+
+    return (
+      <LessonNextStep restart={false}>
+        {quizPassed || lessonComplete ? (
+          <a className="learning-primary-button" href="/tutorials/rotor-chase">
+            Next: Give the Rotor Something to Chase →
+          </a>
+        ) : (
+          <button type="button" className="learning-primary-button" disabled>
+            Complete check →
+          </button>
+        )}
+        <div className="lesson-lab-next-row">
+          <LessonLink variant="back" onClick={() => goStep('motor')}>← Motor Loop</LessonLink>
+          <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+          {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+        </div>
+      </LessonNextStep>
+    );
+  };
+
+  // ── Right Panel (Inspect / Live Measurements + Plots + Roadmap) ──
+  const leverFraction = Math.abs(Math.sin((loopAngleDeg * Math.PI) / 180));
   const inspectPanel = (
     <LessonLabPanel
-      ref={inspectorRef}
       side="inspect"
-      kicker="Inspect"
-      title={lessonStage === 'design'
-        ? 'Nothing solved yet'
-        : labMode === 'motor' ? 'Motor torque' : labMode === 'angle' ? 'Force vs angle' : 'Force vs current'}
-      summary={lessonStage === 'design'
-        ? 'Make your prediction first. The solved force and its measurements appear here in the next step.'
-        : labMode === 'motor'
-          ? 'Two equal and opposite forces on one loop of wire.'
-          : labMode === 'angle'
-            ? 'The same current, turned through a full circle.'
-            : 'Each solved current adds a point to the plot.'}
-      label="Lesson evidence and solved results"
-      flash={inspectorFlash}
-      // New evidence appears at the top of the card: bring it back into view
-      // when the step changes or a solve adds to it.
-      scrollTopKey={`${activeProgressStepId}:${runs.length}:${forceAngleSweepSolvedCount}:${motorTorqueAnglesDeg.length}`}
+      kicker="Readout"
+      title={meta.label}
+      summary={
+        stepId === 'predict'
+          ? 'Current crossing a magnetic field feels F = I × B.'
+          : stepId === 'force'
+            ? 'Unequal magnetic pressure (B²/2μ₀) creates F = B·I·L.'
+            : stepId === 'angle'
+              ? 'Only the perpendicular projection I⊥ = I·sin θ creates force.'
+              : stepId === 'motor'
+                ? 'Separated opposite forces create torque τ = 2·r·F·sin δ.'
+                : 'Connect I × B direction, BIL scaling, sin θ, and torque couples.'
+      }
+      label="Live measurements and solved curves"
     >
-      {lessonStage === 'design' ? (
-        <LessonOutline
-          steps={lessonProgressSteps.map((item) => ({
-            id: item.id,
-            label: item.label,
-            detail: LESSON_FIVE_GOALS[item.id as LessonFiveProgressStepId].detail,
-          }))}
-          currentId={activeProgressStepId}
-        />
-      ) : labMode === 'angle' && angleReferenceRun ? (
-        <section
-          className="field-force-results field-force-angle-results"
-          aria-label="Force on the wire across the full range of current angles"
-          aria-busy={forceAngleSolveBusy}
+      {stepId === 'predict' ? (
+        <MetricGrid
+          title="Vector Setup"
+          badge="Right-hand rule"
+          items={[
+            { label: 'Field B', value: '→ +X', tone: 'blue' },
+            { label: 'Current I', value: previewCurrentA >= 0 ? '⊙ +Z' : '⊗ −Z', tone: 'amber' },
+            { label: 'Force F', value: dirPrediction ? (previewCurrentA >= 0 ? '↑ +Y' : '↓ −Y') : '?', tone: 'emerald' },
+          ]}
         >
-          <header>
-            <div>
-              <p className="learning-kicker">Full turn · {FORCE_ANGLE_SWEEP_DEGREES.length} solved points</p>
-              <h2>Force rises, reverses, and returns to zero.</h2>
-            </div>
-            <span>θ {forceAngleDeg}°</span>
-          </header>
-          <ForceAnglePlot
-            activeAngleDeg={forceAngleDeg}
-            runs={forceAngleRunsAtReference}
-            forceAt90N={angleReferenceRun.forceYN}
-            bilForceAt90N={angleReferenceRun.forceBilN}
-            onSelect={selectForceAngle}
-          />
-          <section className="field-force-readout">
-            <div><span>Solved points</span><strong>{forceAngleSweepSolvedCount} / {FORCE_ANGLE_SWEEP_DEGREES.length}</strong></div>
-            <div><span>Current across the field, I<sub>⊥</sub></span><strong>{signed(forceAngleEffectiveCurrentA, 2)} A</strong></div>
-            <div><span>{activeForceAngleRun ? 'Solved force' : 'Preview, scaled from 90°'}</span><strong>{signed(forceAngleFEMN * 1e3)} mN</strong></div>
-            <div><span>BIL estimate</span><strong>{signed(forceAngleBilN * 1e3)} mN</strong></div>
-          </section>
-          <p className="field-force-angle-insight">
-            The solid cyan curve uses the 90° FEM force as its amplitude and evaluates F(θ) = F<sub>90</sub> sin θ through 360°. Thirteen signed Magneto2D checkpoints validate both halves of the cycle; the dashed amber curve is the independent BIL estimate.
+          <p className="mx-micro-note">
+            Every stator slot in a motor holds a copper conductor crossing the rotor’s airgap field. This exact <strong>I × B</strong> push is what spins the shaft.
           </p>
-        </section>
-      ) : labMode === 'motor' ? (
-        <section className="field-force-results motor-effect-results" aria-label="Motor effect force and torque result" aria-busy={motorSolvePending}>
-          <header>
-            <div>
-              <p className="learning-kicker">One loop of wire</p>
-              <h2>Turn the loop through the field.</h2>
-            </div>
-            <span>{activeMotorSolve ? `τ ${motorTorqueDirection}` : 'FEM…'}</span>
-          </header>
-          {motorSolveError || motorSolvePending ? (
-            <p className={motorSolveError ? 'lesson-lab-error' : 'lesson-lab-note'} role="status">
-              {motorSolveError ?? `Solving ${signed(motorLoopCurrentA, 0)} A at loop angle ${motorLoopAngleDeg}°…`}
-            </p>
-          ) : null}
-          <section className="motor-effect-equation-flow">
-            <div><small>Force on each side</small><strong>∫ J × B dV</strong><span>{activeMotorSolve ? `${(motorSideForceN * 1e3).toFixed(1)} mN` : 'awaiting solve'}</span></div>
-            <b>×</b>
-            <div><small>Lever arm at δ = {motorLoopAngleDeg}°</small><strong>2r sin δ</strong><span>{(24 * Math.sin((motorLoopAngleDeg * Math.PI) / 180)).toFixed(1)} mm</span></div>
-            <b>=</b>
-            <div className="is-result"><small>Torque on the loop</small><strong>τ = 2rF sin δ</strong><span>{activeMotorSolve ? `${signed(motorTorqueNm * 1e3, 2)} mN·m` : 'awaiting solve'}</span></div>
-          </section>
-          <section className="motor-effect-force-pair">
-            <div>
-              <span>AB · left active side</span>
-              <strong>{motorLoopCurrentA >= 0 ? '⊙ up (+Y)' : '⊗ down (−Y)'}</strong>
-              <small>{activeMotorSolve ? `${(motorSideForceN * 1e3).toFixed(1)} mN` : 'FEM pending'}</small>
-            </div>
-            <div>
-              <span>CD · right active side</span>
-              <strong>{motorLoopCurrentA >= 0 ? '⊗ down (−Y)' : '⊙ up (+Y)'}</strong>
-              <small>{activeMotorSolve ? `${(motorSideForceN * 1e3).toFixed(1)} mN` : 'FEM pending'}</small>
-            </div>
-          </section>
-          <div className="motor-effect-balance">
-            <span><b>Net force ≈ 0</b> · equal + opposite</span>
-            <span><b>Torque follows sin δ</b> · projected lever arms</span>
-          </div>
-          {activeMotorSolve ? (
-            <MotorTorqueAnglePlot
-              sampledAnglesDeg={motorTorqueAnglesDeg}
-              activeAngleDeg={motorLoopAngleDeg}
-              torqueMaxNm={motorTorqueMaxNm}
-              currentA={motorLoopCurrentA}
-              onSelect={selectMotorLoopAngle}
-            />
-          ) : null}
-          <p className="motor-effect-insight">
-            Magneto2D solves the active-side force once. The full-cycle sweep projects that FEM force through the rotating lever arm, so torque is zero at alignment, peaks a quarter-turn away, and reverses over the second half-cycle.
-          </p>
-        </section>
-      ) : runs.length ? (
-        <section className="field-force-results is-chart-first" aria-label="Solved force comparison">
-          <header>
-            <div>
-              <p className="learning-kicker">{shownRun?.poleGapMm.toFixed(1) ?? poleGapMm.toFixed(1)} mm each side</p>
-              <h2>Current sets direction and strength.</h2>
-            </div>
-            <span>{runsAtGap.length} run{runsAtGap.length === 1 ? '' : 's'}</span>
-          </header>
-          <ForcePlot runs={runsAtGap} activeCurrentA={currentRun?.currentA ?? shownRun?.currentA ?? null} onSelect={selectSolvedCurrent} />
-        </section>
-      ) : (
-        <section className="field-force-status-empty">
-          <p className="learning-kicker">Solved forces</p>
-          <h2>Awaiting the +8 A frame</h2>
-          <p>The force plot and its numbers will appear here, beside the field view.</p>
-          <ol>
-            <li><span>1</span> Solve +8 A</li>
-            <li><span>2</span> Reverse to −8 A</li>
-            <li><span>3</span> Double to +16 A</li>
-          </ol>
-        </section>
-      )}
-
-      {lessonStage === 'solve' && labMode === 'baseline' && shownRun && fieldDisplayMode === 'pressure' && !showField3D ? (
-        <section className="lesson-lab-card" aria-label="How to read the pressure view">
-          <h3>Reading the pressure view</h3>
-          <p className="lesson-lab-note">
-            On one side of the wire its own field adds to the magnets’ field; on the other it subtracts.
-            The side with the stronger field pushes harder, so the wire is pushed toward the weaker side.
-            In air the pressure is B² / 2μ₀.
-          </p>
-        </section>
+        </MetricGrid>
       ) : null}
 
-      {termsBox}
+      {stepId === 'force' ? (
+        <>
+          <MetricGrid
+            title="Wire Force (2D FEA)"
+            badge={`gap ${poleGapMm.toFixed(1)} mm`}
+            items={[
+              { label: 'FEA Fᵧ', value: activeForceRun ? `${signed(activeForceRun.forceYN * 1e3, 1)} mN` : '…', tone: 'amber' },
+              { label: 'BIL Model', value: activeForceRun ? `${signed(activeForceRun.forceBilN * 1e3, 1)} mN` : '…', tone: 'blue' },
+              { label: 'Gap Bₓ', value: activeForceRun ? `${activeForceRun.meanBxT.toFixed(2)} T` : '…', tone: 'emerald' },
+            ]}
+          >
+            <ForceVsCurrentPlot
+              runs={gapRuns}
+              activeCurrentA={activeForceRun?.currentA ?? currentA}
+              meanBxT={activeForceRun?.meanBxT ?? 0.32}
+              onSelect={setCurrentA}
+            />
+          </MetricGrid>
+          <ProbeReadoutCard reading={probeReading} hint="Switch to FEA & hover below vs above the wire to see stronger |B| on the high-pressure side." />
+          <section className="mx-equation-card">
+            <span>Lorentz Force · Straight Wire</span>
+            <code>F = B · I · L   (L = 10 mm)</code>
+            <p>Tightening the pole gap boosts B linearly, increasing force without adding a single watt of I²R copper heat.</p>
+          </section>
+        </>
+      ) : null}
 
-      {lessonStage === 'solve' && labMode === 'baseline' && shownRun ? (
-        <details className="field-force-evidence-details">
-          <summary>Details · why this result?</summary>
-          <section className="field-force-readout">
-            <div><span>Mean field in the wire, B<sub>x</sub></span><strong>{shownRun.meanBxT.toFixed(3)} T</strong></div>
-            <div><span>Solved force</span><strong>{signed(shownRun.forceYN * 1e3)} mN</strong></div>
-            <div><span>Sideways force (should be ≈ 0)</span><strong>{Math.abs(shownRun.forceXN * 1e3).toFixed(3)} mN</strong></div>
+      {stepId === 'angle' ? (
+        <>
+          <MetricGrid
+            title="Cross-Product Projection"
+            badge={`I = +${DEFAULT_CURRENT_A} A`}
+            items={[
+              { label: 'Angle θ', value: `${angleDeg}°`, tone: 'blue' },
+              { label: 'I⊥ = I sin θ', value: `${signed(effectiveAngleCurrentA(DEFAULT_CURRENT_A, angleDeg), 1)} A`, tone: 'emerald' },
+              { label: 'Force Fᵧ', value: `${signed(liveAngleForceN * 1e3, 1)} mN`, tone: 'amber' },
+            ]}
+          >
+            <ForceVsAnglePlot
+              runs={gapAngleRuns}
+              activeAngleDeg={angleDeg}
+              peakForceMn={peakAngleForceMn}
+              onSelect={setAngleDeg}
+            />
+          </MetricGrid>
+          <ProbeReadoutCard reading={probeReading} hint="Switch to FEA to inspect the solved cross-section at effective current I⊥." />
+          <section className="mx-equation-card">
+            <span>Cross-Product Magnitude</span>
+            <code>F = B · I · L · sin θ</code>
+            <p>Motor designers run stator slots strictly axial (+Z) and airgap flux radial (R) so θ = 90° and sin θ = 1 everywhere.</p>
           </section>
-          <ForceDirectionGuide currentA={shownRun.currentA} forceYN={shownRun.forceYN} />
-          <section className="field-force-equation-card">
-            <header><span>UNIFORM-FIELD CHECK</span><strong>L = 10 mm · θ = 90°</strong></header>
-            <div className="field-force-equation"><span>F</span><b>=</b><span>B I L sin θ</span></div>
+        </>
+      ) : null}
+
+      {stepId === 'motor' ? (
+        <>
+          <MetricGrid
+            title="Motor Torque Couple"
+            badge={`${signed(motorCurrentA, 0)} A`}
+            items={[
+              { label: 'Loop δ', value: `${Math.round(loopAngleDeg)}°`, tone: 'blue' },
+              { label: 'Side F', value: `±${(liveSideForceN * 1e3).toFixed(1)} mN`, tone: 'amber' },
+              { label: 'Torque τ', value: `${signed(liveTorqueNm * 1e3, 2)} mN·m`, tone: 'emerald' },
+            ]}
+          >
+            <TorqueVsAnglePlot
+              activeAngleDeg={Math.round(loopAngleDeg)}
+              activeTorqueMnm={liveTorqueNm * 1e3}
+              torqueMaxMnm={liveTorqueMaxNm * 1e3}
+              currentSign={motorSign}
+              feaPoints={matchingMotorFrames.map((m) => ({ angleDeg: m.loopAngleDeg, torqueMnm: m.torqueNm * 1e3 }))}
+              onSelect={(deg) => { setLoopSpinning(false); setLoopAngleDeg(deg); }}
+            />
+            <div className="mx-bar-stack">
+              <MetricBar
+                label="Effective lever arm"
+                sublabel="d = w·sin δ"
+                valueText={`${(leverFraction * 100).toFixed(0)}%`}
+                fraction={leverFraction}
+                tone="blue"
+              />
+              <MetricBar
+                label="Shaft torque |τ|"
+                sublabel={Math.abs(liveTorqueNm) < 1e-6 ? 'dead spot' : liveTorqueNm < 0 ? 'CW (−Z)' : 'CCW (+Z)'}
+                valueText={`${(Math.abs(liveTorqueNm) * 1e3).toFixed(2)} mN·m`}
+                fraction={liveTorqueMaxNm > 1e-9 ? Math.min(1, Math.abs(liveTorqueNm) / liveTorqueMaxNm) : 0}
+                tone="emerald"
+              />
+            </div>
+          </MetricGrid>
+          <ProbeReadoutCard reading={probeReading} hint="Switch to FEA & hover around both conductors to see opposing field crowding." />
+          <section className="mx-equation-card">
+            <span>Single-Loop Torque</span>
+            <code>τ = 2 · r · F · sin δ = N · I · A · B · sin δ</code>
+            <p>Real motors keep δ near 90° continuously by switching phase currents electronically (FOC / commutation), eliminating the 0°/180° dead spots.</p>
           </section>
-          {sameCurrentGapRuns.length > 1 ? (
-            <section className="field-force-gap-history">
-              <header><span>SAME CURRENT · DISTANCE</span><strong>{signed(shownRun.currentA, 0)} A</strong></header>
-              <div>
-                {sameCurrentGapRuns.map((run) => (
-                  <button
-                    key={forceRunKey(run.currentA, run.poleGapMm)}
-                    type="button"
-                    className={forceRunKey(run.currentA, run.poleGapMm) === forceRunKey(shownRun.currentA, shownRun.poleGapMm) ? 'is-active' : ''}
-                    onClick={() => selectSolvedRun(run)}
-                  >
-                    <span>{run.poleGapMm.toFixed(1)} mm</span>
-                    <strong>{Math.abs(run.forceYN * 1e3).toFixed(1)} mN</strong>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
+        </>
+      ) : null}
+
+      {stepId === 'check' ? (
+        <MetricGrid
+          title="Lesson 4 Summary"
+          badge="Verified"
+          items={[
+            { label: 'Direction', value: 'I × B', tone: 'blue' },
+            { label: 'Magnitude', value: 'BIL sin θ', tone: 'amber' },
+            { label: 'Torque', value: '2rF sin δ', tone: 'emerald' },
+          ]}
+        >
+          <p className="mx-micro-note">
+            You proved all four steps from magnetic field to shaft rotation: right-hand rule &amp; magnetic pressure, linear BIL scaling, sin θ projection, and the opposing-force torque couple.
+          </p>
+        </MetricGrid>
+      ) : null}
+
+      <div className="mx-why-box">
+        <h4>Why Motors Care</h4>
+        <p>Every newton-meter of motor torque comes from stator currents crossing rotor airgap flux at 90° (F = BIL) multiplied by the airgap radius r. Bigger radius, stronger B, and perpendicular alignment all multiply torque without extra heat.</p>
+      </div>
+
+      {stepId !== 'predict' || dirPrediction !== null ? (
+        <details className="lesson-lab-details">
+          <summary>Reference · Terms ({TERMS.length})</summary>
+          <div className="lesson-lab-details-body">
+            <LessonTerms terms={TERMS} />
+          </div>
         </details>
       ) : null}
     </LessonLabPanel>
   );
 
-  if (quizOpen) {
-    return (
-      <LessonLab className="field-force-lab">
-        {inspectPanel}
-        <LessonLabStage className="is-tall">
-          <LessonLabViewport label={`Knowledge check · ${QUIZ.length} questions`} className="is-scroll">
-            <KnowledgeCheck questions={QUIZ} onPassedChange={setQuizPassed} />
-          </LessonLabViewport>
-        </LessonLabStage>
-        <LessonLabPanel
-          side="do"
-          kicker="Experiment · Check"
-          title="Can you turn I and B into force?"
-          label="Knowledge check"
-          footer={(
-            <LessonNextStep hint={quizPassed ? 'Lesson complete. Continue when you are ready.' : `Answer all ${QUIZ.length} questions to complete Lesson 5.`}>
-              {quizPassed || lessonComplete ? (
-                <a className="learning-primary-button" href="/tutorials/chapter-1-capstone">Next: Make It Move</a>
-              ) : null}
-              <div className="lesson-lab-next-row">
-                <LessonLink onClick={() => setQuizOpen(false)}>← Review experiment</LessonLink>
-                <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
-              </div>
-            </LessonNextStep>
-          )}
-        >
-          {goalCard}
-          <p className="lesson-lab-note">Use the vector directions and the solved scaling, shown on the right, not a memorized motor diagram.</p>
-        </LessonLabPanel>
-      </LessonLab>
-    );
-  }
-
-  if (lessonStage === 'design') {
-    return (
-      <LessonLab className="field-force-lab">
-        {inspectPanel}
-        <LessonLabStage>
-          <LessonLabViewport label="Wire between magnetic poles · not solved yet" className="is-centered">
-            <div className="field-force-predict-visual"><FieldForcePredictionDiagram /></div>
-          </LessonLabViewport>
-        </LessonLabStage>
-        <LessonLabPanel
-          side="do"
-          kicker="Experiment · Predict"
-          title="Which way does the wire move?"
-          summary="Current crosses a magnetic field. Predict the force before the solver reveals it."
-          label="Lorentz force direction prediction"
-          footer={(
-            <LessonNextStep
-              tone={prediction ? (predictionCorrect ? 'good' : 'warn') : undefined}
-              hint={prediction
-                ? predictionCorrect
-                  ? 'Exactly. +Z × +X = +Y. Now let the FEM solve verify it.'
-                  : 'Point your index finger with current (+Z), your middle finger with B (+X), and your thumb gives force.'
-                : 'Make a prediction before seeing the solved force.'}
-            >
-              <button
-                type="button"
-                className="learning-primary-button"
-                disabled={!predictionCorrect}
-                onClick={() => setStage('solve')}
-              >
-                Reveal the force →
-              </button>
-              <div className="lesson-lab-next-row">
-                <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
-                <LessonLink onClick={onBackHome}>Design start</LessonLink>
-              </div>
-            </LessonNextStep>
-          )}
-        >
-          {goalCard}
-          <p className="field-force-predict-prompt">B points +X. Current points +Z, toward you. Where does I × B point?</p>
-          <LessonChoices
-            label="Wire force direction prediction"
-            value={prediction}
-            onChange={setPrediction}
-            correctId="up"
-            options={[
-              { id: 'up', label: 'Up (+Y)', detail: '+Z × +X points upward.' },
-              { id: 'down', label: 'Down (−Y)', detail: 'This is the force for reversed current.' },
-              { id: 'none', label: 'No force', detail: 'Perpendicular I and B produce the largest cross product.' },
+  return (
+    <LessonLab className="field-force-lab mx-lab">
+      <LessonLabPanel
+        goal={goalCard}
+        side="do"
+        kicker="Lesson 4"
+        title={meta.title}
+        label="Lesson 4 experiment controls"
+        scrollTopKey={stepId}
+        footer={renderFooter()}
+      >
+        {stepId === 'predict' ? (
+          <LessonAccordion
+            resetKey={stepId}
+            recommendedId={dirPrediction ? 'rule' : 'predict'}
+            items={[
+              {
+                id: 'predict',
+                label: 'Predict: force direction (I × B)',
+                status: dirPrediction ? 'done' : 'active',
+                summary: dirPrediction === 'up' ? 'Up (+Y) ✓' : dirPrediction === 'down' ? 'Down (−Y)' : dirPrediction === 'none' ? 'No force' : undefined,
+                content: (
+                  <>
+                    <LessonQuestion kicker="Predict">B points right (+X) and current flows out (⊙ +Z). Which way is the wire pushed?</LessonQuestion>
+                    <LessonChoices
+                      label="Force direction prediction"
+                      value={dirPrediction}
+                      onChange={(val) => { setPreviewCurrentA(DEFAULT_CURRENT_A); setDirPrediction(val); }}
+                      correctId={dirPrediction !== null ? 'up' : undefined}
+                      options={[
+                        { id: 'down', label: 'Down (−Y)', detail: 'Pushed straight downward across B.' },
+                        { id: 'up', label: 'Up (+Y)', detail: 'Pushed straight upward across B.' },
+                        { id: 'none', label: 'No force', detail: 'Current and field do not push each other.' },
+                      ]}
+                    />
+                  </>
+                ),
+              },
+              {
+                id: 'rule',
+                label: 'Right-hand rule & pressure',
+                status: dirPrediction ? 'done' : 'locked',
+                summary: dirPrediction ? '+Z × +X = +Y (Up ↑)' : undefined,
+                content: (
+                  <div className={`mx-verdict is-${dirPrediction === 'up' ? 'good' : 'warn'}`} role="status">
+            <strong>{dirPrediction === 'up' ? 'Spot on ✓: pushed UP (+Y)' : 'I × B points UP (+Y)'}</strong>
+            <span>Fields add below the wire and cancel above, so higher magnetic pressure below pushes it up.</span>
+                  </div>
+                ),
+              },
             ]}
           />
-        </LessonLabPanel>
-      </LessonLab>
-    );
-  }
+        ) : null}
 
-  return (
-    <LessonLab className="field-force-lab">
-      {inspectPanel}
-      <LessonLabStage>
-        {labMode === 'angle' && angleReferenceRun
-          ? renderAngleCanvas(angleReferenceRun)
-          : labMode === 'motor' && motorReferenceRun
-            ? renderMotorCanvas(motorReferenceRun)
-            : shownRun && !requestedRunPending
-              ? renderBaselineCanvas(shownRun)
-              : renderSetupPreview()}
-      </LessonLabStage>
-      <LessonLabPanel
-        side="do"
-        kicker={`Experiment · ${currentStepLabel}`}
-        title="Force lab"
-        label="Force experiment controls"
-        footer={(
-          <LessonNextStep hint={labInsight}>
-            <button type="button" className="learning-primary-button" disabled={labPrimary.disabled} onClick={labPrimary.onClick}>
-              {labPrimary.label}
-            </button>
-          </LessonNextStep>
-        )}
-      >
-        {goalCard}
-        {labMode === 'motor' ? (
-          <section className="field-force-control-card" aria-label="Loop controls">
-            <label><span>Loop current</span><strong>{signed(motorLoopCurrentA, 0)} A</strong></label>
-            <LessonSegmented
-              stretch
-              label="Motor loop current direction"
-              value={String(motorLoopCurrentA)}
-              onChange={(value) => setMotorLoopCurrentA(Number(value))}
-              options={[8, -8].map((loopCurrent) => ({ id: String(loopCurrent), label: `${signed(loopCurrent, 0)} A` }))}
-            />
-            <label htmlFor="motor-effect-angle"><span>Loop angle δ</span><strong>{motorLoopAngleDeg}°</strong></label>
-            <input
-              id="motor-effect-angle"
-              type="range"
-              min="0"
-              max="360"
-              step="5"
-              value={motorLoopAngleDeg}
-              aria-label={`Loop angle ${motorLoopAngleDeg} degrees`}
-              onChange={(event) => selectMotorLoopAngle(Number(event.currentTarget.value))}
-            />
-            <LessonSegmented
-              stretch
-              label="Loop angle presets"
-              value={[0, 90, 180, 270].includes(motorLoopAngleDeg) ? String(motorLoopAngleDeg) : null}
-              onChange={(value) => selectMotorLoopAngle(Number(value))}
-              options={[0, 90, 180, 270].map((angleDeg) => ({ id: String(angleDeg), label: `${angleDeg}°` }))}
-            />
-            <p className="lesson-lab-note">The loop lies along the field at 0° and 180°; torque peaks a quarter turn away.</p>
-          </section>
-        ) : labMode === 'angle' ? (
-          <section className="field-force-control-card" aria-label="Angle controls">
-            <label htmlFor="field-force-angle-slider"><span>Angle θ between current and field</span><strong>{forceAngleDeg}°</strong></label>
-            <input
-              id="field-force-angle-slider"
-              type="range"
-              min="0"
-              max="360"
-              step="5"
-              value={forceAngleDeg}
-              disabled={forceAngleSolveBusy}
-              aria-label={`Angle between current and magnetic field ${forceAngleDeg} degrees`}
-              onChange={(event) => selectForceAngle(Number(event.currentTarget.value))}
-            />
-            <LessonSegmented
-              stretch
-              label="Current-to-field angle presets"
-              value={[0, 90, 180, 270].includes(forceAngleDeg) ? String(forceAngleDeg) : null}
-              onChange={(value) => selectForceAngle(Number(value))}
-              options={[0, 90, 180, 270].map((angleDeg) => ({ id: String(angleDeg), label: `${angleDeg}°`, disabled: forceAngleSolveBusy }))}
-            />
-            <p className={forceAngleSolveError ? 'lesson-lab-error' : 'lesson-lab-note'} role="status" aria-live="polite">
-              {forceAngleSolveError
-                ?? (forceAngleSolveBusy
-                  ? `Solving the sweep: ${forceAngleSolveProgress.complete} of ${forceAngleSolveProgress.total} angles…`
-                  : `${forceAngleSweepSolvedCount} of ${FORCE_ANGLE_SWEEP_DEGREES.length} angles solved. From 0° to 180° the force is upward; from 180° to 360° it reverses.`)}
-            </p>
-          </section>
-        ) : (
-          <section className="field-force-control-card" aria-label="Current and gap controls">
-            <label><span>Current</span><strong>{signed(currentA, 0)} A</strong></label>
-            <LessonSegmented
-              stretch
-              label="Conductor current"
-              value={[-8, 8, 16].includes(currentA) ? String(currentA) : null}
-              onChange={(value) => setCurrentA(Number(value))}
-              options={[-8, 8, 16].map((presetCurrent) => ({ id: String(presetCurrent), label: `${signed(presetCurrent, 0)} A`, disabled: busy }))}
-            />
-            <label htmlFor="field-force-gap-slider"><span>Pole gap, each side</span><strong>{poleGapMm.toFixed(1)} mm</strong></label>
-            <input
-              id="field-force-gap-slider"
-              type="range"
-              min={MIN_POLE_GAP_MM}
-              max={MAX_POLE_GAP_MM}
-              step={POLE_GAP_STEP_MM}
-              value={poleGapMm}
-              disabled={busy}
-              aria-label={`Magnet-to-wire gap on each side ${poleGapMm.toFixed(1)} millimeters`}
-              onChange={(event) => setPoleGapMm(Number(event.currentTarget.value))}
-            />
-            <LessonSegmented
-              stretch
-              label="Pole gap presets"
-              value={[2, 8, 16].find((value) => Math.abs(poleGapMm - value) < 0.01)?.toString() ?? null}
-              onChange={(value) => setPoleGapMm(Number(value))}
-              options={[
-                { id: '2', label: 'Close', disabled: busy },
-                { id: '8', label: 'Baseline', disabled: busy },
-                { id: '16', label: 'Wide', disabled: busy },
-              ]}
-            />
-            <p className="lesson-lab-note" role="status" aria-live="polite">
-              {requestedRunPending || !shownRun
-                ? 'The picture follows these controls. Press Solve when the setup looks right.'
-                : 'This setup is solved. Change either control to make another comparison.'}
-            </p>
-          </section>
-        )}
-        {labMode === 'baseline' && error ? <p className="lesson-lab-error">{error}</p> : null}
+        {stepId === 'force' ? (
+          <LessonAccordion
+            resetKey={stepId}
+            recommendedId={scalePrediction === null ? 'predict' : !(forceFlipped && forceDoubled) ? 'controls' : 'result'}
+            items={[
+              {
+                id: 'predict',
+                label: 'Predict: double current (+8 → +16 A)',
+                status: scalePrediction !== null ? 'done' : 'active',
+                summary: scalePrediction === 'double' ? 'Force doubles ✓' : scalePrediction === 'same' ? 'Stays same' : scalePrediction === 'quadruple' ? 'Quadruples (I²)' : undefined,
+                content: (
+                  <>
+                    <LessonQuestion kicker="Predict">Keep magnets fixed and double current from +8 A to +16 A. What happens to force?</LessonQuestion>
+                    <LessonChoices
+                      label="Force scaling prediction"
+                      value={scalePrediction}
+                      onChange={setScalePrediction}
+                      correctId={scalePrediction !== null ? 'double' : undefined}
+                      options={[
+                        { id: 'same', label: 'Force stays the same' },
+                        { id: 'quadruple', label: 'Force quadruples (∝ I²)' },
+                        { id: 'double', label: 'Force doubles cleanly (F = B·I·L)' },
+                      ]}
+                    />
+                  </>
+                ),
+              },
+              {
+                id: 'controls',
+                label: 'Sweep current I & pole gap',
+                status: forceFlipped && forceDoubled ? 'done' : scalePrediction !== null ? 'active' : 'locked',
+                summary: scalePrediction !== null ? `${signed(currentA, 0)} A · ${poleGapMm.toFixed(1)} mm gap` : undefined,
+                content: (
+                  <section className="mx-controls-card" aria-label="Wire force controls">
+                    <div className="mx-controls-head">
+                      <span>Conductor current I</span>
+                      <strong>{signed(currentA, 0)} A ({currentA >= 0 ? '⊙' : '⊗'})</strong>
+                    </div>
+                    <PresetRow
+                      label="Current presets"
+                      options={[
+                        { id: 'n8', label: '−8 A (Flip)', active: currentA === -8, onClick: () => setCurrentA(-8) },
+                        { id: 'p8', label: '+8 A', active: currentA === 8, onClick: () => setCurrentA(8) },
+                        { id: 'p16', label: '+16 A (2×)', active: currentA === 16, onClick: () => setCurrentA(16) },
+                      ]}
+                    />
+                    <Slider label="Current I" unit="A" value={currentA} min={-16} max={16} step={2} onChange={setCurrentA} digits={0} />
+                    <div className="mx-controls-head" style={{ marginTop: 4 }}>
+                      <span>Pole gap (each side)</span>
+                      <strong>{poleGapMm.toFixed(1)} mm</strong>
+                    </div>
+                    <PresetRow
+                      label="Pole gap presets"
+                      options={[
+                        { id: 'close', label: 'Close (4 mm)', active: Math.abs(poleGapMm - snapGap(4)) < 0.1, onClick: () => setPoleGapMm(snapGap(4)) },
+                        { id: 'base', label: 'Base (8 mm)', active: Math.abs(poleGapMm - snapGap(8)) < 0.1, onClick: () => setPoleGapMm(snapGap(8)) },
+                        { id: 'wide', label: 'Wide (12 mm)', active: Math.abs(poleGapMm - snapGap(12)) < 0.1, onClick: () => setPoleGapMm(snapGap(12)) },
+                      ]}
+                    />
+                    <div className="ff-checklist">
+                      <div className={forceFlipped ? 'is-done' : ''}><span>{forceFlipped ? '✓' : '1'}</span><strong>Flip current (+A ↔ −A) to reverse force</strong></div>
+                      <div className={forceDoubled ? 'is-done' : ''}><span>{forceDoubled ? '✓' : '2'}</span><strong>Double current to verify F ∝ I</strong></div>
+                    </div>
+                  </section>
+                ),
+              },
+              {
+                id: 'result',
+                label: 'Lorentz law F = B · I · L',
+                status: forceFlipped && forceDoubled ? 'done' : 'locked',
+                summary: forceFlipped && forceDoubled ? 'Linear in B & I · tighter gap = free boost' : undefined,
+                content: (
+                  <div className="mx-verdict is-good" role="status">
+                    <strong>Verified ✓: F = B·I·L scales linearly</strong>
+                    <span>Tighter pole gap boosts B and force with zero extra copper heat.</span>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        ) : null}
+
+        {stepId === 'angle' ? (
+          <LessonAccordion
+            resetKey={stepId}
+            recommendedId={anglePrediction === null ? 'predict' : !angleExplored ? 'controls' : 'result'}
+            items={[
+              {
+                id: 'predict',
+                label: 'Predict: parallel wire (θ = 0°)',
+                status: anglePrediction !== null ? 'done' : 'active',
+                summary: anglePrediction === 'zero' ? 'Drops to zero ✓' : anglePrediction === 'max' ? 'Stays at peak' : anglePrediction === 'reverse' ? 'Reverses sign' : undefined,
+                content: (
+                  <>
+                    <LessonQuestion kicker="Predict">Rotate the wire parallel to B (θ = 0°). What happens to the force?</LessonQuestion>
+                    <LessonChoices
+                      label="Wire angle prediction"
+                      value={anglePrediction}
+                      onChange={setAnglePrediction}
+                      correctId={anglePrediction !== null ? 'zero' : undefined}
+                      options={[
+                        { id: 'max', label: 'Stays at peak force' },
+                        { id: 'zero', label: 'Drops to zero (sin 0° = 0)' },
+                        { id: 'reverse', label: 'Reverses sign' },
+                      ]}
+                    />
+                  </>
+                ),
+              },
+              {
+                id: 'controls',
+                label: 'Rotate wire angle θ',
+                status: angleExplored ? 'done' : anglePrediction !== null ? 'active' : 'locked',
+                summary: anglePrediction !== null ? `θ = ${angleDeg}° · sin θ = ${Math.sin((angleDeg * Math.PI) / 180).toFixed(2)}` : undefined,
+                content: (
+                  <section className="mx-controls-card" aria-label="Wire angle controls">
+                    <div className="mx-controls-head">
+                      <span>Angle θ (I to B)</span>
+                      <strong>{angleDeg}° · sin θ = {Math.sin((angleDeg * Math.PI) / 180).toFixed(2)}</strong>
+                    </div>
+                    <PresetRow
+                      label="Angle presets"
+                      options={[
+                        { id: 'a0', label: '0° (∥)', active: angleDeg === 0, onClick: () => setAngleDeg(0) },
+                        { id: 'a30', label: '30°', active: angleDeg === 30, onClick: () => setAngleDeg(30) },
+                        { id: 'a45', label: '45°', active: angleDeg === 45, onClick: () => setAngleDeg(45) },
+                        { id: 'a90', label: '90° (⊥)', active: angleDeg === 90, onClick: () => setAngleDeg(90) },
+                        { id: 'a180', label: '180°', active: angleDeg === 180, onClick: () => setAngleDeg(180) },
+                        { id: 'a270', label: '270°', active: angleDeg === 270, onClick: () => setAngleDeg(270) },
+                      ]}
+                    />
+                    <Slider label="Wire angle θ" unit="°" value={angleDeg} min={0} max={360} step={15} onChange={setAngleDeg} digits={0} />
+                    <button
+                      type="button"
+                      className="ff-sweep-btn"
+                      disabled={sweepingAngles}
+                      onClick={() => void handleSweepAngles()}
+                    >
+                      {sweepingAngles ? 'Solving 7 FEA checkpoints…' : `Solve 7-point FEA sine curve (${gapAngleRuns.length}/7)`}
+                    </button>
+                  </section>
+                ),
+              },
+              {
+                id: 'result',
+                label: 'Sine law F = B·I·L·sin θ',
+                status: angleExplored ? 'done' : 'locked',
+                summary: angleExplored ? 'Peaks at 90° · 0 at 0° / 180°' : undefined,
+                content: (
+                  <div className="mx-verdict is-good" role="status">
+                    <strong>Confirmed ✓: F = B·I·L·sin θ</strong>
+                    <span>Only the perpendicular component of current cuts across B to make force.</span>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        ) : null}
+
+        {stepId === 'motor' ? (
+          <LessonAccordion
+            resetKey={stepId}
+            recommendedId={motorPrediction === null ? 'predict' : !motorExplored ? 'controls' : 'result'}
+            items={[
+              {
+                id: 'predict',
+                label: 'Predict: why equal opposite forces turn',
+                status: motorPrediction !== null ? 'done' : 'active',
+                summary: motorPrediction === 'couple' ? 'Torque couple ✓' : motorPrediction === 'stronger' ? 'Larger side force' : motorPrediction === 'endturns' ? 'End turns pull' : undefined,
+                content: (
+                  <>
+                    <LessonQuestion kicker="Predict">Equal opposite forces on the two loop sides give zero net push. Why does it still turn?</LessonQuestion>
+                    <LessonChoices
+                      label="Motor loop torque prediction"
+                      value={motorPrediction}
+                      onChange={setMotorPrediction}
+                      correctId={motorPrediction !== null ? 'couple' : undefined}
+                      options={[
+                        { id: 'stronger', label: 'One side secretly feels a larger force' },
+                        { id: 'endturns', label: 'The end turns pull the loop around' },
+                        { id: 'couple', label: 'Separated opposite forces form a torque couple' },
+                      ]}
+                    />
+                  </>
+                ),
+              },
+              {
+                id: 'controls',
+                label: 'Rotate motor loop δ & polarity',
+                status: motorExplored ? 'done' : motorPrediction !== null ? 'active' : 'locked',
+                summary: motorPrediction !== null ? `δ = ${Math.round(loopAngleDeg)}° · τ = ${signed(liveTorqueNm * 1e3, 2)} mN·m` : undefined,
+                content: (
+                  <section className="mx-controls-card" aria-label="Motor loop controls">
+                    <div className="mx-controls-head">
+                      <span>Loop angle δ</span>
+                      <strong>{Math.round(loopAngleDeg)}° · τ = {signed(liveTorqueNm * 1e3, 2)} mN·m</strong>
+                    </div>
+                    <PresetRow
+                      label="Loop angle presets"
+                      options={[
+                        { id: 'd0', label: '0° (Dead)', active: Math.round(loopAngleDeg) === 0, onClick: () => { setLoopSpinning(false); setLoopAngleDeg(0); } },
+                        { id: 'd45', label: '45°', active: Math.round(loopAngleDeg) === 45, onClick: () => { setLoopSpinning(false); setLoopAngleDeg(45); } },
+                        { id: 'd90', label: '90° (Peak)', active: Math.round(loopAngleDeg) === 90, onClick: () => { setLoopSpinning(false); setLoopAngleDeg(90); } },
+                        { id: 'd180', label: '180° (Dead)', active: Math.round(loopAngleDeg) === 180, onClick: () => { setLoopSpinning(false); setLoopAngleDeg(180); } },
+                        { id: 'd270', label: '270° (−Peak)', active: Math.round(loopAngleDeg) === 270, onClick: () => { setLoopSpinning(false); setLoopAngleDeg(270); } },
+                      ]}
+                    />
+                    <Slider
+                      label="Loop angle δ"
+                      unit="°"
+                      value={Math.round(loopAngleDeg)}
+                      min={0}
+                      max={360}
+                      step={webGrid?.motorLoopAngleStepDeg ?? 5}
+                      onChange={(v) => { setLoopSpinning(false); setLoopAngleDeg(v); }}
+                      digits={0}
+                    />
+                    <button
+                      type="button"
+                      className={`ff-spin-btn${loopSpinning ? ' is-playing' : ''}`}
+                      onClick={() => setLoopSpinning((p) => !p)}
+                    >
+                      {loopSpinning ? '⏸ Pause 360° loop spin' : '▶ Spin loop smoothly (360°)'}
+                    </button>
+                    <PresetRow
+                      label="Loop current polarity"
+                      options={[
+                        { id: 'mp', label: '+8 A (CCW)', active: motorCurrentA > 0, onClick: () => setMotorCurrentA(DEFAULT_CURRENT_A) },
+                        { id: 'mn', label: '−8 A (CW)', active: motorCurrentA < 0, onClick: () => setMotorCurrentA(-DEFAULT_CURRENT_A) },
+                      ]}
+                    />
+                  </section>
+                ),
+              },
+              {
+                id: 'result',
+                label: 'Torque couple τ = 2·r·F·sin δ',
+                status: motorExplored ? 'done' : 'locked',
+                summary: motorExplored ? 'Peaks at 90° · dead spots at 0° / 180°' : undefined,
+                content: (
+                  <div className="mx-verdict is-good" role="status">
+                    <strong>Torque couple τ = 2·r·F·sin δ</strong>
+                    <span>Peaks at 90° and drops to 0 at 0°/180° dead spots. Click step 2 to spin or flip polarity.</span>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        ) : null}
+
+        {stepId === 'check' ? (
+          <LessonAccordion
+            resetKey={stepId}
+            recommendedId="check"
+            items={[
+              {
+                id: 'check',
+                label: 'Knowledge Check',
+                status: quizPassed || lessonComplete ? 'done' : 'active',
+                summary: quizPassed || lessonComplete ? 'Passed ✓' : `${QUIZ.length} questions`,
+                content: (
+                  <p className="lesson-lab-note">
+                    Answer all {QUIZ.length} questions on the stage from the FEA curves you tested.
+                  </p>
+                ),
+              },
+            ]}
+          />
+        ) : null}
+
+        {error ? <p className="learning-error" role="alert">{error}</p> : null}
       </LessonLabPanel>
+      <LessonLabStage className={stepId === 'check' ? 'is-tall' : undefined}>
+        {renderStage()}
+      </LessonLabStage>
+      {inspectPanel}
     </LessonLab>
   );
 };

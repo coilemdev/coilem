@@ -1,0 +1,687 @@
+/* Chapter 0 — Maxwell's Equations
+   Matched to the main coilEM motor app: Charcoal surfaces (#0b0b0f / #0e1015 / #141720)
+   + Amber accent (#f59e0b / #fbbf24) + Motor material palette (#ef4444 N/+, #3b82f6 S/-,
+   #34d399 emerald Gaussian surface, #c77b30 copper, #60a5fa magnetic blue). */
+
+.mx-lab .lesson-lab-stage {
+  background: #0e1015;
+}
+
+.mx-lab .units-primer-three {
+  background:
+    radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.06), transparent 52%),
+    #0e1015;
+}
+
+.mx-lab .units-primer-three-hint {
+  border-color: var(--border-default);
+  background: rgba(14, 16, 21, 0.84);
+  color: var(--text-muted);
+}
+
+/* ── Left Panel: Verdict & Presets ── */
+.mx-verdict {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.mx-verdict strong { font: 700 12px var(--font-ui); }
+.mx-verdict span { color: var(--text-secondary); }
+
+.mx-verdict.is-good {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.08);
+}
+.mx-verdict.is-good strong { color: #86efac; }
+
+.mx-verdict.is-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+}
+.mx-verdict.is-warn strong { color: var(--text-accent); }
+
+.mx-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mx-preset-row button {
+  flex: 1 1 auto;
+  min-width: 60px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font: 600 11px var(--font-mono);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.mx-preset-row button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mx-preset-row button.is-active {
+  border-color: var(--border-accent);
+  background: var(--accent-soft);
+  color: var(--text-accent);
+}
+
+.mx-controls-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.mx-controls-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mx-controls-head span {
+  color: var(--text-muted);
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mx-controls-head strong {
+  color: var(--text-accent);
+  font: 700 11px var(--font-mono);
+}
+
+/* ── Center Stage: Unified FieldFrame + LessonDock ── */
+.mx-field-frame {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: #0e1015;
+}
+
+.mx-field-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #0e1015;
+}
+
+.mx-field-stage .mesh-viewer-embedded-shell,
+.mx-field-stage .mesh-viewer-container-embedded {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.mx-stage-pill {
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  pointer-events: none;
+}
+
+.mx-stage-pill strong {
+  padding: 6px 11px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: rgba(14, 16, 21, 0.84);
+  color: var(--text-primary);
+  font: 600 11px var(--font-mono);
+}
+
+.mx-stage-pill span {
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(14, 16, 21, 0.8);
+  backdrop-filter: blur(6px);
+  color: var(--text-secondary);
+  font: 600 11px var(--font-ui);
+}
+
+.mx-dock-note {
+  color: var(--text-muted);
+  font: 500 11px var(--font-ui);
+}
+
+/* Hide LessonLabViewport's duplicate top chip when FieldFrame provides its own */
+.mx-lab .mx-field-frame {
+  z-index: 5;
+}
+
+/* ── Right Panel: Roadmap, Live Readouts, Bars, Equations & Reference ── */
+.mx-roadmap {
+  display: grid;
+  gap: 5px;
+}
+
+.mx-roadmap-pill {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 7px 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.mx-roadmap-pill > span {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-default);
+  font: 800 9px var(--font-mono);
+}
+
+.mx-roadmap-pill strong {
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.mx-roadmap-pill.is-current {
+  border-color: var(--border-accent);
+  background: var(--accent-soft);
+  color: var(--text-accent);
+}
+
+.mx-roadmap-pill.is-current > span {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--accent-ink);
+}
+
+.mx-roadmap-pill.is-done:not(.is-current) > span {
+  border-color: rgba(34, 197, 94, 0.55);
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.mx-roadmap-pill:disabled { opacity: 0.42; cursor: not-allowed; }
+
+.mx-readout-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.mx-readout-card.is-muted { opacity: 0.78; }
+
+.mx-readout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mx-readout-head h3 {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mx-readout-head h3::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+}
+
+.mx-readout-head span {
+  color: var(--text-muted);
+  font: 600 10px var(--font-mono);
+}
+
+.mx-metric-grid {
+  display: grid;
+  gap: 6px;
+}
+.mx-metric-grid.is-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mx-metric-grid.is-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.mx-metric-grid > div {
+  display: grid;
+  gap: 3px;
+  padding: 8px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: rgba(10, 12, 17, 0.65);
+}
+
+.mx-metric-grid span {
+  color: var(--text-muted);
+  font: 600 9px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.mx-metric-grid strong {
+  color: var(--text-primary);
+  font: 800 13px var(--font-mono);
+}
+
+.mx-metric-grid strong.is-amber,
+.mx-bar-top strong.is-amber { color: var(--text-accent); }
+.mx-metric-grid strong.is-emerald,
+.mx-bar-top strong.is-emerald { color: #34d399; }
+.mx-metric-grid strong.is-blue,
+.mx-bar-top strong.is-blue { color: #60a5fa; }
+.mx-metric-grid strong.is-red,
+.mx-bar-top strong.is-red { color: #f87171; }
+
+.mx-bar-stack {
+  display: grid;
+  gap: 9px;
+}
+
+.mx-bar-row {
+  display: grid;
+  gap: 4px;
+}
+
+.mx-bar-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.mx-bar-top span { color: var(--text-secondary); font-weight: 600; }
+.mx-bar-top small { color: var(--text-muted); font-weight: 500; }
+.mx-bar-top strong { font: 800 11px var(--font-mono); color: var(--text-primary); }
+
+.mx-bar-track {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.mx-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 160ms ease;
+}
+
+.mx-bar-fill.is-amber { background: linear-gradient(90deg, #d97706, #fbbf24); }
+.mx-bar-fill.is-emerald { background: linear-gradient(90deg, #059669, #34d399); }
+.mx-bar-fill.is-blue { background: linear-gradient(90deg, #2563eb, #60a5fa); }
+.mx-bar-fill.is-red { background: linear-gradient(90deg, #dc2626, #f87171); }
+.mx-bar-fill.is-muted { background: #64748b; }
+
+.mx-micro-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.mx-equation-card {
+  display: grid;
+  gap: 5px;
+  padding: 11px 12px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.055);
+}
+
+.mx-equation-card span {
+  color: var(--text-accent);
+  font: 700 9px var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.mx-equation-card code {
+  color: var(--text-primary);
+  font: 800 14px var(--font-mono);
+}
+
+.mx-equation-card p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.mx-takeaway-card {
+  display: grid;
+  gap: 4px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--accent-primary);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.mx-takeaway-card span {
+  color: var(--text-accent);
+  font: 800 9px var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.mx-takeaway-card strong {
+  color: var(--text-primary);
+  font: 600 12px/1.45 var(--font-ui);
+}
+
+.mx-reference {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.015);
+  overflow: hidden;
+}
+
+.mx-reference summary {
+  padding: 9px 12px;
+  color: var(--text-muted);
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.mx-reference summary:hover { color: var(--text-accent); }
+
+.mx-terms-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 12px 12px;
+}
+
+.mx-terms-list dt { color: var(--text-primary); font: 600 12px var(--font-ui); }
+.mx-terms-list dd { margin: 2px 0 0; color: var(--text-secondary); font-size: 11px; line-height: 1.45; }
+
+/* ── Physics SVGs (Motor-App Palette) ── */
+.mx-svg-stage {
+  background:
+    radial-gradient(circle at 50% 45%, rgba(245, 158, 11, 0.045), transparent 55%),
+    transparent;
+}
+
+.maxwell-e-line { stroke: rgba(251, 191, 36, 0.38); stroke-width: 1.6; }
+.maxwell-e-line.is-through { stroke: #fbbf24; stroke-width: 2.2; }
+.maxwell-e-head { fill: rgba(251, 191, 36, 0.65); }
+.maxwell-e-head.is-through { fill: #fbbf24; }
+.maxwell-box { fill: rgba(52, 211, 153, 0.1); stroke: #34d399; stroke-width: 2.2; stroke-dasharray: 6 5; }
+.maxwell-charge { fill: #ef4444; stroke: #7f1d1d; stroke-width: 1.5; }
+.maxwell-charge.is-negative { fill: #3b82f6; stroke: #1e3a8a; }
+.maxwell-charge-sign { fill: #fff; font: 800 18px var(--font-mono, monospace); }
+.maxwell-count { fill: #fbbf24; font: 800 14px var(--font-mono, monospace); paint-order: stroke; stroke: #0e1015; stroke-width: 5px; }
+.maxwell-tag { fill: var(--text-secondary, #9aa4b5); font: 700 12px var(--font-mono, monospace); }
+.maxwell-tag.is-e { fill: #fbbf24; }
+.maxwell-tag.is-b { fill: #60a5fa; }
+
+/* Emerald Gaussian box & Amperian loop drawn over solved FEA fields (mm) */
+.maxwell-overlay-box { fill: rgba(52, 211, 153, 0.11); stroke: #34d399; stroke-width: 0.55; stroke-dasharray: 1.6 1; pointer-events: none; }
+
+/* Faraday loop & interactive magnet bench */
+.mx-b-cross line { stroke: rgba(96, 165, 250, 0.52); stroke-width: 1.8; stroke-linecap: round; }
+.maxwell-loop { fill: none; stroke: #c77b30; stroke-width: 7; }
+.mx-loop-inner { fill: #fbbf24; }
+.maxwell-e-turn { fill: none; stroke: #fbbf24; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.maxwell-meter rect { fill: #12151e; stroke: #f59e0b; stroke-width: 2; }
+.maxwell-meter text { fill: #fbbf24; font: 800 16px var(--font-mono, monospace); }
+
+.faraday-coil { fill: none; stroke: #c77b30; stroke-width: 5.5; stroke-linecap: round; }
+.faraday-coil.is-back { stroke: #6e4118; }
+.faraday-lead { fill: none; stroke: #c77b30; stroke-width: 2.5; }
+.faraday-magnet.is-north { fill: #ef4444; }
+.faraday-magnet.is-south { fill: #3b82f6; }
+.faraday-pole { fill: #fff; font: 800 15px var(--font-mono, monospace); pointer-events: none; }
+.faraday-field { fill: none; stroke: rgba(248, 250, 252, 0.34); stroke-width: 1.4; pointer-events: none; }
+.faraday-meter { fill: #12151e; stroke: rgba(148, 163, 184, 0.48); stroke-width: 2; }
+.faraday-meter-scale { fill: none; stroke: #64748b; stroke-width: 2; }
+.faraday-meter-mark { fill: #94a3b8; font: 800 12px var(--font-mono, monospace); }
+.faraday-meter-value { fill: #fbbf24; font: 800 11px var(--font-mono, monospace); }
+.faraday-needle { stroke: #fbbf24; stroke-width: 3; stroke-linecap: round; }
+.faraday-trace { fill: none; stroke-width: 2.4; stroke-linejoin: round; }
+.faraday-trace.is-flux { stroke: #60a5fa; }
+.faraday-trace.is-volts { stroke: #fbbf24; }
+.faraday-drag-magnet { cursor: grab; }
+.faraday-drag-magnet:active { cursor: grabbing; }
+.faraday-drag-ring { fill: none; stroke: rgba(251, 191, 36, 0.55); stroke-width: 1.6; stroke-dasharray: 4 4; pointer-events: none; }
+
+/* Capacitor gap */
+.mx-copper-wire { stroke: #c77b30; stroke-width: 8; stroke-linecap: round; }
+.maxwell-plate { fill: #8fa3b8; }
+.maxwell-plate.is-pos { stroke: rgba(239, 68, 68, 0.65); stroke-width: 1.5; }
+.maxwell-plate.is-neg { stroke: rgba(59, 130, 246, 0.65); stroke-width: 1.5; }
+.mx-plate-sign { font: 800 16px var(--font-mono); }
+.mx-plate-sign.is-pos { fill: #f87171; }
+.mx-plate-sign.is-neg { fill: #60a5fa; }
+.maxwell-current-dot { fill: #fbbf24; }
+.maxwell-b-loop ellipse { fill: none; stroke: #60a5fa; stroke-width: 3; }
+.maxwell-b-loop.is-gap ellipse { stroke: #34d399; }
+.maxwell-b-loop path { fill: #60a5fa; }
+.maxwell-b-loop.is-gap path { fill: #34d399; }
+.maxwell-b-loop text { fill: #93c5fd; font: 800 12px var(--font-mono, monospace); }
+.maxwell-b-loop.is-gap text { fill: #34d399; }
+
+/* Electromagnetic wave */
+.maxwell-wave-e { fill: none; stroke: #fbbf24; stroke-width: 3; }
+.maxwell-wave-b { fill: none; stroke: #60a5fa; stroke-width: 3; }
+.maxwell-wave-e-rib { stroke: rgba(251, 191, 36, 0.35); stroke-width: 1.4; }
+.maxwell-wave-b-rib { stroke: rgba(96, 165, 250, 0.35); stroke-width: 1.4; }
+.maxwell-wave-stage { position: absolute; inset: 0; }
+
+.maxwell-wave-legend {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: rgba(14, 16, 21, 0.84);
+  list-style: none;
+  font: 700 11px var(--font-mono, monospace);
+  pointer-events: none;
+}
+.maxwell-wave-legend li.is-charge { color: #f87171; }
+.maxwell-wave-legend li.is-e { color: #fbbf24; }
+.maxwell-wave-legend li.is-b { color: #60a5fa; }
+.maxwell-wave-legend li.is-scale { color: #34d399; }
+.maxwell-wave-legend li.is-travel { color: #94a3b8; }
+
+.maxwell-wave-scale-hud {
+  position: absolute;
+  z-index: 2;
+  top: 56px;
+  left: 16px;
+  display: grid;
+  gap: 8px;
+  width: min(450px, calc(100% - 220px));
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: rgba(14, 16, 21, 0.86);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.maxwell-wave-scale-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.maxwell-wave-scale-head strong {
+  color: #f8fafc;
+  font: 800 11.5px var(--font-mono, monospace);
+}
+
+.maxwell-wave-scale-head span {
+  padding: 2px 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.65);
+  color: #cbd5e1;
+  font: 700 9.5px var(--font-ui, sans-serif);
+  letter-spacing: 0.02em;
+}
+
+.maxwell-wave-scale-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.maxwell-wave-scale-grid > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.maxwell-wave-scale-grid dt {
+  color: #94a3b8;
+  font: 700 9.5px var(--font-ui, sans-serif);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.maxwell-wave-scale-grid dd {
+  margin: 0;
+  font: 800 12px var(--font-mono, monospace);
+  white-space: nowrap;
+}
+
+.maxwell-wave-scale-grid dd.is-space { color: #34d399; }
+.maxwell-wave-scale-grid dd.is-time { color: #60a5fa; }
+.maxwell-wave-scale-grid dd.is-slow { color: #fbbf24; }
+
+.maxwell-wave-scale-grid small {
+  color: #94a3b8;
+  font: 600 9.5px/1.3 var(--font-mono, monospace);
+}
+
+.maxwell-wave-scale-grid small strong {
+  color: #e2e8f0;
+  font-weight: 800;
+}
+
+.maxwell-wave-scale-motor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  font: 700 10px var(--font-mono, monospace);
+  color: #94a3b8;
+}
+
+.maxwell-wave-scale-motor strong {
+  color: #34d399;
+  font-weight: 800;
+}
+
+.maxwell-wave-caption {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  left: 16px;
+  margin: 0;
+  color: #fbbf24;
+  font: 800 14px var(--font-mono, monospace);
+  text-align: center;
+  pointer-events: none;
+}
+
+.maxwell-wave-three .units-primer-three-hint { top: auto; right: 16px; bottom: 16px; left: auto; }
+
+/* ── Check Step: Four Maxwell Equations Matrix ── */
+.maxwell-laws {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: min(100%, 820px);
+  margin: 0;
+  padding: 20px;
+  list-style: none;
+}
+
+.maxwell-laws.is-single {
+  grid-template-columns: 1fr;
+  max-width: 580px;
+}
+
+.maxwell-laws li {
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  padding: 15px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: rgba(20, 23, 32, 0.88);
+  transition: border-color 180ms ease, opacity 180ms ease, box-shadow 180ms ease;
+}
+
+.maxwell-laws strong { color: var(--text-primary); font-size: 15px; }
+.maxwell-laws span { color: var(--text-secondary); font-size: 12.5px; line-height: 1.45; }
+.maxwell-laws em { color: #fbbf24; font: 800 15px var(--font-mono); font-style: normal; }
+.maxwell-laws small { color: var(--text-muted); font: 700 11px var(--font-mono); }
+
+.maxwell-laws li.is-kept {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.08);
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.1);
+}
+.maxwell-laws li.is-kept small { color: #fbbf24; }
+.maxwell-laws li.is-dropped { opacity: 0.48; }
+.maxwell-laws li.is-note {
+  grid-column: 1 / -1;
+  border-style: dashed;
+  background: transparent;
+}
+
+@media (max-width: 720px) {
+  .maxwell-laws { grid-template-columns: 1fr; padding: 12px; }
+}

@@ -515,7 +515,7 @@
   border-radius: 0;
 }
 
-/* The track drawing is centred in the canvas and never taller than it. The
+/* The track drawing is centered in the canvas and never taller than it. The
    net-force arrow runs a little past the drawing's edge, so it is not clipped. */
 .linear-capstone-lab .linear-capstone-diagram {
   width: min(900px, 100%);

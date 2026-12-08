@@ -1,13 +1,13 @@
 # Release status
 
-Published November 23, 2026 (UTC): **coilEM 0.5.9 Developer Preview**, with
-**Magneto2D 0.6.0**. The 0.5.9 release branch was integrated into `main` by
-[PR #352](https://github.com/coilemdev/coilem/pull/352).
+Published November 25, 2026 (UTC): **coilEM 0.5.10 Developer Preview**, with
+**Magneto2D 0.6.0**, from `main` at `74a0b111563d12cdad658a4f15d83823cc8b2a57`
+(tag `v0.5.10`).
 
-## 0.5.10 release candidate
+## 0.5.11 release candidate
 
-coilEM 0.5.10 is a release candidate and is not published. It bundles Magneto2D
-0.6.0. Still pending: the merge of the 0.5.10 release into `main`, the private
+coilEM 0.5.11 is a release candidate and is not published. It bundles Magneto2D
+0.6.0. Still pending: the merge of the 0.5.11 release into `main`, the private
 release review of that exact commit, the TestPyPI rehearsal, platform wheel
 acceptance, the tag and the PyPI upload. Public benchmark publication is
 paused; the published A–F record remains the one measured at

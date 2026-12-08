@@ -195,3 +195,14 @@ def test_a_saved_failure_is_left_out_of_the_performance_reports(data):  # noqa: 
     context = CONTEXT.model_copy(update={"thermal_rating": rating})
     rows = [row for row in _csv_rows(build_performance_csv(data, context)) if row and row[0] == "thermal_rating"]
     check_exports(rating, {row[1]: row for row in rows}, "points", pdf_text(build_performance_pdf(data, context)))
+
+
+def test_every_missing_speed_reason_reads_as_a_reason():
+    from backend.thermal_reporting import missing_speed_label
+
+    assert missing_speed_label("missing temperature limit: magnets; temperature: winding") == "A part has no temperature limit"
+    assert missing_speed_label("No positive feasible torque in the sampled domain.") == "No torque within the limits"
+    assert missing_speed_label("temperature: winding") == "Past a temperature limit at any current"
+    # A reason this version has no short label for is printed in its own words.
+    assert missing_speed_label("The map has no point at this speed.") == "The map has no point at this speed"
+    assert missing_speed_label("") == "No result"

@@ -8,6 +8,7 @@ from copy import deepcopy
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import iron_loss
 from backend.public_main import app
 from backend.public_routes import solve as solve_routes
 from tests.test_flux_linkage_map import RAW, FakeSolver
@@ -117,8 +118,8 @@ def test_map_routes_do_not_reuse_points_after_computation_changes(client, monkey
         hashes["physics.py"] = "new"
     else:
         steel = RAW["materials"]["stator_steel"]
-        grade = maps.LOSS_GRADES[steel]
-        monkeypatch.setitem(maps.LOSS_GRADES, steel,
+        grade = iron_loss.LOSS_GRADES[steel]
+        monkeypatch.setitem(iron_loss.LOSS_GRADES, steel,
                             replace(grade, coefficients=replace(grade.coefficients, kc=grade.coefficients.kc * 1.1)))
     status = client.post("/performance/map/status", json=_body()).json()
     assert status["scope_key"] != original["scope_key"]

@@ -93,11 +93,24 @@ The coilEM launch service is local-only and exposes exactly these paths:
 - `POST /solver/mesh-preview`
 - `GET /tutorials/progress`
 - `POST /tutorials/progress`
+- `POST /crash-reports`
+- `GET /crash-reports/{report_id}`
+- `DELETE /crash-reports/{report_id}`
+- `POST /crash-reports/{report_id}/send`
 - `GET /updates`
 - `POST /updates/upgrade`
 - `GET /tutorials/follow-the-flux/solve`
 - `GET /tutorials/airgap-tax/solve`
 - `GET /tutorials/chapter-1-capstone/solve`
+- `GET /tutorials/cogging/geometry`
+- `GET /tutorials/cogging/solve`
+- `GET /tutorials/cogging/skew-load`
+- `GET /tutorials/coil-field/solve`
+- `GET /tutorials/speed-gear/geometry`
+- `GET /tutorials/speed-gear/solve`
+- `GET /tutorials/losses/solve`
+- `GET /tutorials/arm-joint/motors`
+- `GET /tutorials/arm-joint/solve`
 - `GET /tutorials/current-field/solve`
 - `GET /tutorials/iron-saturation/solve`
 - `GET /tutorials/field-force/solve`
@@ -112,12 +125,25 @@ The coilEM launch service is local-only and exposes exactly these paths:
 - `GET /tutorials/three-phase-motor/sweep`
 - `GET /tutorials/three-phase-motor/geometry`
 - `GET /tutorials/rotor-chase/solve`
+- `GET /tutorials/layouts/geometry`
+- `GET /tutorials/layouts/playback`
+- `GET /tutorials/layouts/solve`
 - `GET /tutorials/lesson-1/field-composition/armature`
 - `GET /tutorials/lesson-1/field-composition/pm`
 - `GET /tutorials/lesson-1/mesh-preview`
 - `GET /tutorials/lesson-1/solve/stream`
+- `GET /tutorials/heat-path/solve`
+- `GET /tutorials/slots-poles/geometry`
+- `GET /tutorials/slots-poles/playback`
+- `GET /tutorials/slots-poles/solve`
+- `GET /tutorials/magnet-circuit/geometry`
+- `GET /tutorials/magnet-circuit/playback`
+- `GET /tutorials/magnet-circuit/solve`
+- `GET /tutorials/motor-constants/geometry`
+- `GET /tutorials/motor-constants/playback`
+- `GET /tutorials/motor-constants/solve`
 
-The `/tutorials/*` routes serve the ten lessons. They solve small self-contained
+The `/tutorials/*` routes serve the lessons. They solve small self-contained
 teaching fixtures (magnet and steel return path, airgap reluctance, conductor
 field, iron saturation, Lorentz force, rotating two- and three-phase fields,
 and rotor chase) meshed with Gmsh and solved by the same local Magneto2D core.
@@ -127,6 +153,83 @@ sweeps for the armature (stator-only, with magnet remanence disabled) and the
 permanent magnets (rotor-only, with phase current disabled). They share the
 single-solve claim and the same artifact sanitization as the public solve
 surface. `POST /solve/cancel` stops the streamed loaded sweep.
+`GET /tutorials/motor-constants/solve` runs the same motor for Lesson 11: the
+no-load back-EMF sweep at zero current, or the loaded torque sweep at the
+requested rms phase current, and returns Ke, Kv or Kt with the waveform and
+the field-frame ids for each rotor position. `motor=outrunner` runs the same
+two sweeps on the bundled 12-slot/14-pole outrunner. `turns_per_coil` (9, 18,
+36 or 72) rewinds the 2p/6s motor for Lesson 12 at the same copper fill, with
+the current bounded to the standard winding's ampere-turns.
+`GET /tutorials/motor-constants/geometry` returns either motor's design and
+geometry preview, so the lesson can draw it as the Design view does;
+`copper_fill` (0.30, 0.45 or 0.60) winds the 2p/6s motor's slot emptier or
+fuller for Lesson 13.
+`GET /tutorials/motor-constants/playback` draws the field of a solve already
+made and returns the image ids per rotor position, which
+`GET /solve/playback-frame/{artifact_id}` serves.
+`GET /tutorials/magnet-circuit/solve` runs the 2p/6s motor at 5 A rms for
+Lesson 14 with one of the listed air gaps (0.5, 1 or 2 mm), magnet thicknesses
+(2, 4 or 8 mm), magnet grades (N42 or N52) and back-iron
+thicknesses (9, 12, 15 or 18 mm, at a fixed outer diameter). It returns the
+average torque, the mid-gap field under a magnet, the back-iron field, and the
+winding's phase resistance and slot area. Its `geometry` and `playback` routes
+mirror the motor-constants ones for the same variant. `phase_current_a_rms`
+(5, 20, 40, 60 or 80) drives a variant harder for Lesson 15, which also reads
+the tooth field and the copper mass.
+`GET /tutorials/heat-path/solve` runs the app's steady-state thermal estimate
+on the same motor holding a load at zero speed, for Lesson 16. `cooling`
+(`still_air`, `forced_air` or `liquid_jacket`) sets how fast the housing sheds
+heat and `potted` how well the slot conducts it. It returns the temperatures
+along the heat's way out at the asked current, and at the continuous current
+that brings the winding to its class F limit, with torque read off the solved
+torque curve. The cooling values are illustrative and uncalibrated.
+`GET /tutorials/slots-poles/solve` runs the same stator and rotor sizes cut
+into one of Lesson 17's builds (6 slots and 2 poles, 12 slots with 8, 10 or 14
+poles, or 24 slots and 28 poles, each with a listed back iron), at the current
+that makes 10 W of copper heat. It returns the torque, Km, torque ripple, the
+gap, back-iron and tooth fields, and the winding's slot area and turn length.
+Its `geometry` and `playback` routes mirror the motor-constants ones.
+`GET /tutorials/layouts/solve` runs Lesson 18's 14-pole, 12-slot motor as an
+`inrunner` or an `outrunner` in the same 120 mm by 40 mm envelope, or as a
+`ring_inrunner` or `ring_outrunner` round an 80 mm hole. `drive` sets the
+current: `amps` (5 A), `heat` (10 W of copper heat) or `continuous` (the
+current the thermal estimate allows all day with a fan, for the two full
+motors). It returns torque, Kt, Km, the gap radius, the rotor's inertia, the
+slot area and, for `continuous`, the heat shed. Its `geometry` and `playback`
+routes mirror the motor-constants ones.
+`GET /tutorials/cogging/solve` runs the zero-current cogging sweep on Lesson
+17's 12-slot stator for Lesson 19, with a rotor of 8, 10 or 14 poles whose
+magnets cover 74% of their pole pitch, or the 8-pole rotor at 70% or 85%. It
+returns the cogging curve over one notch in shaft degrees, its peak-to-peak
+value and the notches in a turn. `GET /tutorials/cogging/geometry` returns the
+design and preview of the same rotor.
+`GET /tutorials/cogging/skew-load` drives the 8-pole motor at 10 W of copper
+heat with its magnets straight (`none`), slanted by `half` a notch or a `full`
+notch, or `stepped` in three pieces. Each slice of the rotor is one loaded
+solve at its own current angle, and the route returns the average torque, its
+peak-to-peak swing and the torque curve over one notch.
+`GET /tutorials/speed-gear/solve` returns Lesson 20's torque-speed curves for
+Lesson 18's inrunner on a `bus_v` of 48 or 24: one curve at the current the
+thermal estimate allows all day with a fan, and one at three times that
+current. Each has its torque and power against speed, the speed up to which
+full torque holds and the speed at which torque is gone. The first call solves
+a flux-linkage map, which both voltages then share. It also returns the phase
+resistance and the rotor's inertia. `GET /tutorials/speed-gear/geometry`
+returns the same motor's design and preview.
+`GET /tutorials/losses/solve` returns Lesson 21's losses for the same motor on
+48 V, from the same flux-linkage map: a grid of speeds up to 3,200 rpm and
+torques up to a little past the all-day torque, with the copper heat, the
+stator's iron heat and the efficiency at each point, and `null` where the
+motor cannot reach. It also returns the all-day torque-speed curve, the phase
+resistance and Km.
+`GET /tutorials/arm-joint/motors` returns Lesson 22's three candidate motors:
+Lesson 20's motor at 10, 20 and 40 mm of stack, each solved at the current its
+winding can take all day in still air, with its torque, torque per amp,
+resistance, Km and rotor inertia. `GET /tutorials/arm-joint/solve` takes one
+of those lengths and 18, 36 or 72 turns a coil, and returns that design's
+all-day and burst torque-speed curves on 24 V behind a 15 A controller, and
+its copper heat, stator iron heat and efficiency at every torque and speed it
+can reach. The first call for a length and winding solves a flux-linkage map.
 
 In v0.5.1, selected motor analyses also run through `POST /solve` and
 `POST /solve/stream`. An incomplete requested map returns a saved result with

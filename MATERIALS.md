@@ -167,9 +167,48 @@ or a substitute for supplier data.
 
 Custom steel currently uses Magneto2D's static isotropic nonlinear B-H model.
 Above the final B value, the solver extrapolates the last segment. Lamination
-thickness is recorded as metadata; it does not add a lamination-loss model.
-Core-loss, hysteresis, temperature dependence and measurement certification are
+thickness is recorded as metadata; on its own it does not add a lamination-loss
+model. Hysteresis loops, temperature dependence and measurement certification are
 not provided by this import. Optional Elmer execution rejects custom steels.
+
+### A core-loss table for a custom steel
+
+A custom steel can also carry its own measured loss table, which gives it iron
+loss, the loss breakdown, efficiency and the efficiency map. Add it in the same
+importer (**Core-loss table**) or with `coilem.custom_steel(...)` in the
+[Python client](docs/PYTHON_CLIENT.md):
+
+- **Format.** UTF-8 CSV in long format, header `f_Hz,B_T,P_W_per_kg` in any
+  column order, one measured point per row, 6–2048 rows; the grid may be
+  ragged. Peak polarisation J is accepted as B (they differ by μ0·H, about
+  0.002 T at 1.5 T). Use decimal points, not decimal commas.
+- **Required with a table:** mass density, 6000–9000 kg/m³; no default is
+  assumed. **Optional:** resistivity, 5–200 µΩ·cm (5e-8 to 2e-6 Ω·m).
+- **Checks.** Each refusal names the row and the rule: finite values,
+  0 < f ≤ 20 kHz, 0 < B ≤ 2.5 T, 0 < P ≤ 10 000 W/kg, no repeated point, at
+  least two flux densities, and loss rising with B at each frequency and with
+  f at each flux density.
+- **Fit.** The model below is fitted by least squares on relative error, with
+  kh > 0, kc ≥ 0 and 1 ≤ alpha ≤ 3. A table at a single frequency cannot
+  separate the two terms, so it also needs the lamination thickness and
+  resistivity: kc then comes from the lamination formula and only kh and alpha
+  are fitted, as for the bundled grades. The coefficients are stored with the
+  steel and solves use them as stored.
+- **Fit quality.** The importer shows the measured points against the fitted
+  lines, and the mean and largest error. Above 10 % mean or 25 % largest error,
+  the steel and every iron-loss result using it carry a warning; the import is
+  not refused.
+- **Range.** Results report the share of loss above the table's own highest
+  frequency and flux density, instead of 1 kHz and 1.5 T.
+- **Identity.** The table, density and resistivity are part of the steel's
+  identity, so adding a table makes a new material; saved runs keep the one
+  they were solved with. Steels without a table keep their identity. A file
+  whose stored coefficients do not match its table is refused. Versions before
+  0.5.11 refuse a design whose steel has a table.
+
+Iron loss from a fitted table stays Experimental. Rotor iron loss still uses
+M350-50A only. coilEM ships no supplier loss table; the tests use tables
+generated from its own M350-50A coefficients.
 
 ## Core loss
 
@@ -212,8 +251,9 @@ completes a half cycle. It follows each stator element's flux-density waveform
 over the cycle, and results report the share of the loss that comes from harmonics
 above 1 kHz or flux densities above 1.5 T, outside the range the two grade
 limits cover. Rotor, magnet and stray losses are not included, and cutting and
-pressing usually raise a real core's loss above sheet data. Other steels show
-iron loss as unavailable until cited loss data exist for them. The native
+pressing usually raise a real core's loss above sheet data. A custom steel with
+its own [loss table](#a-core-loss-table-for-a-custom-steel) uses coefficients
+fitted to it; other steels show iron loss as unavailable. The native
 solver's own core-loss fields stay zero; coilEM computes the estimate from the
 stored field frames.
 

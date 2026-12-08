@@ -23,3 +23,16 @@
 .custom-steel-preview .public-material-chart-contract { flex-wrap: wrap; justify-content: flex-start; gap: 6px; font-size: 10px; }
 .custom-steel-preview .public-material-axis-toggle button { font-size: 11px; }
 .custom-steel-form input:focus-visible, .custom-steel-form select:focus-visible, .custom-steel-import button:focus-visible { outline: 2px solid #ffbf35; outline-offset: 2px; }
+.custom-steel-loss { display: grid; gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--border-color, #343943); border-radius: 8px; min-width: 0; }
+.custom-steel-loss legend { padding: 0 6px; font-size: 13px; }
+.custom-steel-form .custom-steel-link { padding: 0 4px; border: 0; background: none; color: #ffbf35; text-decoration: underline; font-size: 12px; }
+.custom-steel-loss-preview { display: grid; gap: 8px; min-width: 0; }
+.custom-steel-form .custom-steel-warning { color: #fcd34d; }
+.core-loss-fit { margin: 0; min-width: 0; max-width: 100%; }
+.core-loss-fit svg { width: 100%; max-width: 100%; height: auto; display: block; }
+.core-loss-fit .core-loss-grid { stroke: rgba(148, 163, 184, .18); stroke-width: 1; }
+.core-loss-fit .core-loss-axis { fill: var(--text-secondary, #9aa3b2); font-size: 10px; }
+.core-loss-fit figcaption { font-size: 11px; line-height: 1.6; color: var(--text-secondary, #9aa3b2); }
+.core-loss-key { white-space: nowrap; margin-right: 6px; display: inline-block; }
+.custom-steel-loss-preview > * { min-width: 0; overflow-wrap: anywhere; }
+.core-loss-key i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; vertical-align: middle; }

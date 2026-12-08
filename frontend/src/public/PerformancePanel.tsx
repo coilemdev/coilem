@@ -509,8 +509,8 @@ export function PerformancePanel({ config, result, designName }: { config: Motor
         <ExportMenu disabled={false} downloading={downloading} onReport={(kind) => void downloadReport(kind)} onMapCsv={downloadCsv} />
       </header>
       <dl className="performance-settings-summary" aria-label="Saved map settings">
-        <div><dt>Peak current</dt><dd>{formatCurrent(settings.limits.peak_current_A)}</dd></div>
-        <div><dt>Continuous current</dt><dd>{settings.limits.continuous_current_A ? formatCurrent(settings.limits.continuous_current_A) : '—'}</dd></div>
+        <div><dt>{settings.limits.phase_connection === 'delta' ? 'Peak line current' : 'Peak current'}</dt><dd>{formatCurrent(settings.limits.peak_current_A)}</dd></div>
+        <div><dt>{settings.limits.phase_connection === 'delta' ? 'Continuous line current' : 'Continuous current'}</dt><dd>{settings.limits.continuous_current_A ? formatCurrent(settings.limits.continuous_current_A) : '—'}</dd></div>
         <div><dt>DC bus</dt><dd>{settings.limits.dc_bus_V} V</dd></div>
         <div><dt>Top speed</dt><dd>{settings.limits.max_speed_rpm} rpm</dd></div>
         <div><dt>Control</dt><dd>{settings.control === 'mtpa' ? 'MTPA' : 'Least loss'}</dd></div>

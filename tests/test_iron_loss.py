@@ -347,7 +347,7 @@ def test_a_uniform_half_cycle_sweep_has_iron_loss():
 @pytest.mark.parametrize(
     ("change", "angles", "reason"),
     [
-        ({"materials": CONFIG.materials.model_copy(update={"stator_steel": "custom-abc"})}, _cycle(), "No cited loss data"),
+        ({"materials": CONFIG.materials.model_copy(update={"stator_steel": "custom-abc"})}, _cycle(), "No loss data"),
         ({"solve_params": CONFIG.solve_params.model_copy(update={"rated_speed_rpm": 0})}, _cycle(), "nonzero speed"),
         ({}, [180.0 * k / 15 for k in range(16)], "full electrical cycle"),
         ({}, _cycle(4), "full electrical cycle"),

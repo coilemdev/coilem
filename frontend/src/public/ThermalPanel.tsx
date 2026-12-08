@@ -3,7 +3,7 @@ import { downloadThermalAnalysis } from './api';
 import { StatusBadge } from './OutputStatusBadge';
 import type { MotorConfig, PublicFieldLinePlot, SolveResult } from './model';
 import type { TorqueSpeedEnvelope } from './performance';
-import { isHeldSpeed, readRatingRow, thermalCurvePath, thermalSetupSummary, unavailableEstimateReason, type ThermalAnalysis, type ThermalEstimate, type ThermalNode, type ThermalRating } from './thermal';
+import { isHeldSpeed, readRatingRow, recordedInputRows, thermalCurvePath, thermalSetupSummary, unavailableEstimateReason, type ThermalAnalysis, type ThermalEstimate, type ThermalNode, type ThermalRating } from './thermal';
 import { ThermalCrossSection } from './ThermalMotorView';
 import { thermalDriveSettings, useThermalRun } from './ThermalRun';
 import { useThermalSetup } from './ThermalSetup';
@@ -132,7 +132,9 @@ function PointResult({ result, plot }: { result: ThermalEstimate; plot?: PublicF
       {feedback && <li>Copper loss is recalculated at the estimated winding temperature: {shown(feedback.copper_loss_W)} W, against {shown(feedback.reference_copper_loss_W)} W at {temperatureText(feedback.reference_temperature_C, unit)}
         ({shown(feedback.copper_active_loss_W)} W in the slots, {shown(feedback.copper_end_winding_loss_W)} W in the end windings, {shown(feedback.phase_current_rms_A)} A rms, {shown(feedback.phase_resistance_ohm * 1000)} mΩ per phase).
         Current and iron loss stay at their solved values. {feedback.wire_source === 'derived' ? 'Wire size is estimated to fill the slots.' : 'Uses the specified winding wire.'}</li>}
-      {result.rotor_heating && <li>{result.rotor_heating.basis === 'heat_transfer_only' ? 'Rotor and magnets are warmed only by heat from the stator.' : 'Rotor and magnets are warmed by heat from the stator and the heat you added.'} {result.rotor_heating.status_reason}
+      {result.rotor_heating && <li>{result.rotor_heating.basis === 'heat_transfer_only' ? 'Rotor and magnets are warmed only by heat from the stator.'
+        : result.rotor_heating.basis === 'heat_transfer_plus_rotor_iron_loss' ? `Rotor and magnets are warmed by heat from the stator, the rotor iron loss this run calculated (${shown(result.rotor_heating.rotor_iron_loss_W ?? 0)} W) and any heat you added.`
+        : 'Rotor and magnets are warmed by heat from the stator and the heat you added.'} {result.rotor_heating.status_reason}
         {' '}Added heat: {shown(result.rotor_heating.additional_heat_W)} W. Mechanical heat in the rotor: {shown(result.rotor_heating.mechanical_heat_to_rotor_W)} W.</li>}
       {result.notes.map((note) => <li key={note}>{note}</li>)}
       <li>{result.calibrated ? 'Calibrated to the recorded measurement; still experimental.' : 'Not calibrated to a measurement.'} Thermal resistance multiplier: {shown(typeof result.inputs.calibration_multiplier === 'number' ? result.inputs.calibration_multiplier : null)}.</li>
@@ -150,10 +152,13 @@ function missingSpeedLabel(reason: string): string {
   if (/outside the two solved maps/.test(first)) return 'Magnets outside the solved maps';
   if (/outside -50 to 250/.test(first)) return 'Too hot with this cooling';
   if (/No stable thermal equilibrium/.test(first)) return 'No stable temperature';
+  if (/^missing temperature limit/.test(first)) return 'A part has no temperature limit';
   if (/^temperature: /.test(first)) return 'Past a temperature limit at any current';
+  if (/^No positive feasible torque/.test(first)) return 'No torque within the limits';
   if (/^voltage/.test(first)) return 'Past the voltage limit at any current';
   if (/cancel/i.test(first)) return 'Cancelled';
-  return 'No result';
+  // A reason without a short label is given in its own words.
+  return first.trim().replace(/\.$/, '') || 'No result';
 }
 
 function RatingResult({ rating, envelope }: { rating: ThermalRating; envelope?: TorqueSpeedEnvelope | null }) {
@@ -198,12 +203,13 @@ export function ThermalCard({ analysis, plot, envelope, origin, label = 'Thermal
   inRunReport?: boolean;
 }) {
   const [message, setMessage] = useState<string | null>(null);
+  const [unit] = useTemperatureUnit();
   if (!analysis) return null;
   const result = analysis.result;
   const download = async (kind: 'pdf' | 'csv') => { try { await downloadThermalAnalysis(analysis.id, kind, origin); } catch (error) { setMessage(errorText(error)); } };
   return <section className="thermal-card" aria-label={label}>
     {result.kind === 'steady_state_thermal' ? <PointResult key={analysis.id} result={result} plot={plot} /> : <RatingResult rating={result} envelope={envelope} />}
-    <details className="thermal-notes"><summary>Recorded inputs</summary><dl className="thermal-recorded-inputs">{Object.entries(result.inputs).map(([key, value]) => <div key={key}><dt>{key.replace(/_/g, ' ')}</dt><dd>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd></div>)}</dl></details>
+    <details className="thermal-notes"><summary>Recorded inputs</summary><dl className="thermal-recorded-inputs">{recordedInputRows(result.inputs, unit).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></details>
     {inRunReport
       ? <p className="thermal-card-report-note" role="note">{analysis.kind === 'point' ? 'This estimate is' : 'This torque curve is'} included in the run's report: use <strong>Download PDF</strong> at the top of Results, or Download CSV under More.</p>
       : <div className="thermal-card-actions">

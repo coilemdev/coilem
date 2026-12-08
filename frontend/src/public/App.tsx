@@ -1,4 +1,5 @@
 import { RunSetupControl } from './RunSetupControl';
+import { windingConnection } from './windingConnection';
 import { BUILTIN_SOLVE_PROFILES } from './builtinSolveProfiles';
 import { mergeProfileDocuments, physicalModel, profileMatches, profileProvenance, restoreActiveProfile, type SolveProfileDocument } from './solveProfiles';
 import { keepProfileScope, loadProfileDocument, newSessionProfileDocument, profileScopeForFile, profileStorageKey, readStoredProfileDocument,
@@ -61,6 +62,7 @@ import {
   tutorialsViewFromPathname,
   type PublicTutorialsView,
 } from './tutorials/lessonRoutes';
+import { resolveTutorialHeaderProgress } from './tutorials/tutorialHeaderProgress';
 import type {
   LearningLessonHeaderProgress,
   LearningLessonStage,
@@ -189,152 +191,8 @@ function elmerCapabilityFromHealth(health: PublicJson): PublicElmerCapability {
   };
 }
 
-const LESSON_ONE_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 1,
-  lessonCount: 10,
-  title: 'Follow the flux',
-  currentStepId: 'predict',
-  steps: [
-    { id: 'predict', label: 'Predict', complete: false, available: true },
-    { id: 'air', label: 'Open air', complete: false, available: false },
-    { id: 'steel', label: 'Add steel', complete: false, available: false },
-    { id: 'pair', label: 'Two magnets', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const LESSON_TWO_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 2,
-  lessonCount: 10,
-  title: 'Close the Loop',
-  currentStepId: 'predict',
-  steps: [
-    { id: 'predict', label: 'Predict', complete: false, available: true },
-    { id: 'solve', label: 'Airgap lab', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const LESSON_THREE_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 3,
-  lessonCount: 10,
-  title: 'Make a Field with Current',
-  currentStepId: 'predict',
-  steps: [
-    { id: 'predict', label: 'Predict', complete: false, available: true },
-    { id: 'direction', label: 'Direction', complete: false, available: false },
-    { id: 'scale', label: 'Scale', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const LESSON_FOUR_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 4,
-  lessonCount: 10,
-  title: 'When Iron Saturates',
-  currentStepId: 'predict',
-  steps: [
-    { id: 'predict', label: 'Predict', complete: false, available: true },
-    { id: 'low', label: 'Low field', complete: false, available: false },
-    { id: 'knee', label: 'Knee', complete: false, available: false },
-    { id: 'saturation', label: 'Saturation', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const LESSON_FIVE_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 5,
-  lessonCount: 10,
-  title: 'Turn Field into Force',
-  currentStepId: 'predict',
-  steps: [
-    { id: 'predict', label: 'Predict', complete: false, available: true },
-    { id: 'positive', label: '+8 A', complete: false, available: false },
-    { id: 'reverse', label: 'Reverse', complete: false, available: false },
-    { id: 'scale', label: 'Double', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const CHAPTER_ONE_CAPSTONE_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  eyebrow: 'Chapter 1 capstone',
-  lessonNumber: 5,
-  lessonCount: 5,
-  title: 'Make It Move',
-  currentStepId: 'build',
-  steps: [
-    { id: 'build', label: 'Build', complete: false, available: true },
-    { id: 'move', label: 'Make it move', complete: false, available: false },
-    { id: 'strengthen', label: 'Make it stronger', complete: false, available: false },
-    { id: 'reveal', label: 'See it work', complete: false, available: false },
-  ],
-};
-
-const LESSON_SIX_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 6,
-  lessonCount: 10,
-  title: 'Give the Rotor Something to Chase',
-  currentStepId: 'predict',
-  steps: [
-    { id: 'predict', label: 'Predict', complete: false, available: true },
-    { id: 'release', label: 'Align', complete: false, available: false },
-    { id: 'chase', label: 'New start', complete: false, available: false },
-    { id: 'dc', label: 'Reverse DC', complete: false, available: false },
-    { id: 'ac', label: 'One-phase AC', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const LESSON_SEVEN_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 7,
-  lessonCount: 10,
-  title: 'Make the Field Rotate',
-  currentStepId: 'predict',
-  steps: [
-    { id: 'predict', label: 'Predict', complete: false, available: true },
-    { id: 'field', label: 'Rotate B', complete: false, available: false },
-    { id: 'motor', label: 'Play cycle', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const LESSON_EIGHT_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 8,
-  lessonCount: 10,
-  title: 'Three Wires, One Rotating Field',
-  currentStepId: 'connect',
-  steps: [
-    { id: 'connect', label: 'Connect Wye', complete: false, available: true },
-    { id: 'spin', label: 'Spin field', complete: false, available: true },
-    { id: 'stress', label: 'Stress drive', complete: false, available: false },
-    { id: 'check', label: 'Check', complete: false, available: false },
-  ],
-};
-
-const LESSON_NINE_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 9,
-  lessonCount: 10,
-  title: 'Inside a Motor’s Magnetic Circuit',
-  currentStepId: 'design',
-  steps: [
-    { id: 'design', label: 'Design', complete: false, available: true },
-    { id: 'solve', label: 'Solve', complete: false, available: true },
-  ],
-};
-
-const LESSON_TEN_HEADER_PLACEHOLDER: LearningLessonHeaderProgress = {
-  lessonNumber: 10,
-  lessonCount: 10,
-  title: 'BEMF & Voltage Headroom',
-  currentStepId: 'design',
-  steps: [
-    { id: 'design', label: 'Design', complete: false, available: true },
-    { id: 'mesh', label: 'Spin Motor', complete: false, available: true },
-    { id: 'solve', label: 'Voltage Limit', complete: false, available: false },
-  ],
-};
-
 const DESIGN_FIELD_LABELS: Record<string, string> = {
+  connection: 'Winding connection',
   OD_mm: 'Outer diameter',
   ID_mm: 'Inner diameter',
   slot_count: 'Slot count',
@@ -444,7 +302,7 @@ function describeDesignEdit(
 ): Pick<PublicDesignEditFeedback, 'message' | 'consequence' | 'affectedKind'> {
   // A layer change keeps the layout, so the previous design names both counts (#102).
   const layerWording = section === 'winding' && field === 'layers'
-    ? windingLayerWording(previous.stator.slot_count, previous.rotor.pole_count, previous.winding.type)
+    ? windingLayerWording(previous.stator.slot_count, previous.rotor.pole_count, previous.winding.type, previous.rotor_layout === 'outer')
     : null;
   const label = layerWording?.label ?? DESIGN_FIELD_LABELS[field] ?? field.replace(/_/g, ' ');
   const previousAirgap = magneticAirgapMm(previous);
@@ -457,6 +315,10 @@ function describeDesignEdit(
     consequence = `Airgap ${previousAirgap.toFixed(2)} → ${nextAirgap.toFixed(2)} mm`;
   } else if (Math.abs(previousQ - nextQ) > 1e-6) {
     consequence = `Slots per pole per phase ${previousQ.toFixed(2)} → ${nextQ.toFixed(2)}`;
+  } else if (section === 'winding' && field === 'connection') {
+    // Absent is wye, the historical connection.
+    const name = (config: MotorConfig) => (windingConnection(config) === 'delta' ? 'Delta' : 'Wye');
+    consequence = `${name(previous)} → ${name(next)}`;
   } else if (layerWording) {
     const layerName = (layers: number) => layerWording.choice[layers === 2 ? 2 : 1];
     consequence = `${layerName(previous.winding.layers)} → ${layerName(next.winding.layers)}`;
@@ -1652,6 +1514,32 @@ export function App({ initialNewDesign = false }: { initialNewDesign?: boolean }
     }
   };
 
+  const openTutorialMotorInWorkspace = (tutorialConfig: MotorConfig, name?: string) => {
+    setNewDesignParts(null);
+    setDesignInputErrors({});
+    resetDesignViewMemory();
+    setRunSetups(newSessionProfileDocument());
+    rememberPresetSweep(tutorialConfig);
+    setConfig(tutorialConfig);
+    setSelectedSolver('magneto2d');
+    setGeometry(null);
+    setEditFeedback(null);
+    setDesignName(name ?? `Tutorial ${tutorialConfig.topology} ${tutorialConfig.rotor.pole_count}p/${tutorialConfig.stator.slot_count}s`);
+    setBlankDesign(false);
+    invalidateGeometryPreview();
+    resetComputedState();
+    setGuidedActive(false);
+    setGuidedDesignSection(null);
+    setGuidedSolveSection(null);
+    setShowLanding(false);
+    setTutorialsView(null);
+    setView('design');
+    setNotice(`Opened ${name ?? 'tutorial motor'} in the coilEM workspace. Edit geometry or continue to Solve.`);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
+  };
+
   const saveDesign = () => {
     const library = ownRunSetups(runSetups, config);
     void saveDesignFileAs(
@@ -1907,51 +1795,7 @@ export function App({ initialNewDesign = false }: { initialNewDesign?: boolean }
           onNewDesign={startNewDesign}
           experimentalRotors={experimentalRotors.enabled}
           tutorialCatalog={tutorialsView === 'catalog'}
-          tutorialProgress={tutorialsView === 'lesson-1'
-            ? tutorialHeaderProgress?.lessonNumber === 1
-              ? tutorialHeaderProgress
-              : LESSON_ONE_HEADER_PLACEHOLDER
-            : tutorialsView === 'lesson-2'
-              ? tutorialHeaderProgress?.lessonNumber === 2
-                ? tutorialHeaderProgress
-                : LESSON_TWO_HEADER_PLACEHOLDER
-              : tutorialsView === 'lesson-3'
-                ? tutorialHeaderProgress?.lessonNumber === 3
-                  ? tutorialHeaderProgress
-                  : LESSON_THREE_HEADER_PLACEHOLDER
-                : tutorialsView === 'lesson-4'
-                  ? tutorialHeaderProgress?.lessonNumber === 4
-                    ? tutorialHeaderProgress
-                    : LESSON_FOUR_HEADER_PLACEHOLDER
-                  : tutorialsView === 'lesson-5'
-                    ? tutorialHeaderProgress?.lessonNumber === 5
-                      ? tutorialHeaderProgress
-                      : LESSON_FIVE_HEADER_PLACEHOLDER
-                    : tutorialsView === 'chapter-1-capstone'
-                      ? tutorialHeaderProgress?.eyebrow === 'Chapter 1 capstone'
-                        ? tutorialHeaderProgress
-                        : CHAPTER_ONE_CAPSTONE_HEADER_PLACEHOLDER
-                      : tutorialsView === 'lesson-6'
-                      ? tutorialHeaderProgress?.lessonNumber === 6
-                        ? tutorialHeaderProgress
-                        : LESSON_SIX_HEADER_PLACEHOLDER
-                      : tutorialsView === 'lesson-7'
-                        ? tutorialHeaderProgress?.lessonNumber === 7
-                          ? tutorialHeaderProgress
-                          : LESSON_SEVEN_HEADER_PLACEHOLDER
-                        : tutorialsView === 'lesson-8'
-                          ? tutorialHeaderProgress?.lessonNumber === 8
-                            ? tutorialHeaderProgress
-                            : LESSON_EIGHT_HEADER_PLACEHOLDER
-                          : tutorialsView === 'lesson-9'
-                            ? tutorialHeaderProgress?.lessonNumber === 9
-                              ? tutorialHeaderProgress
-                              : LESSON_NINE_HEADER_PLACEHOLDER
-                            : tutorialsView === 'lesson-10'
-                              ? tutorialHeaderProgress?.lessonNumber === 10
-                                ? tutorialHeaderProgress
-                                : LESSON_TEN_HEADER_PLACEHOLDER
-                              : null}
+          tutorialProgress={resolveTutorialHeaderProgress(tutorialsView, tutorialHeaderProgress)}
           onTutorialCatalog={() => navigateTutorials('catalog')}
         />
         <Suspense fallback={<main className="template-selector-overlay public-landing" />}>
@@ -1962,6 +1806,7 @@ export function App({ initialNewDesign = false }: { initialNewDesign?: boolean }
             onStageChange={setTutorialsStage}
             onHeaderProgressChange={setTutorialHeaderProgress}
             onExit={exitTutorials}
+            onOpenMotorInWorkspace={openTutorialMotorInWorkspace}
           />
         </Suspense>
       </div>

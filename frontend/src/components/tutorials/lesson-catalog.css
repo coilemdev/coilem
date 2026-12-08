@@ -128,7 +128,26 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.lesson-catalog-chapter-head .lesson-catalog-kicker { margin-bottom: 2px; }
+.lesson-catalog-chapter-head .lesson-catalog-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.lesson-catalog-optional-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+  font: 600 9.5px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 
 .lesson-catalog-chapter-head h2 {
   margin: 0;
@@ -241,6 +260,8 @@
 }
 
 .lesson-catalog-lesson.is-capstone .lesson-catalog-lesson-number { border-style: dashed; }
+/* A primer sits between numbered lessons and carries no number of its own. */
+.lesson-catalog-lesson.is-primer .lesson-catalog-lesson-number { border-style: dotted; font-size: 18px; }
 
 .lesson-catalog-lesson-glyph {
   width: 46px;
@@ -254,15 +275,23 @@
   gap: 2px;
 }
 
-.lesson-catalog-lesson-copy > strong,
-.lesson-catalog-lesson-copy > span {
+.lesson-catalog-lesson-copy > strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
 }
-
-.lesson-catalog-lesson-copy > strong { font-size: 14.5px; font-weight: 600; line-height: 1.3; }
-.lesson-catalog-lesson-copy > span { color: var(--text-secondary); font-size: 12.5px; line-height: 1.35; }
+.lesson-catalog-lesson-copy > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
 
 .lesson-catalog-lesson-state {
   color: var(--text-muted);
@@ -316,6 +345,21 @@
 }
 
 @media (max-width: 520px) {
+  .lesson-catalog-chapter-head { align-items: start; }
+  .lesson-catalog-chapter-head h2,
+  .lesson-catalog-lesson-title {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
   .lesson-catalog-lesson { grid-template-columns: 30px minmax(0, 1fr) auto; }
   .lesson-catalog-lesson-glyph { display: none; }
+}
+
+/* A chapter that is still being written says so, in place of a capstone row. */
+.lesson-catalog-more {
+  padding: 10px 14px;
+  color: var(--text-muted);
+  font: 500 12px var(--font-ui);
+  list-style: none;
 }

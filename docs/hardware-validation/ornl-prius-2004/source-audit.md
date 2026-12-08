@@ -98,13 +98,12 @@ The results for all 8 poles, both arms, are in [`rotor-pocket-measurements.json`
 
 ## Representability in coilEM
 
-coilEM's `v_shape` rotor (`backend/geometry_drawer.py`, `compute_v_shape_magnet_placements`) cannot represent this pocket, for three separate reasons:
+coilEM's `v_shape` rotor (`backend/geometry_drawer.py`, `compute_v_shape_magnet_placements`) cannot represent this pocket, for two separate reasons:
 
-1. **Angle range.** `RotorConfig.v_angle_deg` is limited to 0–120° by the configuration schema (`backend/models/config.py`). The measured included angle is about 145°, so the design fails validation before any geometry is built.
-2. **Pocket topology.** `v_shape` places two separate rectangular slabs per pole, each in its own rectangular air pocket. A steel web of `inner_web_thickness_mm` separates them at the apex, and the geometry validator expects two pocket regions per pole. The Prius has one connected pocket per pole, with no steel web at the apex: the two magnet seats are separated only by stop notches.
-3. **Flux barriers.** A `v_shape` pocket is the magnet slab plus a uniform `pocket_clearance_mm`. The Prius pocket extends beyond each magnet seat as an air flux barrier toward the q-axis, ending at the stated 0.056–0.060 in bridges. Those barriers set the magnet leakage, and leakage directly affects no-load back-EMF.
+1. **Pocket topology.** `v_shape` places two separate rectangular slabs per pole, each in its own rectangular air pocket. A steel web of `inner_web_thickness_mm` separates them at the apex, and the geometry validator expects two pocket regions per pole. The Prius has one connected pocket per pole, with no steel web at the apex: the two magnet seats are separated only by stop notches.
+2. **Flux barriers.** A `v_shape` pocket is the magnet slab plus a uniform `pocket_clearance_mm`. The Prius pocket extends beyond each magnet seat as an air flux barrier toward the q-axis, ending at the stated 0.056–0.060 in bridges. Those barriers set the magnet leakage, and leakage directly affects no-load back-EMF.
 
-Raising the angle limit alone would still model a different rotor: separate slabs with a web, and no end barriers. A Phase B result on that geometry would be a fitted approximation, not a prediction for ORNL's motor.
+The angle is no longer a limit. `RotorConfig.v_angle_deg` accepted 0–120° when this audit was written, so the measured included angle of about 145° failed validation before any geometry was built. Since 0.5.11 it accepts 0–175° (`backend/models/config.py`). A `v_shape` rotor at 145° still models a different rotor: separate slabs with a web, and no end barriers. A Phase B result on that geometry would be a fitted approximation, not a prediction for ORNL's motor.
 
 `pyleecan_holem50` (Pyleecan's HoleM50 slot) is the pocket family for this shape: a connected V with end barriers, three air regions per pole. coilEM has it in the configuration model and geometry builder, but it is outside the public IPM policy. The A/B/C/D README says that "geometry helpers exist, but native meshing/field solves and matched FEMM qualification are needed before enabling public support" (`benchmarks/abcd-v1.1/README.md`). Phase A did not test whether HoleM50 meshes and solves today outside that policy. Nor did it check whether the measured pocket maps onto HoleM50's W0–W4 and H0–H4 parameters within the read-off error.
 

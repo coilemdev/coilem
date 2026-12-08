@@ -301,6 +301,11 @@ def user_data_root() -> Path:
     override = os.environ.get("COILEM_USER_DATA_ROOT")
     if override:
         return Path(override).expanduser().resolve()
+    return default_user_data_root()
+
+
+def default_user_data_root() -> Path:
+    """The data root for this user account when ``COILEM_USER_DATA_ROOT`` is not set."""
 
     system = platform.system()
     if system == "Darwin":
@@ -462,6 +467,28 @@ def _finite(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     return float(value)
+
+
+# A finished run's summary does not change, so its headline is read once per file version,
+# not on every listing: the run list is asked for each time the dialog opens and after each solve.
+_RUN_HEADLINE_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+_RUN_HEADLINE_CACHE_LIMIT = 4096
+
+
+def _cached_run_headline(report_path: Path) -> dict[str, Any]:
+    """The headline numbers of a run's report summary; a copy, so a caller cannot alter the cached one."""
+
+    stat = report_path.stat()
+    if stat.st_size > _RUN_HEADLINE_MAX_BYTES:
+        return {}
+    version = (stat.st_mtime_ns, stat.st_size)
+    cached = _RUN_HEADLINE_CACHE.get(str(report_path))
+    if cached is None or cached[0] != version:
+        headline = _run_headline(json.loads(report_path.read_text(encoding="utf-8")))
+        if len(_RUN_HEADLINE_CACHE) >= _RUN_HEADLINE_CACHE_LIMIT:
+            _RUN_HEADLINE_CACHE.clear()
+        cached = _RUN_HEADLINE_CACHE[str(report_path)] = (version, headline)
+    return dict(cached[1])
 
 
 def _run_headline(report: Any) -> dict[str, Any]:
@@ -1591,10 +1618,9 @@ class SolveWorkspace:
                     try:
                         report_path = run / "report" / "summary.json"
                         self._require_safe_path(report_path)
-                        if report_path.stat().st_size <= _RUN_HEADLINE_MAX_BYTES:
-                            headline = _run_headline(json.loads(report_path.read_text(encoding="utf-8")))
-                            if headline:
-                                record["headline"] = headline
+                        headline = _cached_run_headline(report_path)
+                        if headline:
+                            record["headline"] = headline
                     except (OSError, ValueError, SolveWorkspaceError):
                         pass  # A run without a readable summary stays listable without its numbers.
                 records.append(record)

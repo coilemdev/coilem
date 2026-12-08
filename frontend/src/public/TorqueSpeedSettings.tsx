@@ -4,6 +4,7 @@ import type { DriveLimits, TorqueSpeedAnalysisSettings } from './performance';
 import { currentUnits } from './performanceView';
 import { InfoTip } from './Popover';
 import { torqueSpeedSettings } from './torqueSpeedAnalysis';
+import { windingConnection } from './windingConnection';
 
 export function TorqueSpeedSettings({ config, busy, onChange }: {
   config: MotorConfig;
@@ -14,8 +15,9 @@ export function TorqueSpeedSettings({ config, busy, onChange }: {
   const settings = torqueSpeedSettings(config);
   const { limits } = settings;
   const units = currentUnits(config.solve_params.current_amplitude_convention);
+  const delta = windingConnection(config) === 'delta';
   const [error, setError] = useState<string | null>(null);
-  const setLimit = (key: keyof DriveLimits, input: HTMLInputElement, isCurrent = false) => {
+  const setLimit = (key: Exclude<keyof DriveLimits, 'phase_connection'>, input: HTMLInputElement, isCurrent = false) => {
     const value = key === 'continuous_current_A' && input.value.trim() === '' ? null : Number(input.value);
     const next = value === null ? null : isCurrent ? units.toPeak(value) : value;
     const updated = { ...limits, [key]: next };
@@ -33,8 +35,12 @@ export function TorqueSpeedSettings({ config, busy, onChange }: {
     onChange({ ...settings, limits: updated });
   };
   const fields: Array<{ key: 'peak_current_A' | 'continuous_current_A' | 'dc_bus_V' | 'max_speed_rpm'; label: string; unit: string; help: string; current?: boolean }> = [
-    { key: 'peak_current_A', label: 'Peak current', unit: units.unit, current: true, help: 'Short-term phase-current limit. The map solves currents up to this limit.' },
-    { key: 'continuous_current_A', label: 'Continuous current', unit: units.unit, current: true, help: 'The current your cooling can sustain. Leave empty for a peak curve only.' },
+    { key: 'peak_current_A', label: delta ? 'Peak line current' : 'Peak current', unit: units.unit, current: true, help: delta
+      ? 'The drive’s short-term line-current limit. Each delta winding carries 1/√3 of it; the map solves winding currents up to that.'
+      : 'Short-term phase-current limit. The map solves currents up to this limit.' },
+    { key: 'continuous_current_A', label: delta ? 'Continuous line current' : 'Continuous current', unit: units.unit, current: true, help: delta
+      ? 'The line current your cooling can sustain; each delta winding carries 1/√3 of it. Leave empty for a peak curve only.'
+      : 'The current your cooling can sustain. Leave empty for a peak curve only.' },
     { key: 'dc_bus_V', label: 'DC bus', unit: 'V', help: 'Your supply voltage: the same value as DC bus voltage under Operating point. Changing it here changes it there.' },
     { key: 'max_speed_rpm', label: 'Top speed', unit: 'rpm', help: 'The highest shaft speed covered by the curves and efficiency map.' },
   ];

@@ -1,702 +1,491 @@
-/* Scoped through the panel so it outranks `.field-force-context > p` above,
-   which the hint now matches as a direct child of the context panel. */
+/* Lesson 4: Turn Field into Force — Charcoal + Amber + Cyan Maxwell/Lab styling */
 
-.field-force-empty-stage { position: relative; min-height: 100%; display: grid; place-items: center; align-content: center; gap: 12px; padding: 30px 28px; box-sizing: border-box; }
-.field-force-prediction { width: min(100%, 860px); max-height: 55vh; overflow: visible; }
-.field-force-pole { stroke: rgba(226, 232, 240, 0.58); stroke-width: 3; transition: x 180ms ease, width 180ms ease, opacity 180ms ease; }
-.field-force-pole.is-north { fill: #ef4444; }
-.field-force-pole.is-south { fill: #2563eb; }
-.field-force-pole-label { fill: #fff; font: 900 58px var(--font-mono); text-anchor: middle; }
-.field-force-b-line { stroke: #67e8f9; stroke-width: 4; filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.55)); transition: x1 180ms ease, x2 180ms ease, opacity 180ms ease; }
-.field-force-wire { fill: #b45309; stroke: #fbbf24; stroke-width: 4; }
-.field-force-dot { fill: #fef3c7; }
-.field-force-cross line { stroke: #fef3c7; stroke-width: 5; stroke-linecap: round; }
-.field-force-zero { fill: none; stroke: #fef3c7; stroke-width: 3; opacity: 0.8; }
-.field-force-prediction.is-setup-preview { filter: drop-shadow(0 20px 34px rgba(0, 0, 0, 0.24)); }
-.field-force-current-label,
-.field-force-question { fill: #cbd5e1; font: 800 14px var(--font-mono); text-anchor: middle; letter-spacing: 0.07em; }
-.field-force-question { fill: #94a3b8; }
-.field-force-current-pill { fill: rgba(8, 14, 24, 0.92); stroke: rgba(34, 211, 238, 0.45); stroke-width: 1.5; }
-.field-force-current-label { fill: #67e8f9; font-size: 12px; }
-.field-force-empty-stage > div:last-child { max-width: 780px; text-align: center; }
-.field-force-empty-stage h2 { margin: 0; font-size: clamp(22px, 2.1vw, 32px); }
-.field-force-empty-stage p { margin: 8px 0 0; color: var(--text-secondary); }
-.field-force-predict-visual { min-width: 0; min-height: 0; height: 100%; display: grid; place-items: center; }
-.field-force-predict-visual .field-force-prediction { height: 100%; max-height: 350px; }
+.field-force-lab .lesson-lab-viewport {
+  background:
+    radial-gradient(circle at 50% 42%, rgba(251, 191, 36, 0.05), transparent 54%),
+    #080d16;
+}
 
 .field-force-viewer {
   position: relative;
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
-  background: #0a0f1a;
+  background: #080d16;
 }
+
 .field-force-viewer .mesh-viewer-embedded-shell,
-.field-force-viewer .mesh-viewer-container-embedded { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0; }
-.field-force-canvas { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-.field-force-canvas .mesh-viewer-embedded-shell,
-.field-force-canvas .mesh-viewer-container-embedded { position: absolute; inset: 0; }
+.field-force-viewer .mesh-viewer-container-embedded {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* ── Clean 2D Geometry & Predict Schematics (separate from FEA tab) ── */
+.ff-geom2d-wrap {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 52px 18px 18px;
+  min-height: 0;
+}
+
+.ff-geom2d-svg {
+  width: min(780px, 100%);
+  max-height: 100%;
+  height: auto;
+}
+
+.ff-geom-domain {
+  fill: rgba(13, 19, 31, 0.84);
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 5;
+}
+
+.ff-geom-tag {
+  fill: var(--text-muted);
+  font: 700 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.ff-pole-n {
+  fill: rgba(239, 68, 68, 0.28);
+  stroke: #f87171;
+  stroke-width: 2;
+}
+
+.ff-pole-s {
+  fill: rgba(59, 130, 246, 0.28);
+  stroke: #60a5fa;
+  stroke-width: 2;
+}
+
+.ff-pole-text {
+  fill: #f8fafc;
+  font: 800 28px var(--font-mono);
+}
+
+.ff-pole-sub {
+  fill: rgba(226, 232, 240, 0.72);
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.06em;
+}
+
+.ff-b-arrow {
+  stroke: #38bdf8;
+  stroke-width: 2.2;
+}
+
+.ff-accent-amber {
+  fill: #fbbf24;
+  font: 700 11.5px var(--font-mono);
+}
+
+.ff-accent-blue {
+  fill: #38bdf8;
+  font: 700 11.5px var(--font-mono);
+}
+
+.ff-accent-green {
+  fill: #34d399;
+  font: 700 11.5px var(--font-mono);
+}
+
+.ff-accent-red {
+  fill: #f87171;
+  font: 700 11.5px var(--font-mono);
+}
+
+.ff-dim {
+  fill: #cbd5e1;
+  font: 700 11px var(--font-mono);
+}
+
+.ff-sub {
+  fill: var(--text-secondary);
+  font: 500 11px var(--font-sans);
+}
+
+.ff-foot {
+  fill: var(--text-muted);
+  font: 500 11px var(--font-sans);
+}
+
+.ff-dock-flip {
+  padding: 5px 11px;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font: 700 11px var(--font-mono);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.ff-dock-flip:hover {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.7);
+}
+
+.ff-spin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.1);
+  color: #bae6fd;
+  font: 700 11.5px var(--font-mono);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.ff-spin-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.ff-spin-btn.is-playing {
+  border-color: rgba(251, 191, 36, 0.52);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+/* ── Magnetic Pressure Overlay inside FEA stage ── */
+.ff-pressure-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 64px 16px 26px;
+}
+
+.ff-pressure-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font: 700 10.5px var(--font-mono);
+  letter-spacing: 0.03em;
+  backdrop-filter: blur(6px);
+}
+
+.ff-pressure-badge.is-high {
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  background: rgba(120, 53, 15, 0.72);
+  color: #fef3c7;
+}
+
+.ff-pressure-badge.is-low {
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(12, 36, 62, 0.72);
+  color: #bae6fd;
+}
+
+/* ── Interactive 3D viewers (legend cleanly below StageCanvasHeader) ── */
 .field-force-three {
   position: absolute;
   inset: 0;
   overflow: hidden;
   background:
-    radial-gradient(circle at 54% 42%, rgba(30, 64, 175, 0.14), transparent 40%),
+    radial-gradient(circle at 54% 42%, rgba(30, 64, 175, 0.14), transparent 44%),
     #080d16;
 }
-.field-force-three-canvas { position: absolute; inset: 0; }
+
+.field-force-three-canvas {
+  position: absolute;
+  inset: 0;
+}
+
 .field-force-three-legend {
   position: absolute;
   z-index: 2;
-  top: 15px;
-  left: 16px;
+  top: 52px;
+  left: 14px;
   display: flex;
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - 28px);
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 15px;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.8);
   color: #cbd5e1;
-  font: 800 9px var(--font-mono);
+  font: 700 10px var(--font-mono);
   pointer-events: none;
 }
-.field-force-three-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+.field-force-three-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .field-force-three-legend span::before {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 2px;
   content: '';
 }
-.field-force-three-legend .is-magnet::before { background: linear-gradient(90deg, #2563eb 50%, #ef4444 50%); }
-.field-force-three-legend .is-copper::before { border-radius: 50%; background: #d97706; }
+
+.field-force-three-legend .is-magnet::before {
+  background: linear-gradient(90deg, #2563eb 50%, #ef4444 50%);
+}
+
+.field-force-three-legend .is-copper::before {
+  border-radius: 50%;
+  background: #d97706;
+}
+
 .field-force-three-legend .is-current::before {
   background: #22c55e;
+  border-radius: 50%;
+}
+
+.field-force-three-legend .is-force::before {
+  background: #f59e0b;
   clip-path: polygon(50% 0, 100% 65%, 65% 65%, 65% 100%, 35% 100%, 35% 65%, 0 65%);
 }
-.field-force-three-legend .is-force::before { background: #f59e0b; clip-path: polygon(50% 0, 100% 65%, 65% 65%, 65% 100%, 35% 100%, 35% 65%, 0 65%); }
-.field-force-three-legend .is-angle::before {
-  border: 2px solid #fef3c7;
-  border-bottom-color: transparent;
-  border-left-color: transparent;
-  border-radius: 0 9px 0 0;
-  background: transparent;
-}
-.field-force-three-legend .is-voltage::before {
-  border-radius: 1px;
-  background: linear-gradient(90deg, #dc2626 50%, #2563eb 50%);
-}
-.field-force-three-legend .is-area::before {
-  border: 1px solid #67e8f9;
-  border-radius: 50%;
-  background: rgba(34, 211, 238, 0.12);
-}
-.field-force-three-legend em { color: #64748b; font-style: normal; font-weight: 700; }
-.field-force-three-axis {
-  position: absolute;
-  z-index: 2;
-  left: 16px;
-  bottom: 14px;
-  display: flex;
-  gap: 8px;
-  color: #94a3b8;
-  font: 800 9px var(--font-mono);
-  pointer-events: none;
-}
-.field-force-three-axis b { color: #67e8f9; }
-.field-force-three-hint {
-  position: absolute;
-  z-index: 2;
-  right: 16px;
-  bottom: 14px;
-  padding: 6px 8px;
-  border: 1px solid rgba(51, 65, 85, 0.58);
-  border-radius: 5px;
-  background: rgba(3, 7, 18, 0.72);
-  color: #94a3b8;
-  font: 700 9px var(--font-mono);
-  pointer-events: none;
-}
-.motor-effect-canvas {
-  display: grid;
-  place-items: center;
-  background:
-    radial-gradient(circle at 50% 46%, rgba(30, 64, 175, 0.13), transparent 46%),
-    #080d16;
-}
-.motor-effect-solve-overlay,
-.field-force-angle-solve-overlay {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 12;
-  display: grid;
-  width: min(370px, calc(100% - 48px));
-  gap: 6px;
-  padding: 14px 16px;
-  border: 1px solid rgba(34, 211, 238, 0.5);
-  border-radius: 6px;
-  background: rgba(3, 7, 18, 0.94);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.42);
-  color: var(--text-primary);
-  text-align: center;
-  transform: translate(-50%, -50%);
-}
-.motor-effect-solve-overlay strong,
-.field-force-angle-solve-overlay strong { color: #67e8f9; font-size: 13px; }
-.motor-effect-solve-overlay span,
-.field-force-angle-solve-overlay span { color: var(--text-secondary); font: 700 9px var(--font-mono); }
-.motor-effect-solve-overlay.is-error { border-color: rgba(248, 113, 113, 0.54); }
-.motor-effect-solve-overlay.is-error strong { color: #fca5a5; }
-.motor-effect-solve-overlay button {
-  justify-self: center;
-  min-height: 30px;
-  padding: 5px 13px;
-  border: 1px solid rgba(248, 113, 113, 0.46);
-  border-radius: 4px;
-  background: rgba(127, 29, 29, 0.16);
-  color: #fecaca;
-  font-weight: 800;
-  cursor: pointer;
-}
-.motor-effect-diagram {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  place-items: center;
-  padding: 12px 20px 14px;
-}
-.motor-effect-diagram > svg {
-  width: min(100%, 1020px);
-  height: 100%;
-  min-height: 0;
-  overflow: visible;
-}
-.motor-effect-pole rect { stroke: rgba(226, 232, 240, 0.58); stroke-width: 3; }
-.motor-effect-pole.is-north rect { fill: #ef4444; }
-.motor-effect-pole.is-south rect { fill: #2563eb; }
-.motor-effect-pole text { fill: #fff; font: 900 62px var(--font-mono); text-anchor: middle; }
-.motor-effect-field line { stroke: rgba(103, 232, 249, 0.72); stroke-width: 3; marker-end: url(#motorEffectFieldArrow); }
-#motorEffectFieldArrow path { fill: #67e8f9; }
-.motor-effect-field text { fill: #a5f3fc; font: 800 14px var(--font-mono); text-anchor: middle; }
-.motor-effect-plane-label { fill: #94a3b8; font: 800 14px var(--font-mono); text-anchor: middle; letter-spacing: 0.08em; }
-.motor-effect-loop > path {
-  fill: none;
-  stroke: #d97706;
-  stroke-width: 16;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.34));
-}
-.motor-effect-loop circle { fill: #334155; stroke: #fbbf24; stroke-width: 4; }
-.motor-effect-force-glyph { fill: #fff; font: 900 28px var(--font-mono); text-anchor: middle; }
-.motor-effect-point-label { fill: #fef3c7; font: 900 16px var(--font-mono); text-anchor: middle; }
-.motor-effect-voltage-source rect { stroke: rgba(226, 232, 240, 0.72); stroke-width: 2; }
-.motor-effect-voltage-source rect.is-positive { fill: #dc2626; }
-.motor-effect-voltage-source rect.is-negative { fill: #2563eb; }
-.motor-effect-voltage-source text { fill: #fff; font: 900 15px var(--font-mono); text-anchor: middle; }
-.motor-effect-current line { stroke: #fef3c7; stroke-width: 6; marker-end: url(#motorEffectCurrentArrow); }
-#motorEffectCurrentArrow path { fill: #fef3c7; }
-.motor-effect-current text { fill: #fef3c7; font: 900 16px var(--font-mono); text-anchor: middle; }
-.motor-effect-force-labels text { fill: #fbbf24; font: 850 14px var(--font-mono); text-anchor: middle; }
-.motor-effect-torque-arrow { fill: none; stroke: #f59e0b; stroke-width: 7; marker-end: url(#motorEffectTorqueArrow); }
-#motorEffectTorqueArrow path { fill: #f59e0b; }
-.motor-effect-torque-label { fill: #fbbf24; font: 900 16px var(--font-mono); text-anchor: middle; }
-.motor-effect-diagram-key {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 18px;
-  padding: 8px 12px;
-  border: 1px solid rgba(71, 85, 105, 0.62);
-  border-radius: 6px;
-  background: rgba(3, 7, 18, 0.82);
-  color: var(--text-secondary);
-  font-size: 10px;
-}
-.motor-effect-diagram-key b { color: #fbbf24; font: 900 14px var(--font-mono); }
-.motor-effect-results { border-color: rgba(34, 211, 238, 0.38); background: rgba(8, 47, 73, 0.1); }
-.motor-effect-equation-flow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 7px;
-  align-items: stretch;
-  margin-top: 13px;
-}
-.motor-effect-equation-flow > div {
-  display: grid;
-  gap: 4px;
-  padding: 9px;
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  background: rgba(15, 23, 42, 0.72);
-}
-.motor-effect-equation-flow > b { align-self: center; color: #67e8f9; }
-.motor-effect-equation-flow small { color: var(--text-muted); font: 800 7px var(--font-mono); letter-spacing: 0.06em; }
-.motor-effect-equation-flow strong { color: var(--text-primary); font: 850 10px var(--font-mono); }
-.motor-effect-equation-flow span { color: #a5f3fc; font: 800 9px var(--font-mono); }
-.motor-effect-equation-flow .is-result { border-color: rgba(245, 158, 11, 0.5); }
-.motor-effect-equation-flow .is-result span { color: #fbbf24; }
-.motor-effect-force-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-.motor-effect-force-pair > div { display: grid; gap: 3px; padding: 10px; border: 1px solid var(--border-default); border-radius: 6px; background: rgba(15, 23, 42, 0.62); }
-.motor-effect-force-pair span { color: var(--text-muted); font-size: 9px; }
-.motor-effect-force-pair strong { color: #fef3c7; font: 850 10px var(--font-mono); }
-.motor-effect-force-pair small { color: #fbbf24; font: 800 10px var(--font-mono); }
-.motor-effect-balance { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-.motor-effect-balance span { padding: 8px; border-left: 3px solid #64748b; background: rgba(15, 23, 42, 0.62); color: var(--text-secondary); font-size: 9px; }
-.motor-effect-balance span:last-child { border-left-color: #f59e0b; }
-.motor-effect-balance b { color: var(--text-primary); }
-.motor-torque-plot-card {
-  margin-top: 12px;
-  padding: 11px;
-  border: 1px solid rgba(34, 211, 238, 0.36);
-  border-radius: 7px;
-  background: rgba(2, 8, 23, 0.58);
-}
-.motor-torque-plot-card > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.motor-torque-plot-card > header h3 { margin: 3px 0 0; color: var(--text-primary); font-size: 13px; }
-.motor-torque-plot-card > header > span { color: #fbbf24; font: 800 9px var(--font-mono); white-space: nowrap; }
-.motor-torque-plot {
-  display: block;
-  width: 100%;
-  margin-top: 8px;
-  overflow: visible;
-  border: 1px solid rgba(51, 65, 85, 0.62);
-  border-radius: 5px;
-  background: rgba(15, 23, 42, 0.66);
-}
-.motor-torque-grid { stroke: rgba(71, 85, 105, 0.38); stroke-width: 1; }
-.motor-torque-grid.is-zero { stroke: rgba(148, 163, 184, 0.72); stroke-width: 1.4; }
-.motor-torque-tick { fill: #94a3b8; font: 700 10px var(--font-mono); }
-.motor-torque-axis-label { fill: #cbd5e1; font: 800 10px var(--font-mono); }
-.motor-torque-curve { fill: none; stroke: #f59e0b; stroke-width: 3; }
-.motor-torque-active-guide { stroke: rgba(103, 232, 249, 0.74); stroke-width: 1.5; stroke-dasharray: 5 4; }
-.motor-torque-point { fill: #22d3ee; stroke: #cffafe; stroke-width: 2; cursor: pointer; }
-.motor-torque-point.is-active { fill: #f59e0b; stroke: #fde68a; stroke-width: 3; }
-.motor-torque-plot-readout {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 8px;
-}
-.motor-torque-plot-readout span {
-  display: flex;
-  justify-content: space-between;
-  gap: 5px;
-  padding: 7px;
-  border: 1px solid rgba(51, 65, 85, 0.62);
-  border-radius: 4px;
-  color: var(--text-muted);
-  font: 700 8px var(--font-mono);
-}
-.motor-torque-plot-readout b { color: #a5f3fc; }
-.motor-torque-plot-card > p { margin: 8px 0 0; color: var(--text-muted); font-size: 8px; line-height: 1.45; }
-.motor-effect-insight { margin: 12px 0 0; color: var(--text-secondary); font-size: 10px; line-height: 1.5; }
-.motor-effect-insight b { color: #fbbf24; }
-.motor-effect-three .field-force-three-legend { max-width: calc(100% - 210px); }
-.field-force-vector-key { position: absolute; top: 14px; left: 18px; z-index: 8; display: inline-flex; overflow: hidden; border: 1px solid rgba(71, 85, 105, 0.76); border-radius: 6px; background: rgba(3, 7, 18, 0.91); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22); pointer-events: none; }
-.field-force-vector-key span { display: grid; gap: 2px; padding: 7px 10px; border-right: 1px solid rgba(71, 85, 105, 0.58); }
-.field-force-vector-key span:last-child { border-right: 0; }
-.field-force-vector-key small { color: var(--text-muted); font: 800 8px var(--font-mono); letter-spacing: 0.08em; }
-.field-force-vector-key b { color: #a5f3fc; font: 800 10px var(--font-mono); white-space: nowrap; }
-.field-force-vector-key .is-force b { color: #fbbf24; }
-.field-force-wire-strength-key { position: absolute; top: 14px; left: 18px; z-index: 8; display: grid; gap: 2px; padding: 7px 10px; border: 1px solid rgba(34, 211, 238, 0.42); border-radius: 6px; background: rgba(3, 7, 18, 0.91); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22); pointer-events: none; }
-.field-force-wire-strength-key span { color: #67e8f9; font: 800 8px var(--font-mono); letter-spacing: 0.08em; }
-.field-force-wire-strength-key strong { color: #e0f2fe; font: 800 11px var(--font-mono); font-variant-numeric: tabular-nums; }
-.field-force-wire-strength-key small { color: var(--text-muted); font-size: 8px; }
-.field-force-magnet-path-key { position: absolute; top: 14px; left: 18px; z-index: 8; display: grid; max-width: 310px; gap: 2px; padding: 7px 10px; border: 1px solid rgba(34, 211, 238, 0.42); border-radius: 6px; background: rgba(3, 7, 18, 0.91); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22); pointer-events: none; }
-.field-force-magnet-path-key span { color: #67e8f9; font: 800 8px var(--font-mono); letter-spacing: 0.08em; }
-.field-force-magnet-path-key strong { color: #e0f2fe; font: 800 11px var(--font-mono); }
-.field-force-magnet-path-key small { color: var(--text-muted); font-size: 8px; line-height: 1.35; }
-.field-force-wire-load { position: absolute; top: 50%; left: 50%; z-index: 8; display: grid; width: min(390px, calc(100% - 48px)); gap: 7px; padding: 16px; border: 1px solid rgba(34, 211, 238, 0.44); border-radius: 6px; background: rgba(3, 7, 18, 0.94); box-shadow: 0 16px 46px rgba(0, 0, 0, 0.42); color: var(--text-primary); text-align: center; transform: translate(-50%, -50%); }
-.field-force-wire-load strong { color: #67e8f9; font-size: 13px; }
-.field-force-wire-load span { color: var(--text-secondary); font-size: 10px; line-height: 1.5; }
-.field-force-wire-load.is-error { border-color: rgba(248, 113, 113, 0.54); }
-.field-force-wire-load.is-error strong { color: #fca5a5; }
-.field-force-wire-load button { justify-self: center; min-height: 30px; padding: 5px 13px; border: 1px solid rgba(34, 211, 238, 0.44); border-radius: 4px; background: rgba(34, 211, 238, 0.1); color: #67e8f9; font-weight: 800; cursor: pointer; }
-.field-force-pressure-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 7;
-  overflow: hidden;
-  background: radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.1), rgba(3, 7, 18, 0.4) 72%);
-  pointer-events: none;
-}
-.field-force-pressure-overlay > svg { width: 100%; height: 100%; display: block; }
-.field-force-pressure-explainer {
-  position: absolute;
-  top: 14px;
-  left: 18px;
-  z-index: 1;
-  display: grid;
-  gap: 2px;
-  padding: 8px 10px;
-  border: 1px solid rgba(245, 158, 11, 0.44);
-  border-radius: 6px;
-  background: rgba(3, 7, 18, 0.92);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-}
-.field-force-pressure-explainer span { color: #fbbf24; font: 800 8px var(--font-mono); letter-spacing: 0.08em; }
-.field-force-pressure-explainer strong { color: #fef3c7; font: 800 11px var(--font-mono); }
-.field-force-pressure-explainer small { color: var(--text-muted); font-size: 8px; }
-.field-force-pressure-zone rect { stroke-width: 2; }
-.field-force-pressure-zone line { stroke-width: 5; stroke-linecap: round; }
-.field-force-pressure-zone.is-strong rect { fill: rgba(245, 158, 11, 0.22); stroke: rgba(251, 191, 36, 0.9); filter: drop-shadow(0 0 16px rgba(245, 158, 11, 0.36)); }
-.field-force-pressure-zone.is-strong line { stroke: #fbbf24; marker-end: url(#fieldPressureStrongArrow); }
-.field-force-pressure-zone.is-weak rect { fill: rgba(34, 211, 238, 0.08); stroke: rgba(103, 232, 249, 0.58); }
-.field-force-pressure-zone.is-weak line { stroke: #67e8f9; stroke-width: 2.5; marker-end: url(#fieldPressureWeakArrow); opacity: 0.68; }
-.field-force-pressure-zone.is-equal rect { fill: rgba(148, 163, 184, 0.1); stroke: rgba(148, 163, 184, 0.62); }
-.field-force-pressure-zone.is-equal line { stroke: #94a3b8; stroke-width: 3; marker-end: url(#fieldPressureWeakArrow); }
-#fieldPressureStrongArrow path { fill: #fbbf24; }
-#fieldPressureWeakArrow path { fill: #67e8f9; }
-#fieldPressureNetArrow path { fill: #fbbf24; }
-.field-force-pressure-zone-title,
-.field-force-pressure-zone-value { text-anchor: middle; }
-.field-force-pressure-zone-title { fill: #cbd5e1; font: 800 13px var(--font-mono); letter-spacing: 0.08em; }
-.field-force-pressure-zone-value { fill: #f8fafc; font: 850 15px var(--font-mono); }
-.field-force-pressure-wire .field-force-conductor-body { fill: #334155; stroke: #f8fafc; stroke-width: 3; filter: drop-shadow(0 0 10px rgba(248, 250, 252, 0.16)); }
-.field-force-conductor-heading,
-.field-force-current-direction { fill: #cbd5e1; font: 800 9px var(--font-mono); letter-spacing: 0.05em; text-anchor: middle; }
-.field-force-current-direction { fill: #fde68a; }
-.field-force-current-elements line { stroke: #fbbf24; stroke-width: 3; marker-end: url(#fieldPressureElementArrow); }
-.field-force-current-elements.is-zero line { display: none; }
-.field-force-current-elements circle { fill: #0f172a; stroke: #f8fafc; stroke-width: 1.5; }
-.field-force-current-elements text { fill: #fff; font: 900 21px var(--font-mono); text-anchor: middle; }
-#fieldPressureElementArrow path { fill: #fbbf24; }
-.field-force-pressure-combination rect { fill: rgba(3, 7, 18, 0.88); stroke: rgba(71, 85, 105, 0.75); }
-.field-force-pressure-combination text { fill: #cbd5e1; font: 800 15px var(--font-mono); }
-.field-force-pressure-combination text:first-of-type { fill: #94a3b8; font-size: 11px; letter-spacing: 0.08em; }
-.field-force-pressure-combination.is-strong text:last-child { fill: #fde68a; }
-.field-force-pressure-combination.is-weak text:last-child { fill: #a5f3fc; }
-.field-force-pressure-combination.is-equal text:last-child { fill: #cbd5e1; }
-.field-force-pressure-net line { stroke: #fbbf24; stroke-width: 7; stroke-linecap: round; marker-end: url(#fieldPressureNetArrow); filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.48)); }
-.field-force-pressure-net.is-zero line { display: none; }
-.field-force-pressure-net text { fill: #fbbf24; font: 900 18px var(--font-mono); }
-.field-force-pressure-net text:last-child { fill: #cbd5e1; font-size: 12px; font-weight: 700; }
-.field-force-pressure-caption {
-  position: absolute;
-  right: 18px;
-  bottom: 16px;
-  left: 18px;
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid rgba(71, 85, 105, 0.62);
-  border-radius: 6px;
-  background: rgba(3, 7, 18, 0.88);
-  color: var(--text-secondary);
-  font-size: 10px;
-  line-height: 1.45;
-  text-align: center;
-}
-.field-force-pressure-caption b { color: #fde68a; }
 
-.field-force-results { margin: 14px; padding: 14px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-surface-2); }
-.field-force-results header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.field-force-results h2 { margin: 0; font-size: 15px; line-height: 1.3; }
-.field-force-results header > span { color: #67e8f9; font: 700 12px var(--font-mono); }
-.field-force-results.is-chart-first { padding: 10px; }
-.field-force-results.is-chart-first > header { padding: 0 2px; }
-.field-force-results.is-chart-first > header h2 { font-size: 14px; }
-.field-force-results.is-chart-first .field-force-plot-wrap { margin-top: 8px; }
-.field-force-plot-wrap { margin-top: 12px; padding: 8px 10px 7px; border: 1px solid var(--border-default); border-radius: 6px; background: rgba(15, 23, 42, 0.66); }
-.field-force-angle-plot-wrap { margin-top: 12px; padding: 8px 10px 7px; border: 1px solid var(--border-default); border-radius: 6px; background: rgba(15, 23, 42, 0.66); }
-.field-force-plot-legend { display: flex; justify-content: flex-end; gap: 16px; min-height: 18px; padding: 0 10px; color: var(--text-secondary); font: 700 10px var(--font-mono); }
-.field-force-plot-legend span { display: inline-flex; align-items: center; gap: 7px; }
-.field-force-plot-legend span::before { width: 22px; border-top: 3px solid #22d3ee; content: ''; }
-.field-force-plot-legend .is-model::before { border-color: #f59e0b; border-top-style: dashed; }
-.field-force-plot-legend .is-checkpoint::before { width: 8px; height: 8px; border: 2px solid #cffafe; border-radius: 50%; background: #22d3ee; box-sizing: border-box; }
-.field-force-plot-legend .is-fem-curve::before { border-color: #22d3ee; }
-.field-force-plot { display: block; width: 100%; min-height: 210px; overflow: visible; }
-.field-force-angle-plot { display: block; width: 100%; min-height: 210px; overflow: visible; }
-.field-force-plot-grid line { stroke: rgba(71, 85, 105, 0.42); stroke-width: 1; stroke-dasharray: 3 6; }
-.field-force-plot-axes line { stroke: #64748b; stroke-width: 1.5; }
-.field-force-plot-ticks,
-.field-force-axis-title,
-.field-force-points text { fill: #94a3b8; font: 700 11px var(--font-mono); }
-.field-force-axis-title { fill: #cbd5e1; font-size: 12px; }
-.field-force-model-line { fill: none; stroke: #f59e0b; stroke-width: 3; stroke-dasharray: 8 7; }
-.field-force-fem-line { fill: none; stroke: #22d3ee; stroke-width: 2; }
-.field-force-angle-fem-curve { fill: none; stroke: #22d3ee; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgba(34, 211, 238, 0.3)); }
-.field-force-angle-active-guide { stroke: rgba(245, 158, 11, 0.72); stroke-width: 1.5; stroke-dasharray: 4 4; }
-.field-force-angle-active-point { fill: #f59e0b; stroke: #fef3c7; stroke-width: 2; }
-.field-force-angle-active-point.is-projected { fill: rgba(245, 158, 11, 0.14); stroke-dasharray: 3 2; }
-.field-force-angle-plot-readout {
+.field-force-three-legend em {
+  color: var(--text-muted);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.field-force-three-footer {
+  position: absolute;
+  z-index: 2;
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-end;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 7px 16px;
-  margin: -4px 8px 2px;
-  color: var(--text-secondary);
+  gap: 6px 10px;
+  pointer-events: none;
+}
+
+.field-force-three-axis {
+  display: flex;
+  gap: 10px;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(10, 14, 22, 0.8);
+  color: #94a3b8;
   font: 700 10px var(--font-mono);
 }
-.field-force-angle-plot-readout b { color: #67e8f9; }
-.field-force-angle-insight {
-  margin: 12px 2px 0;
-  color: var(--text-secondary);
-  font-size: 10px;
-  line-height: 1.55;
-}
-.field-force-angle-reference-note {
-  position: absolute;
-  right: 14px;
-  bottom: 48px;
-  z-index: 9;
-  max-width: min(380px, calc(100% - 28px));
-  padding: 8px 10px;
-  border: 1px solid rgba(245, 158, 11, 0.42);
-  border-radius: 5px;
-  background: rgba(3, 7, 18, 0.9);
-  color: #fde68a;
-  font: 750 9px/1.4 var(--font-mono);
-}
-.field-force-points > g { cursor: pointer; outline: none; }
-.field-force-point-hit { fill: transparent; }
-.field-force-point-dot { fill: #22d3ee; stroke: #cffafe; stroke-width: 2; }
-.field-force-points > g:hover .field-force-point-dot,
-.field-force-points > g:focus .field-force-point-dot,
-.field-force-points > g.is-active .field-force-point-dot { fill: #f59e0b; stroke: #fde68a; }
-.field-force-points > g.is-active text { fill: #67e8f9; }
-.field-force-plot-comparison { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px 14px; margin: -4px 8px 2px; color: var(--text-secondary); font: 700 10px var(--font-mono); }
-.field-force-plot-comparison strong:first-of-type { color: #67e8f9; }
-.field-force-plot-comparison strong:last-of-type { color: #fbbf24; }
-.field-force-plot-comparison em { color: #86efac; font-style: normal; }
 
-.field-force-control-card,
-.field-force-direction-card,
-.field-force-equation-card,
-.field-force-readout { margin-top: 18px; padding: 15px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface-2); }
-.field-force-control-card label,
-.field-force-equation-card header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.field-force-control-card label span,
-.field-force-equation-card header span { color: var(--text-secondary); font-weight: 800; }
-.field-force-control-card label strong,
-.field-force-equation-card header strong,
-.field-force-readout strong { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.field-force-control-card input { width: 100%; margin: 16px 0 4px; accent-color: #22d3ee; }
-.field-force-control-card > button { width: 100%; min-height: 40px; margin-top: 11px; border: 1px solid rgba(245, 158, 11, 0.52); border-radius: 6px; background: linear-gradient(135deg, #f59e0b, #f97316); color: #111827; font-weight: 850; cursor: pointer; }
-.field-force-control-card > button:disabled { opacity: 0.54; cursor: not-allowed; }
-.field-force-direction-card { border-color: rgba(34, 211, 238, 0.36); background: linear-gradient(145deg, rgba(8, 47, 73, 0.22), var(--bg-surface-2) 58%); }
-.field-force-direction-card > header { display: grid; gap: 3px; }
-.field-force-direction-card > header span { color: #67e8f9; font: 800 9px var(--font-mono); letter-spacing: 0.08em; }
-.field-force-direction-card > header strong { color: var(--text-secondary); font-size: 10px; }
-.field-force-vector-proof { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 4px; margin-top: 12px; }
-.field-force-vector-proof > div { display: grid; align-content: center; gap: 3px; min-width: 0; padding: 7px 5px; border: 1px solid rgba(71, 85, 105, 0.6); border-radius: 4px; background: rgba(15, 23, 42, 0.72); text-align: center; }
-.field-force-vector-proof small { color: var(--text-muted); font: 800 7px var(--font-mono); letter-spacing: 0.05em; }
-.field-force-vector-proof b { color: #a5f3fc; font: 800 10px var(--font-mono); white-space: nowrap; }
-.field-force-vector-proof em { overflow: hidden; color: var(--text-muted); font: 700 8px var(--font-mono); font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
-.field-force-vector-proof .is-force { border-color: rgba(245, 158, 11, 0.42); background: rgba(245, 158, 11, 0.08); }
-.field-force-vector-proof .is-force b { color: #fbbf24; }
-.field-force-proof-operator { display: grid; place-items: center; color: var(--text-muted); font: 900 12px var(--font-mono); }
-.field-force-hand-instruction { margin: 8px 0 0; padding: 7px 8px; border-left: 2px solid #22d3ee; background: rgba(34, 211, 238, 0.06); color: var(--text-secondary); font-size: 8px; line-height: 1.45; }
-.field-force-hand-instruction b { color: #a5f3fc; }
-.field-force-balance { display: grid; gap: 5px; margin-top: 10px; }
-.field-force-balance > div:not(.field-force-wire-field) { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; align-items: center; gap: 5px; padding: 6px 7px; border-radius: 4px; background: rgba(15, 23, 42, 0.7); }
-.field-force-balance span { color: var(--text-secondary); font-size: 8px; font-weight: 800; }
-.field-force-balance code { color: #cbd5e1; font: 700 8px var(--font-mono); white-space: nowrap; }
-.field-force-balance strong { font: 800 8px var(--font-mono); text-transform: uppercase; white-space: nowrap; }
-.field-force-balance .is-stronger { color: #fbbf24; }
-.field-force-balance .is-weaker { color: #67e8f9; }
-.field-force-balance .is-unchanged { color: #94a3b8; }
-.field-force-wire-field { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 2px 6px; }
-.field-force-wire-field > span { display: grid; width: 24px; height: 24px; place-items: center; border: 2px solid #f59e0b; border-radius: 50%; color: #fef3c7; font: 900 15px var(--font-mono); }
-.field-force-wire-field p { margin: 0; color: var(--text-muted); font-size: 8px; line-height: 1.35; }
-.field-force-wire-field b { color: var(--text-secondary); }
-.field-force-direction-card > .field-force-stress-note { margin: 10px 0 0; color: var(--text-secondary); font-size: 9px; line-height: 1.5; }
-.field-force-direction-card > .field-force-stress-note b { color: #fbbf24; }
-.field-force-equation-card header { font-size: 10px; letter-spacing: 0.06em; }
-.field-force-equation-card header span { color: #67e8f9; }
-.field-force-equation-card header strong { color: var(--text-muted); }
-.field-force-equation { display: flex; align-items: center; justify-content: center; gap: 13px; margin: 18px 0; color: var(--text-primary); font: 800 26px var(--font-mono); }
-.field-force-equation-card > p { margin: 11px 0 0 !important; color: var(--text-muted) !important; font-size: 10px; line-height: 1.45; }
-.field-force-readout { display: grid; gap: 10px; }
-.field-force-readout div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.field-force-readout span { color: var(--text-muted); font-size: 11px; }
-.field-force-results .field-force-readout { margin-top: 12px; padding: 10px; }
-.field-force-gap-history { margin-top: 18px; padding: 15px; border: 1px solid rgba(34, 211, 238, 0.34); border-radius: 6px; background: rgba(8, 47, 73, 0.16); }
-.field-force-gap-history header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.field-force-gap-history header span { color: #67e8f9; font: 800 9px var(--font-mono); letter-spacing: 0.06em; }
-.field-force-gap-history header strong { color: var(--text-secondary); font: 800 10px var(--font-mono); }
-.field-force-gap-history > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
-.field-force-gap-history button { display: flex; align-items: center; justify-content: space-between; gap: 7px; padding: 7px 8px; border: 1px solid var(--border-default); border-radius: 4px; background: rgba(15, 23, 42, 0.7); color: var(--text-secondary); cursor: pointer; }
-.field-force-gap-history button.is-active { border-color: rgba(34, 211, 238, 0.52); background: rgba(34, 211, 238, 0.1); }
-.field-force-gap-history button span { font: 700 9px var(--font-mono); }
-.field-force-gap-history button strong { color: #a5f3fc; font: 800 9px var(--font-mono); }
-.field-force-gap-history p { margin: 10px 0 0; color: var(--text-muted); font-size: 9px; line-height: 1.45; }
-.field-force-evidence-details { margin-top: 9px; border: 1px solid rgba(71, 85, 105, 0.58); border-radius: 6px; background: rgba(15, 23, 42, 0.36); }
-.field-force-evidence-details > summary { padding: 9px 10px; color: var(--text-secondary); font-size: 10px; font-weight: 800; cursor: pointer; list-style-position: inside; }
-.field-force-evidence-details[open] > summary { border-bottom: 1px solid rgba(71, 85, 105, 0.5); color: #a5f3fc; }
-.field-force-evidence-details .field-force-readout,
-.field-force-evidence-details .field-force-direction-card,
-.field-force-evidence-details .field-force-equation-card,
-.field-force-evidence-details .field-force-gap-history { margin: 10px; }
-.field-force-evidence-details .field-force-equation-card { padding: 11px; }
-.field-force-evidence-details .field-force-equation { margin: 10px 0 2px; font-size: 20px; }
-
-.field-force-status-empty {
-  margin: 14px;
-  padding: 16px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--bg-surface-2);
-}
-.field-force-status-empty h2 { margin: 5px 0 8px; font-size: 16px; }
-.field-force-status-empty > p:not(.learning-kicker) { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
-.field-force-status-empty ol { display: grid; gap: 9px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--text-secondary); font-size: 11px; }
-.field-force-status-empty li { display: flex; align-items: center; gap: 8px; }
-.field-force-status-empty li span { width: 22px; height: 22px; display: grid; place-items: center; border: 1px solid var(--border-default); border-radius: 50%; color: #67e8f9; font: 700 10px var(--font-mono); }
-
-@media (max-width: 980px) {
-  .field-force-predict-visual { min-height: 240px; }
+.field-force-three-axis b {
+  color: #67e8f9;
 }
 
-/* ── Lesson 5 inside the shared lesson shell (lab/lesson-lab.css) ──────────
-   The layout, panels and dock are shared by every lesson. What is left here
-   fits this lesson's own content into them. */
-.field-force-lab .lesson-lab-panel-body > * { margin: 0; }
-
-/* Canvas above, dock below (the old viewer had its header bar on top). */
-.field-force-lab .field-force-viewer {
-  height: 100%;
-  grid-template-rows: minmax(0, 1fr) auto;
+.field-force-three-hint {
+  margin-left: auto;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(10, 14, 22, 0.8);
+  color: var(--text-muted);
+  font: 700 10px var(--font-mono);
 }
 
-/* The chip naming the picture stays above the pressure overlay and the 3D
-   scene; the lesson's own keys and legends start below it. */
-.field-force-lab .lesson-lab-viewport-heading { z-index: 9; }
-
-.field-force-lab .field-force-vector-key,
-.field-force-lab .field-force-wire-strength-key,
-.field-force-lab .field-force-magnet-path-key,
-.field-force-lab .field-force-pressure-explainer,
-.field-force-lab .field-force-three-legend { top: 52px; }
-
-.field-force-lab .motor-effect-diagram { padding-top: 48px; box-sizing: border-box; }
-
-/* There is no viewer toolbar under the canvas any more. */
-.field-force-lab .field-force-angle-reference-note { bottom: 14px; }
-
-/* Predict picture and the pre-solve setup preview, centred in the canvas. */
-.field-force-lab .field-force-predict-visual {
+/* ── Right-Panel Interactive Plots (matching Lesson 2 & Lesson 3 style) ── */
+.ff-plot-wrap {
   display: grid;
-  width: min(820px, 100%);
-  height: auto;
-  min-height: 0;
-  place-items: center;
+  gap: 6px;
 }
 
-.field-force-lab .field-force-predict-visual .field-force-prediction {
-  width: 100%;
-  height: auto;
-  max-height: 60vh;
-}
-
-.field-force-lab .field-force-empty-stage {
-  width: 100%;
-  min-height: 0;
-  padding: 0;
-}
-
-.field-force-lab .field-force-empty-stage .field-force-prediction { max-height: 44vh; }
-.field-force-lab .field-force-empty-stage h2 { font-size: 20px; }
-.field-force-lab .field-force-empty-stage p { font-size: 13px; }
-
-.field-force-lab .field-force-predict-prompt {
-  color: var(--text-primary);
-  font: 600 13px/1.45 var(--font-ui);
-}
-
-/* Plots are drawn at the width of the Inspect card. */
-.field-force-lab .field-force-plot,
-.field-force-lab .field-force-angle-plot { min-height: 0; }
-
-.field-force-lab .field-force-plot-legend {
+.ff-plot-legend {
+  display: flex;
   flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 4px 12px;
-  padding: 0 2px 4px;
-}
-
-.field-force-lab .field-force-plot-comparison,
-.field-force-lab .field-force-angle-plot-readout { margin: 4px 2px 2px; }
-
-/* Three boxes in a row do not fit the card: stack the torque recipe. */
-.field-force-lab .motor-effect-equation-flow { grid-template-columns: minmax(0, 1fr); }
-.field-force-lab .motor-effect-equation-flow > b { justify-self: center; }
-
-.field-force-lab .motor-torque-plot-card > p { font-size: 11px; }
-
-/* The dock note under the loop drawing. */
-.field-force-lab .lesson-lab-dock .lesson-lab-note { max-width: 62ch; }
-
-/* ── Lesson 5, tidied ──────────────────────────────────────────────────────
-   The lesson is the densest of the ten. The left card now holds controls only,
-   the canvas opens on plain field lines, and the small print in the cards is
-   brought up to the size the rest of the app uses. */
-
-/* Controls: one plain card, label and value on a line, then the control. */
-.field-force-lab .field-force-control-card {
-  display: grid;
   gap: 10px;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.025);
+  font: 700 10px var(--font-mono);
+  color: var(--text-secondary);
 }
 
-.field-force-lab .field-force-control-card label span { color: var(--text-secondary); font: 600 12px var(--font-ui); }
-.field-force-lab .field-force-control-card label strong { color: var(--text-primary); font: 700 12px var(--font-mono); }
-.field-force-lab .field-force-control-card input[type="range"] { margin: 0; accent-color: var(--accent-primary); }
-.field-force-lab .field-force-control-card label:not(:first-child) { margin-top: 6px; }
-
-/* The pressure view keeps the two pressure bands and the net-force arrow. Its
-   explanation is in the Inspect card, not written over the picture. */
-.field-force-lab .field-force-pressure-explainer,
-.field-force-lab .field-force-pressure-caption,
-.field-force-lab .field-force-pressure-combination,
-.field-force-lab .field-force-conductor-heading,
-.field-force-lab .field-force-current-direction {
-  display: none;
+.ff-plot-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
-/* Readable sizes in the evidence cards. */
-.field-force-lab .field-force-results header h2,
-.field-force-lab .field-force-status-empty h2 { font: 700 14px/1.3 var(--font-ui); }
-.field-force-lab .field-force-results .learning-kicker,
-.field-force-lab .field-force-status-empty .learning-kicker { margin-bottom: 6px; font-size: 10px; letter-spacing: 0.1em; }
-.field-force-lab .field-force-readout span { font-size: 12px; }
-.field-force-lab .field-force-readout strong { font-size: 12px; }
-.field-force-lab .field-force-angle-insight,
-.field-force-lab .motor-effect-insight { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
-.field-force-lab .field-force-plot-legend,
-.field-force-lab .field-force-plot-comparison,
-.field-force-lab .field-force-angle-plot-readout { font-size: 11px; }
+.ff-plot-legend span::before {
+  content: '';
+  width: 11px;
+  height: 2.5px;
+  border-radius: 2px;
+}
 
-/* The torque recipe reads top to bottom: force, times lever arm, equals torque. */
-.field-force-lab .motor-effect-equation-flow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-.field-force-lab .motor-effect-equation-flow > div {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 2px 10px;
-  padding: 9px 11px;
+.ff-plot-legend .is-fem::before { background: #fbbf24; }
+.ff-plot-legend .is-model::before { border-top: 2px dashed #60a5fa; height: 0; }
+.ff-plot-legend .is-emerald::before { background: #34d399; }
+
+.ff-plot {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.ff-plot-grid line {
+  stroke: rgba(148, 163, 184, 0.12);
+  stroke-width: 1;
+}
+
+.ff-plot-axes line {
+  stroke: rgba(148, 163, 184, 0.34);
+  stroke-width: 1.2;
+}
+
+.ff-plot-ticks text {
+  fill: var(--text-muted);
+  font: 600 9.5px var(--font-mono);
+}
+
+.ff-plot-axis-title {
+  fill: var(--text-secondary);
+  font: 700 9.5px var(--font-mono);
+}
+
+.ff-plot-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ff-plot-line.is-model {
+  stroke: #60a5fa;
+  stroke-width: 1.7;
+  stroke-dasharray: 5 4;
+}
+
+.ff-plot-line.is-fem {
+  stroke: #fbbf24;
+  stroke-width: 2.2;
+}
+
+.ff-plot-line.is-emerald {
+  stroke: #34d399;
+  stroke-width: 2.1;
+}
+
+.ff-plot-points g {
+  cursor: pointer;
+  outline: none;
+}
+
+.ff-plot-hit {
+  fill: transparent;
+}
+
+.ff-plot-dot {
+  fill: #fbbf24;
+  stroke: #0b0f19;
+  stroke-width: 1.6;
+  transition: r 120ms ease;
+}
+
+.ff-plot-points.is-emerald .ff-plot-dot {
+  fill: #34d399;
+}
+
+.ff-plot-points g.is-active .ff-plot-dot {
+  fill: #fef3c7;
+  stroke: #f59e0b;
+  stroke-width: 2.4;
+}
+
+.ff-plot-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.6);
+  font: 700 10px var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.ff-plot-note .is-amber { color: #fbbf24; }
+.ff-plot-note .is-blue { color: #60a5fa; }
+.ff-plot-note .is-emerald { color: #34d399; }
+
+/* ── Left-Panel Progress Checklist & Action Buttons ── */
+.ff-checklist {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ff-checklist > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.ff-checklist > div span {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  font: 700 10px var(--font-mono);
+  flex-shrink: 0;
+}
+
+.ff-checklist > div strong {
+  font-weight: 600;
+}
+
+.ff-checklist > div.is-done {
+  color: #a7f3d0;
+}
+
+.ff-checklist > div.is-done span {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+.ff-sweep-btn {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
   border-radius: 8px;
+  background: rgba(251, 191, 36, 0.08);
+  color: #fde68a;
+  font: 700 11px var(--font-mono);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
 }
-.field-force-lab .motor-effect-equation-flow > b { justify-self: center; font-size: 12px; line-height: 1; }
-.field-force-lab .motor-effect-equation-flow small { grid-column: 1 / -1; color: var(--text-muted); font: 600 11px var(--font-ui); letter-spacing: 0; }
-.field-force-lab .motor-effect-equation-flow strong { font: 700 12px var(--font-mono); }
-.field-force-lab .motor-effect-equation-flow span { font: 700 12px var(--font-mono); }
-.field-force-lab .motor-effect-force-pair span,
-.field-force-lab .motor-effect-balance span { font-size: 11px; line-height: 1.4; }
-.field-force-lab .motor-effect-force-pair strong,
-.field-force-lab .motor-effect-force-pair small { font-size: 12px; }
 
-/* Keys drawn over the canvas: one quiet line under the name chip. */
-.field-force-lab .field-force-vector-key,
-.field-force-lab .field-force-wire-strength-key,
-.field-force-lab .field-force-magnet-path-key {
-  border-color: var(--border-default);
-  border-radius: 8px;
-  background: rgba(15, 17, 23, 0.78);
+.ff-sweep-btn:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.62);
+}
+
+.ff-sweep-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }

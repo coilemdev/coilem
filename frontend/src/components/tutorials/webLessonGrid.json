@@ -1,0 +1,15 @@
+{
+  "followFlux": { "steelStepMm": 8, "angleStepDeg": 45, "magnetsFixed": true },
+  "fieldForce": { "poleGapMm": { "min": 2, "max": 16, "step": 2 }, "motorLoopAngleStepDeg": 15 },
+  "linearCapstone": {
+    "gapMm": { "min": 2, "max": 10, "step": 2 },
+    "currentA": { "min": 4, "max": 12, "step": 4 }
+  },
+  "magneticCircuit": {
+    "airgapMm": { "min": 0.5, "max": 2.5, "step": 0.5 },
+    "magnetThicknessMm": { "min": 3, "max": 6, "step": 1 },
+    "magnetArcPct": { "min": 58, "max": 90, "step": 8 },
+    "phaseCurrentA": { "min": 0, "max": 12, "step": 3 },
+    "oneAtATime": true
+  }
+}

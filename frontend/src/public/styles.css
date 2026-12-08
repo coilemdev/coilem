@@ -785,6 +785,17 @@ button.landing-motor-type:hover, button.landing-motor-type:focus-visible { backg
   min-width: 0;
 }
 
+/* Design / Solve / Results sit over the centre of the motor panel below them.
+   workflowStepsCentre.ts measures the panel and sets the shift; without it the
+   steps stay centred between the logo group and the status chip. */
+.public-coilem-shell .workflow-stepper-inline {
+  position: relative;
+  left: var(--public-workflow-steps-shift, 0px);
+  width: max-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
 .public-coilem-shell .lesson-progress-stepper {
   gap: 2px;
 }
@@ -1168,6 +1179,47 @@ button.landing-motor-type:hover, button.landing-motor-type:focus-visible { backg
 .public-motor-3d-stage > canvas.public-3d-drive.is-under { z-index: 0; }
 .public-motor-3d-stage > canvas.public-3d-drive.is-over { z-index: 2; }
 .public-motor-3d-stage::after { z-index: 2; }
+/* Sleek Retina vector CAD callouts shared across 3D motor, reference, landing, and gearbox exploded views. */
+.cad-callouts {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.cad-callout-line {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.34);
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cad-callout-anchor {
+  fill: rgba(226, 232, 240, 0.82);
+  stroke: rgba(11, 14, 21, 0.9);
+  stroke-width: 1;
+}
+.cad-callout.is-amber .cad-callout-anchor { fill: #fbbf24; }
+.cad-callout.is-cyan .cad-callout-anchor { fill: #38bdf8; }
+.cad-callout-box {
+  fill: rgba(11, 14, 21, 0.86);
+  stroke: rgba(148, 163, 184, 0.24);
+  stroke-width: 1;
+}
+.cad-callout.is-amber .cad-callout-box { stroke: rgba(251, 191, 36, 0.28); }
+.cad-callout.is-cyan .cad-callout-box { stroke: rgba(56, 189, 248, 0.28); }
+.cad-callout-dot { fill: #94a3b8; }
+.cad-callout.is-amber .cad-callout-dot { fill: #f59e0b; }
+.cad-callout.is-cyan .cad-callout-dot { fill: #38bdf8; }
+.cad-callout-text {
+  fill: #e2e8f0;
+  font: 600 9.5px var(--font-mono);
+  letter-spacing: 0.07em;
+  dominant-baseline: middle;
+}
 /* Part show/hide row. Sits below the viewport label chip so the two do not
    overlap, and wraps rather than colliding with the hint on a narrow stage. */
 .public-3d-part-toggles { position: absolute; z-index: 3; top: 16px; left: 128px; display: flex; flex-wrap: nowrap; gap: 5px; max-width: min(700px, calc(100% - 140px)); overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
@@ -2148,6 +2200,13 @@ button.losses-status:focus-visible, .status-dot:focus-visible, .info-tip:focus-v
 .public-field-axis-arc { fill: none; stroke: rgba(241,245,249,.8); stroke-width: 1.4px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .public-field-axis-label { fill: #f8fafc; stroke: rgba(3,7,18,.9); stroke-width: .12; paint-order: stroke; text-anchor: middle; dominant-baseline: central; font-family: var(--font-mono); font-weight: 700; pointer-events: none; }
 .public-field-result-magnet-label { fill: rgba(255,255,255,.94); stroke: rgba(3,7,18,.9); stroke-width: .07; paint-order: stroke; text-anchor: middle; dominant-baseline: central; alignment-baseline: middle; font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-size: 2px; font-weight: 750; letter-spacing: -.08px; pointer-events: none; }
+.public-field-result-canvas.is-probe-cursor { cursor: crosshair; }
+.public-field-probe-ring-halo { fill: rgba(6,10,18,.28); stroke: rgba(6,10,18,.86); stroke-width: 3.4px; vector-effect: non-scaling-stroke; }
+.public-field-probe-ring { fill: none; stroke: #fef3c7; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.public-field-probe-shaft-halo { stroke: rgba(6,10,18,.92); stroke-width: 4.8px; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.public-field-probe-shaft { stroke: #fbbf24; stroke-width: 2.3px; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.public-field-probe-head { fill: #fbbf24; stroke: rgba(6,10,18,.92); stroke-width: 1.6px; stroke-linejoin: round; paint-order: stroke; vector-effect: non-scaling-stroke; }
+.public-field-probe-dot { fill: #0b0e14; stroke: #fef3c7; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .public-field-tooth-pole text { fill: #f8fafc; stroke: rgba(3,7,18,.78); stroke-width: .065em; paint-order: stroke; text-anchor: middle; dominant-baseline: central; font-family: ui-monospace, monospace; font-weight: 800; }
 .public-field-result-legend { container: field-legend / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 10px; color: var(--text-muted); font: 10px var(--font-mono); }
 .public-field-scale { flex: 1 1 180px; min-width: min(160px, 100%); max-width: 640px; }
@@ -5592,3 +5651,14 @@ button.performance-tag { cursor: help; }
   .thermal-result-body { grid-template-columns: 1fr; }
   .thermal-panel-head { flex-wrap: wrap; }
 }
+
+.crash-report { position: fixed; right: 16px; bottom: 16px; z-index: 1200; display: grid; gap: 10px; width: min(380px, calc(100vw - 32px)); padding: 14px 16px; border: 1px solid rgba(148, 163, 184, .28); border-radius: 10px; background: var(--bg-surface-2, #171a22); color: var(--text-primary); box-shadow: 0 12px 32px rgba(0, 0, 0, .4); font-size: 13px; }
+.crash-report p { margin: 0; color: #fca5a5; }
+.crash-report .crash-report-note { color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
+.crash-report-note code { font: 500 11px var(--font-mono); }
+.crash-report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.crash-report-actions button { padding: 6px 12px; border: 1px solid rgba(148, 163, 184, .3); border-radius: 6px; background: none; color: var(--text-primary); font: 600 12px/1.2 inherit; cursor: pointer; }
+.crash-report-actions button:disabled { opacity: .6; cursor: default; }
+.crash-report-actions .crash-report-send { border-color: rgba(245, 158, 11, .5); background: rgba(245, 158, 11, .14); color: var(--text-accent); }
+.crash-report-actions .crash-report-show { margin-left: auto; padding: 6px 2px; border: 0; color: var(--text-secondary); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.crash-report pre { max-height: 220px; margin: 0; padding: 8px 10px; overflow: auto; border-radius: 6px; background: rgba(148, 163, 184, .1); color: var(--text-secondary); font: 500 11px/1.45 var(--font-mono); white-space: pre-wrap; }

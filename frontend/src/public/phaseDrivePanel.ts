@@ -97,12 +97,6 @@ export function drawPhaseDriveWired(
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     context.fillText(phases[index], strip.x + STRIP_LABEL / 2, mid + 0.5);
-    // The wave's frequency, in its own plot.
-    context.fillStyle = 'rgba(148, 163, 184, 0.72)';
-    context.font = '700 9px ui-monospace, monospace';
-    context.textAlign = 'right';
-    context.textBaseline = 'top';
-    context.fillText(formatHz(frequencyHz), right - STRIP_END, strip.y + 4);
 
     const swing = strip.height * TRACE_AMPLITUDE;
     const traces = history
@@ -132,6 +126,25 @@ export function drawPhaseDriveWired(
         context.stroke();
       }
     }
+
+    // The wave's frequency, tucked cleanly left of the live stem with a dark backdrop so
+    // high-amplitude DC/sine traces never strike through the label.
+    const hzLabel = formatHz(frequencyHz);
+    context.font = '700 9px ui-monospace, monospace';
+    const hzWidth = context.measureText(hzLabel).width;
+    const hzRight = nowX - 6;
+    context.fillStyle = 'rgba(12, 15, 21, 0.88)';
+    if (typeof context.roundRect === 'function') {
+      context.beginPath();
+      context.roundRect(hzRight - hzWidth - 5, strip.y + 2, hzWidth + 8, 13, 3);
+      context.fill();
+    } else {
+      context.fillRect(hzRight - hzWidth - 5, strip.y + 2, hzWidth + 8, 13);
+    }
+    context.fillStyle = 'rgba(148, 163, 184, 0.82)';
+    context.textAlign = 'right';
+    context.textBaseline = 'top';
+    context.fillText(hzLabel, hzRight - 1, strip.y + 4);
 
     // The wire is fixed: it leaves from a terminal on the strip's centre line. The
     // wave's newest point rides a short rail beside it and a stem ties the two, so

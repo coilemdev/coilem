@@ -6,6 +6,7 @@ import asyncio
 import contextvars
 import errno
 import json
+import logging
 import re
 import threading
 import time
@@ -16,7 +17,7 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from backend import field_frame_codec, run_field_playback
+from backend import crash_report, field_frame_codec, run_field_playback
 from backend.convergence_reporting import convergence_report
 from backend.elmer.capabilities import ElmerCapabilities, discover_elmer
 from backend.elmer.errors import (
@@ -66,6 +67,8 @@ from backend.solver import Magneto2DSolver
 from backend.solver_contract import SolveCancelledError, Solver
 from backend.sweep_planning import cogging_angle_grid, cogging_positions_per_period, full_cycle_back_emf_angle_grid, loaded_sweep_plan
 
+_LOGGER = logging.getLogger("coilem.solve")
+
 router = APIRouter()
 
 _EXCLUDED_SUMMARY_FIELDS = frozenset(
@@ -108,6 +111,7 @@ _PUBLIC_FIELD_PLOT_KEYS = frozenset(
         "element_bx_t",
         "element_by_t",
         "contour_levels",
+        "az_nodal",
         "az_min",
         "az_max",
         "n_pole_pitches",
@@ -678,10 +682,17 @@ def _stream_error_payload(exc: Exception) -> dict[str, Any]:
             "error_code": "SOLVE_FAILED",
             "message": "Elmer solve failed. Review the retained local solver logs for details.",
         }
-    return {
+    payload = {
         "error_code": "SOLVE_FAILED",
         "message": "The electromagnetic solve failed.",
     }
+    # A failure with no known cause is what a report is for; the user decides whether to send it.
+    # The full error goes to the local log only.
+    _LOGGER.error("A solve failed for a reason coilEM does not recognise", exc_info=exc)
+    report_id = crash_report.record(exc, "solve")
+    if report_id is not None:
+        payload["report_id"] = report_id
+    return payload
 
 
 def _validated_solve_request(

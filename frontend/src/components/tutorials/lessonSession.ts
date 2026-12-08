@@ -11,12 +11,38 @@
  * navigation, and a new tab starts clean, so a stored state can never keep a
  * lesson stuck for good. Finished lessons are remembered separately (and for
  * longer) by useLearningProgress.
+ *
+ * A host that keeps a learner's place for longer (coilem.com, for a signed-in
+ * learner) connects a LessonSessionStore: every change is passed to it, and it
+ * seeds this tab with seedLessonSessions before a lesson mounts. The app
+ * connects none, so there a new tab still starts clean.
  */
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 const SESSION_KEY_PREFIX = 'coilem.learning.session.v1.';
 
-type LessonSessionRecord = Record<string, unknown>;
+export type LessonSessionRecord = Record<string, unknown>;
+
+/** Somewhere longer-lived than this tab, supplied by the host. */
+export interface LessonSessionStore {
+  /** A lesson's record after a change; null once it is cleared. Called after every write. */
+  save: (lessonId: string, record: LessonSessionRecord | null) => void;
+}
+
+let sessionStore: LessonSessionStore | null = null;
+
+/** Pass every later change of any lesson's record to `store` (null disconnects). */
+export function connectLessonSessionStore(store: LessonSessionStore | null): void {
+  sessionStore = store;
+}
+
+const notifyStore = (lessonId: string, record: LessonSessionRecord | null) => {
+  try {
+    sessionStore?.save(lessonId, record);
+  } catch {
+    // The host's copy is best effort; this tab still holds the record.
+  }
+};
 
 const storage = (): Storage | null => {
   try {
@@ -49,6 +75,7 @@ export function writeLessonSessionValue(lessonId: string, key: string, value: un
     else next[key] = value;
     if (Object.keys(next).length === 0) store.removeItem(SESSION_KEY_PREFIX + lessonId);
     else store.setItem(SESSION_KEY_PREFIX + lessonId, JSON.stringify(next));
+    notifyStore(lessonId, Object.keys(next).length === 0 ? null : next);
   } catch {
     // Full or blocked storage: the lesson still works, it just will not resume.
   }
@@ -58,8 +85,48 @@ export function writeLessonSessionValue(lessonId: string, key: string, value: un
 export function clearLessonSession(lessonId: string): void {
   try {
     storage()?.removeItem(SESSION_KEY_PREFIX + lessonId);
+    storage()?.removeItem('coilem.learning.quizStats.v1.' + lessonId);
   } catch {
     // Nothing to clear.
+  }
+  notifyStore(lessonId, null);
+}
+
+/** Every lesson record this tab holds, by lesson id. */
+export function readAllLessonSessions(): Record<string, LessonSessionRecord> {
+  const records: Record<string, LessonSessionRecord> = {};
+  try {
+    const store = storage();
+    if (!store) return records;
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (!key?.startsWith(SESSION_KEY_PREFIX)) continue;
+      const lessonId = key.slice(SESSION_KEY_PREFIX.length);
+      const record = readLessonSession(lessonId);
+      if (Object.keys(record).length > 0) records[lessonId] = record;
+    }
+  } catch {
+    // Blocked storage holds nothing.
+  }
+  return records;
+}
+
+/**
+ * Put records kept elsewhere into this tab, before the lessons that read them
+ * mount. A lesson this tab already holds keeps its own, newer, record. The
+ * store is not told: these records came from it.
+ */
+export function seedLessonSessions(records: Record<string, LessonSessionRecord>): void {
+  try {
+    const store = storage();
+    if (!store) return;
+    for (const [lessonId, record] of Object.entries(records)) {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+      if (store.getItem(SESSION_KEY_PREFIX + lessonId) !== null) continue;
+      store.setItem(SESSION_KEY_PREFIX + lessonId, JSON.stringify(record));
+    }
+  } catch {
+    // Full or blocked storage: the lessons start fresh.
   }
 }
 

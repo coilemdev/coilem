@@ -484,3 +484,41 @@ test('one temperature unit is used everywhere in thermal, and it can be changed'
   await page.reload();
   expect(await page.evaluate(() => localStorage.getItem('coilem.thermal.temperatureUnit'))).toBe('F');
 });
+
+test('an aluminium winding is chosen in Design, and the recorded thermal inputs read in plain words', async ({ page }, info) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Use Example Motor', exact: true }).click();
+  const header = page.locator('button[aria-controls="param-group-content-winding"]');
+  if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
+  const winding = page.locator('#param-group-content-winding');
+  const conductor = winding.getByLabel('Conductor', { exact: false }).first();
+  await expect(conductor).toHaveValue('copper');
+  await expect(conductor.locator('option')).toHaveText(['Copper', 'Aluminium']);
+  const previewed = page.waitForResponse((response) => response.request().method() === 'POST'
+    && response.request().postDataJSON()?.materials?.conductor === 'aluminum');
+  await conductor.selectOption('aluminum');
+  expect((await previewed).status()).toBe(200);
+  await winding.screenshot({ path: info.outputPath('winding-conductor.png'), animations: 'disabled' });
+
+  await page.getByRole('button', { name: 'Continue to Solve', exact: true }).click();
+  await runMockedAnalysis(page, 12);
+  await showThermalSetup(page);
+  const computed = page.waitForResponse((response) => new URL(response.url()).pathname === '/performance/thermal/point' && response.request().method() === 'POST');
+  await page.getByRole('button', { name: '▶ Run thermal estimate', exact: true }).click();
+  const response = await computed;
+  expect(response.status(), await response.text()).toBe(200);
+  // The aluminium winding sends aluminium's conductivity, as the command line does.
+  expect((await response.json()).result.inputs.conductor_k_W_mK).toBe(235);
+  await monitor(page).getByRole('button', { name: 'Thermal results →', exact: true }).click();
+  await page.getByRole('tab', { name: 'Thermal', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Thermal results', exact: true });
+  await card.locator('details.thermal-notes', { hasText: 'Recorded inputs' }).locator('summary').click();
+  const recorded = card.locator('.thermal-recorded-inputs');
+  await expect(recorded).toContainText('Housing to surroundings');
+  await expect(recorded).toContainText('10 W/m²K');
+  await expect(recorded).toContainText('Conductor conductivity');
+  await expect(recorded).toContainText('235 W/mK');
+  await expect(recorded).not.toContainText('null');
+  await expect(recorded).not.toContainText('housing h W m2K');
+  await recorded.screenshot({ path: info.outputPath('thermal-recorded-inputs.png'), animations: 'disabled' });
+});

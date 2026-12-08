@@ -13,8 +13,12 @@ recorded with the result. The estimate is experimental; see MATERIALS.md.
 from __future__ import annotations
 
 import copy
+import csv
+import difflib
 import json
-from collections.abc import Mapping
+import math
+import os
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +30,11 @@ if TYPE_CHECKING:
     from backend.models.thermal import ThermalInputs
 
 THERMAL_FILE_SCHEMA = "coilem.client_thermal/v1"
+THERMAL_CURVE_FILE_SCHEMA = "coilem.client_thermal_curve/v1"
+# Documents `coilem thermal` and `coilem thermal-curve` write; both carry their inputs under "thermal_inputs".
+CLI_THERMAL_SCHEMA = "coilem.cli.thermal/v1"
+CLI_THERMAL_CURVE_SCHEMA = "coilem.cli.thermal_curve/v1"
+THERMAL_DOCUMENT_SCHEMAS: tuple[str, ...] = (THERMAL_FILE_SCHEMA, THERMAL_CURVE_FILE_SCHEMA, CLI_THERMAL_SCHEMA, CLI_THERMAL_CURVE_SCHEMA)
 COOLING_MODES: tuple[str, ...] = ("still_air", "forced_air", "liquid_jacket")
 INSULATION_CLASSES: tuple[str, ...] = ("A", "B", "F", "H")
 # The three values that say how fast heat leaves. They belong to a kind of cooling.
@@ -103,6 +112,24 @@ def _input_model(*, outer_rotor: bool, aluminium: bool, cooling: str | None, amb
     if not isinstance(inputs, Mapping) and inputs is not None:
         raise InputError("thermal inputs must be a mapping of input names to values", field="thermal")
     given = dict(inputs or {})
+    if given.get("schema") in THERMAL_DOCUMENT_SCHEMAS:
+        # A document saved by ThermalEstimate.save, ThermalCurve.save or the command line: its inputs are used.
+        saved = given.get("thermal_inputs", given.get("inputs"))
+        if not isinstance(saved, Mapping):
+            raise InputError("thermal: the saved document has no thermal inputs", field="thermal")
+        given = dict(saved)
+    for name in given:
+        if name not in ThermalInputs.model_fields:
+            close = difflib.get_close_matches(str(name), list(ThermalInputs.model_fields), n=1)
+            raise InputError(
+                f"thermal.{name}: there is no thermal input with that name", field=f"thermal.{name}",
+                suggestion=(f"Did you mean thermal.{close[0]}? " if close else "")
+                + "`coilem schema` lists every thermal input with its unit.",
+            )
+    if not outer_rotor:
+        # The mount belongs to an outer-rotor motor. An inner rotor does not use it, so it is not recorded
+        # with the estimate; a starter set or an inputs file written for an outer rotor stays usable.
+        given.pop("mount_to_ambient_K_W", None)
     if cooling is not None and "cooling" in given and given["cooling"] != cooling:
         for key in (*COEFFICIENTS, "coefficient_source"):
             given.pop(key, None)
@@ -131,10 +158,24 @@ def _input_model(*, outer_rotor: bool, aluminium: bool, cooling: str | None, amb
     try:
         return ThermalInputs.model_validate(values)
     except ValidationError as exc:
-        problems = [(f"thermal.{'.'.join(str(part) for part in error['loc'])}" if error["loc"] else "thermal", error["msg"])
+        # The validator prefixes a model's own messages with "Value error, "; the message already says what is wrong.
+        problems = [(f"thermal.{'.'.join(str(part) for part in error['loc'])}" if error["loc"] else "thermal",
+                     str(error["msg"]).removeprefix("Value error, "))
                     for error in exc.errors()]
         field, message = problems[0]
         raise InputError(f"{field}: {message}", field=field, problems=problems) from None
+
+
+def _read_document(path: str | Path, what: str) -> dict[str, Any]:
+    try:
+        loaded = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise InputError(f"{path}: cannot read the file ({exc.strerror or exc})", field="path", error_code="DESIGN_FILE_UNREADABLE") from None
+    except ValueError as exc:
+        raise InputError(f"{path}: not JSON ({exc})", field="path", error_code="DESIGN_FILE_UNREADABLE") from None
+    if not isinstance(loaded, dict):
+        raise InputError(f"{path}: not a saved {what}", field="path")
+    return loaded
 
 
 class ThermalEstimate:
@@ -221,6 +262,17 @@ class ThermalEstimate:
         path.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         return path
 
+    @classmethod
+    def load(cls, path: str | Path) -> ThermalEstimate:
+        """Read an estimate written by :meth:`save` or by ``coilem thermal``."""
+
+        loaded = _read_document(path, "thermal estimate")
+        data, inputs = loaded.get("thermal"), loaded.get("thermal_inputs", loaded.get("inputs"))
+        if loaded.get("schema") not in (THERMAL_FILE_SCHEMA, CLI_THERMAL_SCHEMA) or not isinstance(data, Mapping):
+            raise InputError(f"{path}: not a saved thermal estimate", field="path",
+                             suggestion="Use a file written by ThermalEstimate.save or `coilem thermal --out`.")
+        return cls(data, inputs if isinstance(inputs, Mapping) else None)
+
     def summary_text(self) -> str:
         """One line for a terminal: the hottest part and the winding's margin, or why there is no estimate."""
 
@@ -296,9 +348,17 @@ def thermal(
     from backend.loss_breakdown import operating_point_losses
     from backend.models import IronLoss
     from backend.thermal_network import thermal_estimate
-    from backend.thermal_reporting import rotor_loss_scope_note
+    from backend.thermal_reporting import rotor_loss_scope_note, run_rotor_iron_loss
 
+    if not isinstance(result, (Result, str, os.PathLike)):
+        raise InputError(
+            f"thermal() starts from a solved result, not a {type(result).__name__}", field="result",
+            suggestion="Solve first: coilem.thermal(coilem.solve(motor, analyses=['torque', 'back_emf', 'losses'])).",
+        )
     if not isinstance(result, Result):
+        if thermal_document_kind(result):
+            raise InputError(f"{result}: this file is a {thermal_document_kind(result)}, not a solved result", field="result",
+                             suggestion="Give the result written by `coilem solve --out` or Result.save, or the design itself.")
         try:
             result = Result.load(result)
         except OSError as exc:
@@ -319,7 +379,8 @@ def thermal(
     config = prepared_config(result.request)
     values = inputs_for_design(config, cooling=cooling, ambient_C=ambient_C, insulation_class=insulation_class, inputs=inputs)
     iron = IronLoss.model_validate(summary["iron_loss"])
-    winding, losses = operating_point_losses(config, float(summary["avg_torque_Nm"]), iron)
+    winding, losses = operating_point_losses(config, float(summary["avg_torque_Nm"]), iron,
+                                             rotor_iron_loss=run_rotor_iron_loss(summary))
     if winding is None or losses is None:
         raise InputError("The winding resistance of this design cannot be formed, so its copper loss is unknown.", field="winding")
     estimate = thermal_estimate(config, values, winding, losses, iron, with_copper_feedback=copper_feedback)
@@ -327,3 +388,331 @@ def thermal(
         estimate.notes.append(note)
     # The network itself is a few hundred lines of links; scripts read the parts.
     return ThermalEstimate(estimate.model_dump(mode="json", exclude={"network"}), values.model_dump(mode="json"))
+
+
+def thermal_document_kind(path: str | Path) -> str | None:
+    """'thermal estimate' or 'thermal torque curve' for a file one of the thermal commands wrote; None for anything else."""
+
+    try:
+        loaded = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    schema = loaded.get("schema") if isinstance(loaded, Mapping) else None
+    if schema in (THERMAL_FILE_SCHEMA, CLI_THERMAL_SCHEMA):
+        return "thermal estimate"
+    return "thermal torque curve" if schema in (THERMAL_CURVE_FILE_SCHEMA, CLI_THERMAL_CURVE_SCHEMA) else None
+
+
+# -- Thermally limited torque curve ---------------------------------------------------------
+
+CURVE_COLUMNS: tuple[str, ...] = ("speed_rpm", "held", "torque_Nm", "current_peak_A", "current_angle_deg", "winding_C", "magnets_C",
+                                  "limited_by", "direct_solve", "reason", "magnet_case_C", "magnet_case_torque_Nm")
+
+
+class ThermalCurve:
+    """The torque a motor can hold at each speed within its current, voltage and temperature limits.
+
+    ``data`` holds the whole curve as the app records it and ``inputs`` the
+    thermal inputs it used. A speed either holds a torque or has a reason:
+    :meth:`rows` gives one flat row per speed. The curve is experimental.
+    """
+
+    __slots__ = ("data", "inputs")
+
+    def __init__(self, data: Mapping[str, Any], inputs: Mapping[str, Any] | None = None) -> None:
+        if not isinstance(data, Mapping) or data.get("kind") != "thermally_limited_rating":
+            raise ValueError("Not a coilEM thermal torque curve")
+        self.data: dict[str, Any] = dict(data)
+        self.inputs: dict[str, Any] = dict(inputs if inputs is not None else data.get("inputs") or {})
+
+    @property
+    def limits(self) -> dict[str, Any]:
+        return dict(self.data.get("limits") or {})
+
+    @property
+    def options(self) -> dict[str, Any]:
+        """The cold and hot map temperatures, the map preset and the control rule."""
+        return dict(self.data.get("curve_options") or {})
+
+    def rows(self) -> list[dict[str, Any]]:
+        """One row per speed: the held torque and what limits it, or the reason there is none."""
+
+        from backend.thermal_reporting import limit_label, missing_speed_label, rating_row_held, read_rating_row
+
+        rows = []
+        for saved in self.data.get("points") or []:
+            row = read_rating_row(saved)
+            held = rating_row_held(saved)
+            point = (row.get("point") or {}) if held else {}
+            reason = str(row.get("status_reason") or "")
+            case = (row.get("user_magnet_case") or {}) if held else {}
+            rows.append({
+                "speed_rpm": row.get("speed_rpm"), "held": held, "torque_Nm": point.get("torque_Nm"),
+                "current_peak_A": point.get("current_peak_A"), "current_angle_deg": point.get("gamma_deg"),
+                "winding_C": point.get("winding_temperature_C"), "magnets_C": point.get("magnet_temperature_C"),
+                "limited_by": limit_label(row.get("limiting_constraint")) if held else missing_speed_label(reason),
+                "direct_solve": point.get("verification_status") if held else None,
+                "reason": None if held else reason,
+                # With magnet_C given: the same current and angle with the magnets held at that temperature.
+                "magnet_case_C": case.get("magnet_temperature_C"),
+                "magnet_case_torque_Nm": case.get("torque_Nm") if case.get("status") != "unavailable" else None,
+            })
+        return rows
+
+    @property
+    def held(self) -> list[dict[str, Any]]:
+        """The rows of the speeds that hold a torque."""
+        return [row for row in self.rows() if row["held"]]
+
+    def metrics(self) -> dict[str, Any]:
+        rows, held = self.rows(), self.held
+        best = max(held, key=lambda row: row["torque_Nm"], default=None)
+        return {
+            "status": self.data.get("status"), "speeds": len(rows), "held_speeds": len(held),
+            "highest_held_speed_rpm": max((row["speed_rpm"] for row in held), default=None),
+            "highest_torque_Nm": best["torque_Nm"] if best else None,
+            "highest_torque_speed_rpm": best["speed_rpm"] if best else None,
+            "cancelled": bool(self.data.get("cancelled")),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema": THERMAL_CURVE_FILE_SCHEMA, "inputs": copy.deepcopy(self.inputs), "curve": copy.deepcopy(self.data)}
+
+    def save(self, path: str | Path) -> Path:
+        path = Path(path)
+        path.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return path
+
+    @classmethod
+    def load(cls, path: str | Path) -> ThermalCurve:
+        """Read a curve written by :meth:`save` or by ``coilem thermal-curve``."""
+
+        loaded = _read_document(path, "thermal torque curve")
+        data, inputs = loaded.get("curve"), loaded.get("thermal_inputs", loaded.get("inputs"))
+        if loaded.get("schema") not in (THERMAL_CURVE_FILE_SCHEMA, CLI_THERMAL_CURVE_SCHEMA) or not isinstance(data, Mapping):
+            raise InputError(f"{path}: not a saved thermal torque curve", field="path",
+                             suggestion="Use a file written by ThermalCurve.save or `coilem thermal-curve --out`.")
+        return cls(data, inputs if isinstance(inputs, Mapping) else None)
+
+    def to_csv(self, path: str | Path) -> Path:
+        """Write :meth:`rows` as CSV; missing values are empty cells."""
+
+        path = Path(path)
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(CURVE_COLUMNS))
+            writer.writeheader()
+            for row in self.rows():
+                writer.writerow({key: "" if value is None else value for key, value in row.items()})
+        return path
+
+    def summary_text(self) -> str:
+        numbers = self.metrics()
+        if not numbers["held_speeds"]:
+            first = next((row["reason"] for row in self.rows() if row["reason"]), "no speed was evaluated")
+            return f"no speed holds a torque: {first}"
+        return (f"{numbers['held_speeds']} of {numbers['speeds']} speeds hold a torque, up to {numbers['highest_held_speed_rpm']:.0f} rpm; "
+                f"highest {numbers['highest_torque_Nm']:.4g} N m at {numbers['highest_torque_speed_rpm']:.0f} rpm")
+
+    def __repr__(self) -> str:
+        return f"ThermalCurve({self.summary_text()})"
+
+
+def _round_up(value: float, step: float) -> float:
+    return math.ceil(value / step - 1e-9) * step
+
+
+def curve_drive_limits(config: MotorConfig, *, dc_bus_V: float | None = None, peak_current_A: float | None = None,  # noqa: N803
+                       continuous_current_A: float | None = None, max_speed_rpm: float | None = None) -> Any:  # noqa: N803
+    """The drive limits of a torque curve; what is not given follows the app's defaults for the design.
+
+    A design that carries torque-speed limits (it was saved with a torque-speed
+    map set up) uses those. Otherwise the app starts from the design's DC bus
+    (48 V when it has none), a continuous current equal to the design's own
+    phase current rounded up to 0.5 A in its unit, a peak current of twice
+    that, and three times the rated speed (performanceView.ts
+    ``defaultDriveLimits``). Currents here are the drive's peak line amperes:
+    for a delta winding, √3 times the winding current.
+    """
+
+    from pydantic import ValidationError
+
+    from backend.loss_breakdown import phase_current_rms_a
+    from backend.models import DriveLimits
+
+    given = {"dc_bus_V": dc_bus_V, "peak_current_A": peak_current_A, "continuous_current_A": continuous_current_A,
+             "max_speed_rpm": max_speed_rpm}
+    for name, value in given.items():
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)):
+            raise InputError(f"{name}: expected a number", field=name)
+    params = config.solve_params
+    saved = config.torque_speed_analysis.limits if config.torque_speed_analysis else None
+    if saved is not None:
+        # A design that carries torque-speed limits uses them, as the app does for a run with a torque-speed map.
+        values = saved.model_dump() | {name: value for name, value in given.items() if value is not None}
+        if peak_current_A is not None and continuous_current_A is None and values.get("continuous_current_A") is not None:
+            values["continuous_current_A"] = min(values["continuous_current_A"], peak_current_A)
+        if dc_bus_V is None and params.motor_input_dc_bus_V:
+            values["dc_bus_V"] = params.motor_input_dc_bus_V
+    else:
+        # The drive's line current: a delta winding's line current is √3 times its winding current.
+        line_per_winding = math.sqrt(3) if config.winding.connection == "delta" else 1.0
+        solved_peak = phase_current_rms_a(config) * math.sqrt(2) * line_per_winding or 10.0
+        unit = 1.0 if params.current_amplitude_convention == "peak" else math.sqrt(2)
+        if continuous_current_A is None:
+            continuous_current_A = _round_up(solved_peak / unit, 0.5) * unit
+            if peak_current_A is not None:
+                continuous_current_A = min(continuous_current_A, peak_current_A)
+        values = {
+            "dc_bus_V": dc_bus_V if dc_bus_V is not None else params.motor_input_dc_bus_V or 48.0,
+            "peak_current_A": peak_current_A if peak_current_A is not None else 2 * continuous_current_A,
+            "continuous_current_A": continuous_current_A,
+            "max_speed_rpm": max_speed_rpm if max_speed_rpm is not None else _round_up(3 * max(float(params.rated_speed_rpm), 100.0), 100.0),
+        }
+    try:
+        return DriveLimits.model_validate(values).for_connection(config.winding.connection)
+    except ValidationError as exc:
+        error = exc.errors()[0]
+        field = ".".join(str(part) for part in error["loc"]) or "limits"
+        raise InputError(f"{field}: {str(error['msg']).removeprefix('Value error, ')}", field=field) from None
+
+
+CurveProgress = Callable[[int, int, str], None]
+
+
+def thermal_curve(
+    motor: Any,
+    operating_point: Any = None,
+    *,
+    cooling: str | None = None,
+    ambient_C: float | None = None,  # noqa: N803
+    insulation_class: str | None = None,
+    inputs: Mapping[str, Any] | None = None,
+    dc_bus_V: float | None = None,  # noqa: N803
+    peak_current_A: float | None = None,  # noqa: N803
+    continuous_current_A: float | None = None,  # noqa: N803
+    max_speed_rpm: float | None = None,
+    cold_C: float = 20.0,  # noqa: N803
+    hot_C: float | None = None,  # noqa: N803
+    magnet_C: float | None = None,  # noqa: N803
+    control: str | None = None,
+    speeds: int = 13,
+    preset: str = "preview",
+    solve_params: Mapping[str, Any] | None = None,
+    setup: str | None = None,
+    on_progress: CurveProgress | None = None,
+) -> ThermalCurve:
+    """The torque a motor can hold at each speed within its current, voltage and temperature limits.
+
+    The curve solves two torque-speed maps, one with cold magnets and one with
+    hot magnets (58 solves at the ``preview`` preset when none is cached),
+    finds the largest torque each speed can hold, then checks that point with
+    a direct solve. It takes minutes. Maps are stored in the user data folder
+    and reused by later curves and by the app. It always runs in this Python
+    process. The curve is experimental; see docs/THERMAL_RATING.md.
+
+    Args:
+        motor: A :class:`Motor`, a request mapping, or the path of a design file.
+        operating_point: As for :func:`solve`; its current sets the default current limits.
+        cooling, ambient_C, insulation_class, inputs: The thermal inputs, as for :func:`thermal`.
+        dc_bus_V, peak_current_A, continuous_current_A, max_speed_rpm: Drive limits, currents
+            in peak amperes. Defaults follow the app: the design's DC bus, its own
+            current as the continuous limit and twice that as the peak, three times its speed.
+        cold_C, hot_C: Magnet temperatures of the two maps. ``hot_C`` defaults to the
+            magnet grade's highest operating temperature.
+        magnet_C: Also report each speed with the magnets held at this temperature.
+        control: ``"mtpa"`` or ``"least_loss"``. Defaults to the design's saved
+            torque-speed control, or ``"mtpa"``.
+        speeds: Number of speeds from zero to ``max_speed_rpm``.
+        preset: Map grid, ``"preview"`` or ``"standard"``.
+        on_progress: ``callback(done, total, stage)``.
+
+    Raises:
+        InputError: An input is not accepted; ``.field`` names it.
+        SolveError: A solve started but did not finish.
+    """
+
+    from backend.client._solve import (
+        _raise_for_geometry,
+        _raise_for_unsolvable,
+        _request,
+        _solve_error,
+        _use_script_solve_cache,
+        check_main_module,
+        prepared_config,
+    )
+    from backend.magnet_temperature import magnet_temperature_unavailable_reason
+    from backend.solve_workspace import user_data_root
+    from backend.solver import Magneto2DSolver
+    from backend.temperature_maps import solve_temperature_bracket
+    from backend.thermal_rating import hot_map_default_C, thermal_rating
+
+    if isinstance(motor, (str, os.PathLike)) and thermal_document_kind(motor):
+        raise InputError(f"{motor}: this file is a {thermal_document_kind(motor)}, not a design", field="motor",
+                         suggestion="Give the .coilem design file or a Motor.")
+    body, _ = _request(motor, operating_point, solve_params=solve_params, setup=setup)
+    config = prepared_config(body)
+    values = inputs_for_design(config, cooling=cooling, ambient_C=ambient_C, insulation_class=insulation_class, inputs=inputs)
+    limits = curve_drive_limits(config, dc_bus_V=dc_bus_V, peak_current_A=peak_current_A,
+                                continuous_current_A=continuous_current_A, max_speed_rpm=max_speed_rpm)
+    grade = config.materials.magnet_grade
+    if hot_C is None:
+        hot_C = hot_map_default_C(grade)  # noqa: N806
+    if control is None:
+        control = config.torque_speed_analysis.control if config.torque_speed_analysis else "mtpa"
+    for name, value in (("cold_C", cold_C), ("hot_C", hot_C), ("magnet_C", magnet_C)):
+        missing = value is None and name != "magnet_C"
+        if missing or (value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value))):
+            raise InputError(f"{name}: expected a temperature in C", field=name)
+        reason = magnet_temperature_unavailable_reason(grade, value)
+        if reason:
+            raise InputError(f"{name}: {reason}", field=name)
+    if cold_C >= hot_C:
+        raise InputError(f"cold_C: the cold map ({cold_C:g} C) must be colder than the hot map ({hot_C:g} C)", field="cold_C")
+    if magnet_C is not None and not cold_C <= magnet_C <= hot_C:
+        raise InputError(f"magnet_C: {magnet_C:g} C is outside the two maps ({cold_C:g} to {hot_C:g} C); nothing is read beyond them",
+                         field="magnet_C", suggestion="Choose a temperature between cold_C and hot_C, or raise hot_C.")
+    if control not in ("mtpa", "least_loss"):
+        raise InputError("control: expected mtpa or least_loss", field="control")
+    if preset not in ("preview", "standard"):
+        raise InputError("preset: expected preview or standard", field="preset")
+    if isinstance(speeds, bool) or not isinstance(speeds, int) or not 2 <= speeds <= 61:
+        raise InputError("speeds: expected a whole number from 2 to 61", field="speeds")
+    check_main_module()
+    _raise_for_unsolvable(config)
+    _raise_for_geometry(config)
+    _use_script_solve_cache()
+
+    callback_errors: list[BaseException] = []
+
+    def report(stage: str, done: int = 0, total: int = 0) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(int(done), int(total), stage)
+            except BaseException as exc:
+                callback_errors.append(exc)
+                raise
+
+    solver = Magneto2DSolver(launch_surface=True)
+    try:
+        report("Solving the cold and hot torque-speed maps")
+        bracket = solve_temperature_bracket(
+            config, cold_C, hot_C, peak_current_A=limits.peak_winding_current_A, solve=solver.solve,
+            store_root=user_data_root() / "performance_maps", preset=preset,  # The app's own map store: either reuses the other's maps.
+            progress=lambda index, done, total: report(f"Solving the {'hot' if index else 'cold'} map", done + index * total, 2 * total))
+        report("Finding the torque each speed can hold")
+        rating = thermal_rating(
+            bracket, values, limits, control=control, speed_samples=speeds, user_magnet_C=magnet_C, direct_solve=solver.solve,
+            progress=lambda done, total: report("Checking each speed's limiting point with a direct solve", done, total))
+    except KeyboardInterrupt:
+        solver.cancel_active_solve()
+        raise
+    except InputError:
+        raise
+    except Exception as exc:
+        if callback_errors and exc is callback_errors[-1]:
+            raise  # The caller's own progress callback raised: it is theirs to see, as in solve().
+        raise _solve_error(exc) from exc
+    data = rating.model_dump(mode="json")
+    data["curve_options"] = {"cold_C": cold_C, "hot_C": hot_C, "magnet_C": magnet_C, "preset": preset, "control": control}
+    data["request"] = body
+    return ThermalCurve(data, values.model_dump(mode="json"))

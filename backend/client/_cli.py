@@ -24,8 +24,10 @@ import json
 import math
 import os
 import platform
+import re
 import signal
 import sys
+import threading
 import time
 import traceback
 from collections.abc import Iterator, Mapping, Sequence
@@ -35,7 +37,7 @@ from typing import Any
 from backend import __version__
 from backend.client._errors import CoilemError, InputError, MainModuleError, SolveError
 
-COMMANDS: tuple[str, ...] = ("check", "solve", "thermal", "setups", "schema", "version")
+COMMANDS: tuple[str, ...] = ("check", "solve", "thermal", "thermal-curve", "setups", "schema", "version")
 
 EXIT_OK = 0
 EXIT_INTERNAL = 1
@@ -72,7 +74,17 @@ ERROR_CODES: dict[str, str] = {
     "SOLVE_FAILED": "the solve failed unexpectedly",
     "INTERNAL_ERROR": "a bug: please report it with the message",
 }
-DOCUMENT_SCHEMAS: dict[str, str] = {command: f"coilem.cli.{command}/v1" for command in COMMANDS} | {"error": "coilem.cli.error/v1"}
+DOCUMENT_SCHEMAS: dict[str, str] = ({command: f"coilem.cli.{command.replace('-', '_')}/v1" for command in COMMANDS}
+                                    | {"error": "coilem.cli.error/v1"})
+# Unit of a setting whose name ends in a compound unit. Checked before the single suffixes:
+# rotor_to_bearing_K_W is in K/W, not W.
+COMPOUND_UNIT_SUFFIXES: dict[str, str] = {
+    "_m2K_W": "m²·K/W",
+    "_W_m2K": "W/(m²·K)",
+    "_W_mK": "W/(m·K)",
+    "_K_W": "K/W",
+    "_per_K": "1/K",
+}
 # Unit of a setting, from the suffix of its name.
 UNIT_SUFFIXES: dict[str, str] = {
     "mm": "mm",
@@ -87,6 +99,7 @@ UNIT_SUFFIXES: dict[str, str] = {
     "s": "s",
     "pct": "%",
     "Nm": "N·m",
+    "K": "K",
 }
 
 
@@ -173,21 +186,57 @@ def _parser() -> argparse.ArgumentParser:
         default="auto",
         help="solve progress on standard error: text, JSON lines or none (auto: text on a terminal)",
     )
-    thermal.add_argument("--cooling", choices=("still_air", "forced_air", "liquid_jacket"),
+
+    def thermal_options(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument("--cooling", choices=("still_air", "forced_air", "liquid_jacket"),
                          help="kind of cooling (default still_air); the others need their heat-transfer values with --thermal")
-    thermal.add_argument("--ambient", type=float, metavar="C", help="temperature of the air or coolant that carries the heat away (default 25)")
-    thermal.add_argument("--insulation", choices=("A", "B", "F", "H"), help="winding insulation class (default F)")
-    thermal.add_argument(
-        "--thermal",
-        dest="thermal_values",
-        action="append",
-        default=[],
-        metavar="NAME=VALUE",
-        help="set a thermal input, e.g. --thermal housing_h_W_m2K=60 (names and units: coilem schema)",
-    )
-    thermal.add_argument("--thermal-inputs", metavar="PATH", help="a JSON file of thermal inputs; --thermal values are applied over it")
+        sub.add_argument("--ambient", type=float, metavar="C", help="temperature of the air or coolant that carries the heat away (default 25)")
+        sub.add_argument("--insulation", choices=("A", "B", "F", "H"), help="winding insulation class (default F)")
+        sub.add_argument(
+            "--thermal",
+            dest="thermal_values",
+            action="append",
+            default=[],
+            metavar="NAME=VALUE",
+            help="set a thermal input, e.g. --thermal housing_h_W_m2K=60 (names and units: coilem schema)",
+        )
+        sub.add_argument("--thermal-inputs", metavar="PATH", help="a JSON file of thermal inputs; --thermal values are applied over it")
+
+    thermal_options(thermal)
     thermal.add_argument("--no-copper-feedback", action="store_true",
                          help="keep the solved copper loss instead of letting it rise with the winding temperature")
+    curve = commands.add_parser(
+        "thermal-curve",
+        help="the torque a design can hold at each speed within its current, voltage and temperature limits (takes minutes)",
+        description=(
+            "Find the torque DESIGN can hold at each speed without passing its current, voltage or temperature limits. It solves "
+            "two torque-speed maps, one with cold and one with hot magnets (58 solves when none is stored), then checks each "
+            "speed's limiting point with a direct solve, so it takes minutes. Maps are stored and reused by later curves and by "
+            "the app. A speed that holds no torque has a reason in rows[].reason. The curve is experimental."
+        ),
+    )
+    curve.add_argument("design", help="a .coilem design file saved by the app, or a request JSON")
+    curve.add_argument("--setup", "--profile", dest="setup", metavar="NAME",
+                       help="apply this saved run setup (name or id); default: the design's saved settings")
+    curve.add_argument("--set", dest="settings", action="append", default=[], metavar="NAME=VALUE",
+                       help="set a solve_params field, e.g. --set current_amplitude_A=20")
+    thermal_options(curve)
+    curve.add_argument("--dc-bus", type=float, metavar="V", help="DC bus voltage (default: the design's, or 48)")
+    curve.add_argument("--peak-current", type=float, metavar="A", help="peak phase current limit, peak amperes (default: twice the continuous)")
+    curve.add_argument("--continuous-current", type=float, metavar="A",
+                       help="continuous phase current limit, peak amperes (default: the design's own current)")
+    curve.add_argument("--max-speed", type=float, metavar="RPM", help="highest speed (default: three times the design's speed)")
+    curve.add_argument("--cold", type=float, default=20.0, metavar="C", help="magnet temperature of the cold map (default 20)")
+    curve.add_argument("--hot", type=float, metavar="C",
+                       help="magnet temperature of the hot map (default: the magnet grade's highest operating temperature)")
+    curve.add_argument("--magnet", type=float, metavar="C", help="also report each speed with the magnets held at this temperature")
+    curve.add_argument("--control", choices=("mtpa", "least_loss"),
+                       help="how the current angle is chosen (default: the design's saved torque-speed control, or mtpa)")
+    curve.add_argument("--speeds", type=int, default=13, metavar="N", help="number of speeds from zero to the highest (default 13)")
+    curve.add_argument("--preset", choices=("preview", "standard"), default="preview", help="map grid (default preview)")
+    curve.add_argument("--progress", choices=("auto", "text", "json", "none"), default="auto",
+                       help="progress on standard error: text, JSON lines or none (auto: text on a terminal)")
+    common(curve)
     setups = commands.add_parser("setups", help="list a design's saved run setups and whether each can be used")
     setups.add_argument("design", help="a .coilem design file saved by the app")
     common(setups)
@@ -245,8 +294,90 @@ def _check_out(out: str | None) -> None:
 
 
 def _message(args: argparse.Namespace, text: str) -> None:
-    if not getattr(args, "quiet", False):
+    if getattr(args, "quiet", False):
+        return
+    if getattr(args, "progress", None) == "json":
+        # With JSON progress every line on standard error is one JSON object.
+        print(json.dumps({"event": "message", "message": text.removeprefix("coilem: ")}), file=sys.stderr, flush=True)
+    else:
         print(text, file=sys.stderr, flush=True)
+
+
+_NOTE_IS_A_PROBLEM = re.compile(r"fail|error", re.IGNORECASE)
+
+
+class _SolverNotes:
+    """Standard error while a solve runs, with the solver's own notes handled as the command asked.
+
+    The solver prints notes such as ``magneto2d: slot-pitch solution reuse``
+    straight to standard error. ``--quiet`` promises nothing but errors there
+    and ``--progress json`` promises JSON lines, so those notes are dropped or
+    written as JSON; every other line passes through unchanged.
+    """
+
+    def __init__(self, stream: Any, mode: str) -> None:
+        self.stream, self.mode, self.pending = stream, mode, ""
+        self.lock = threading.Lock()
+
+    def write(self, text: Any) -> int:
+        if not isinstance(text, str):
+            text = text.decode("utf-8", "replace") if isinstance(text, (bytes, bytearray)) else str(text)
+        with self.lock:
+            self.pending += text
+            *lines, self.pending = self.pending.split("\n")
+            for line in lines:
+                self._line(line)
+        return len(text)
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def _line(self, line: str) -> None:
+        note = line.startswith("magneto2d:")
+        if self.mode == "json":
+            if note:
+                event = {"event": "note", "message": line.removeprefix("magneto2d:").strip()}
+            elif line.startswith("{"):
+                self.stream.write(line + "\n")  # Already one of the command's JSON lines.
+                return
+            elif not line.strip():
+                return
+            else:
+                event = {"event": "note", "message": line}  # A warning from Python or a library, kept as JSON.
+            self.stream.write(json.dumps(event) + "\n")
+        elif not note or _NOTE_IS_A_PROBLEM.search(line):
+            # --quiet drops the solver's routine notes; one that reports a failure is still an error to show.
+            self.stream.write(line + "\n")
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+    def close_line(self) -> None:
+        with self.lock:
+            if self.pending:
+                line, self.pending = self.pending, ""
+                self._line(line)
+        self.stream.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.stream, name)
+
+
+@contextlib.contextmanager
+def _solver_notes(args: argparse.Namespace) -> Iterator[None]:
+    mode = "drop" if getattr(args, "quiet", False) else "json" if getattr(args, "progress", None) == "json" else None
+    if mode is None:
+        yield
+        return
+    original = sys.stderr
+    notes = _SolverNotes(original, mode)
+    sys.stderr = notes
+    try:
+        yield
+    finally:
+        notes.close_line()
+        sys.stderr = original
 
 
 # -- Inputs ---------------------------------------------------------------------------------
@@ -255,6 +386,7 @@ def _message(args: argparse.Namespace, text: str) -> None:
 def _motor(path: str) -> Any:
     from backend.client._inputs import Motor
 
+    _refuse_thermal_document(path)
     try:
         return Motor.load(path)
     except OSError as exc:
@@ -389,7 +521,7 @@ def _solve(args: argparse.Namespace) -> dict[str, Any]:
         mode = "text" if sys.stderr.isatty() and not args.quiet else "none"
     progress = _Progress(mode) if mode != "none" and args.server is None else None
     started = time.monotonic()
-    with _cancel_on_signals():
+    with _cancel_on_signals(), _solver_notes(args):
         result = solve(motor, server=args.server, timeout_s=args.timeout, fields=args.fields, on_progress=progress, **options)
     _message(args, f"coilem: solved in {time.monotonic() - started:.1f} s")
     return _document(
@@ -401,6 +533,7 @@ def _solve(args: argparse.Namespace) -> dict[str, Any]:
         effective=prepared.effective_settings(),
         warnings=prepared.warnings,
         metrics=result.metrics(),
+        terminals=result.terminals.to_dict(),
         request=result.request,
         result=result.data,
     )
@@ -458,6 +591,49 @@ def _is_result_file(path: str) -> bool:
     return loaded.get("schema") in (RESULT_FILE_SCHEMA, CLI_SOLVE_SCHEMA) or isinstance(loaded.get("summary"), Mapping)
 
 
+def _refuse_thermal_document(path: str) -> None:
+    from backend.client._thermal import thermal_document_kind
+
+    kind = thermal_document_kind(path)
+    if kind:
+        raise InputError(f"{path}: this file is a {kind}, not a design or a solved result", field="design",
+                         suggestion="Give the .coilem design file, or the result written by `coilem solve --out`.")
+
+
+def _thermal_curve(args: argparse.Namespace) -> dict[str, Any]:
+    from backend.client._solve import prepare
+    from backend.client._thermal import thermal_curve
+
+    _check_out(args.out)
+    _refuse_thermal_document(args.design)
+    if _is_result_file(args.design):
+        raise InputError(f"{args.design}: the torque curve starts from a design, not from a solved result", field="design",
+                         suggestion="Give the .coilem design file. The curve solves its own torque-speed maps.")
+    values = _thermal_values(args)
+    options = {"solve_params": _settings(args.settings), "setup": args.setup}
+    motor = _motor(args.design)
+    prepared = prepare(motor, **options)
+    _notes(args, prepared.setup)
+    mode = args.progress
+    if mode == "auto":
+        mode = "text" if sys.stderr.isatty() and not args.quiet else "none"
+    progress = _Progress(mode) if mode != "none" else None
+    started = time.monotonic()
+    with _cancel_on_signals(), _solver_notes(args):
+        curve = thermal_curve(
+            motor, cooling=args.cooling, ambient_C=args.ambient, insulation_class=args.insulation, inputs=values or None,
+            dc_bus_V=args.dc_bus, peak_current_A=args.peak_current, continuous_current_A=args.continuous_current,
+            max_speed_rpm=args.max_speed, cold_C=args.cold, hot_C=args.hot, magnet_C=args.magnet, control=args.control,
+            speeds=args.speeds, preset=args.preset, on_progress=progress, **options)
+    _message(args, f"coilem: torque curve in {time.monotonic() - started:.0f} s")
+    _message(args, f"coilem: thermal torque curve (experimental): {curve.summary_text()}")
+    data = dict(curve.data)
+    request = data.pop("request", None)
+    return _document("thermal-curve", True, design=_design(args, motor), setup=prepared.setup.to_dict(), effective=prepared.effective_settings(),
+                     warnings=prepared.warnings, metrics=curve.metrics(), limits=curve.limits, options=curve.options,
+                     rows=curve.rows(), thermal_inputs=curve.inputs, curve=data, request=request)
+
+
 def _thermal(args: argparse.Namespace) -> dict[str, Any]:
     from backend.client._inputs import ANALYSES
     from backend.client._results import Result
@@ -465,6 +641,7 @@ def _thermal(args: argparse.Namespace) -> dict[str, Any]:
     from backend.client._thermal import inputs_for_design, thermal
 
     _check_out(args.out)
+    _refuse_thermal_document(args.design)
     values = _thermal_values(args)
     content: dict[str, Any] = {}
     if _is_result_file(args.design):
@@ -490,7 +667,7 @@ def _thermal(args: argparse.Namespace) -> dict[str, Any]:
             mode = "text" if sys.stderr.isatty() and not args.quiet else "none"
         progress = _Progress(mode) if mode != "none" and args.server is None else None
         started = time.monotonic()
-        with _cancel_on_signals():
+        with _cancel_on_signals(), _solver_notes(args):
             result = solve(motor, server=args.server, timeout_s=args.timeout, on_progress=progress, **options)
         _message(args, f"coilem: solved in {time.monotonic() - started:.1f} s")
         content |= {
@@ -528,8 +705,13 @@ def _with_units(schema: Any) -> Any:
         properties = schema.get("properties")
         if isinstance(properties, dict):
             for name, definition in properties.items():
+                if not isinstance(definition, dict):
+                    continue
+                compound = next((unit for ending, unit in COMPOUND_UNIT_SUFFIXES.items() if name.endswith(ending)), None)
                 suffix = name.rsplit("_", 1)[-1] if "_" in name else ""
-                if suffix in UNIT_SUFFIXES and isinstance(definition, dict):
+                if compound is not None:
+                    definition.setdefault("x-unit", compound)
+                elif suffix in UNIT_SUFFIXES:
                     definition.setdefault("x-unit", UNIT_SUFFIXES[suffix])
         for value in schema.values():
             _with_units(value)
@@ -605,7 +787,7 @@ def _schema(args: argparse.Namespace) -> dict[str, Any]:
         documents=DOCUMENT_SCHEMAS,
         exit_codes={str(code): text for code, text in EXIT_CODES.items()},
         error_codes=ERROR_CODES,
-        units=UNIT_SUFFIXES,
+        units=UNIT_SUFFIXES | COMPOUND_UNIT_SUFFIXES,
     )
 
 
@@ -623,7 +805,15 @@ def _version(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
-HANDLERS = {"check": _check, "solve": _solve, "thermal": _thermal, "setups": _setups, "schema": _schema, "version": _version}
+HANDLERS = {
+    "check": _check,
+    "solve": _solve,
+    "thermal": _thermal,
+    "thermal-curve": _thermal_curve,
+    "setups": _setups,
+    "schema": _schema,
+    "version": _version,
+}
 
 
 def _exit_code(error: CoilemError) -> int:
@@ -671,7 +861,11 @@ def main(argv: Sequence[str]) -> int:
         if out not in (None, "-"):
             _message(args, f"coilem: wrote {out}")
         return EXIT_OK
-    print(f"coilem: {error['message']}", file=sys.stderr, flush=True)
+    if getattr(args, "progress", None) == "json":
+        print(json.dumps({"event": "error", "message": error["message"], "error_code": error.get("error_code"),
+                          "field": error.get("field")}), file=sys.stderr, flush=True)
+    else:
+        print(f"coilem: {error['message']}", file=sys.stderr, flush=True)
     target = out if error.get("error_code") != "OUTPUT_UNWRITABLE" else None
     try:
         _write(_document(command, False, error=error, exit_code=code), target, compact)

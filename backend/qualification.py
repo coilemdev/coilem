@@ -65,6 +65,8 @@ BUILD_NOT_PUBLICLY_QUALIFIED_REASON = (
 _QUALIFIED_STEEL = "M350-50A"
 _QUALIFIED_IPM = "flat_buried"
 _EXPERIMENTAL_IPM = "v_shape"
+# The six V-shape benchmark fixtures use V angles of 45, 60 and 75 degrees.
+_MEASURED_V_ANGLE_RANGE_DEG = (45.0, 75.0)
 
 
 def evidence_matches_runtime() -> bool:
@@ -175,6 +177,13 @@ def _caveats(config: MotorConfig) -> list[str]:
         solve_params.solve_quality == "quick" or solve_params.mesh_density == "coarse"
     ):
         caveats.append("The coarse Preview mesh was not qualified; the benchmark used the Standard plan's normal mesh.")
+    rotor = config.rotor
+    low, high = _MEASURED_V_ANGLE_RANGE_DEG
+    if config.topology == "IPM" and rotor.ipm_topology == _EXPERIMENTAL_IPM and not low <= rotor.v_angle_deg <= high:
+        caveats.append(
+            f"The benchmark's V-shape fixtures use V angles of {low:g}° to {high:g}°; "
+            f"a V angle of {rotor.v_angle_deg:g}° was not measured."
+        )
     return caveats
 
 

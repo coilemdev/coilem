@@ -35,7 +35,7 @@ export interface MagneticCircuitDesignField {
 // above this band as "saturating".
 export const SATURATION_THRESHOLD_T = 1.9;
 
-export const LESSON_TWO_SOLVE_POSITIONS = 48;
+export const LESSON_TWO_SOLVE_POSITIONS = 96;
 export const LESSON_TWO_SHAFT_RADIUS_MM = 9;
 
 // Same shared 2p/6s SPM baseline + the same design knobs as Lesson 1, so the
@@ -48,8 +48,8 @@ export const MAGNETIC_CIRCUIT_DEFAULT_DESIGN: MagneticCircuitDesignSettings = {
 
 export const MAGNETIC_CIRCUIT_DESIGN_FIELDS: MagneticCircuitDesignField[] = [
   { key: 'airgapMm', label: 'Airgap', unit: 'mm', min: 0.5, max: 2.5, step: 0.1 },
-  { key: 'magnetThicknessMm', label: 'Magnet Thickness', unit: 'mm', min: 2.5, max: 6, step: 0.1 },
-  { key: 'magnetArcPct', label: 'Magnet Arc', unit: '%', min: 55, max: 90, step: 1 },
+  { key: 'magnetThicknessMm', label: 'Magnet thickness', unit: 'mm', min: 2.5, max: 6, step: 0.1 },
+  { key: 'magnetArcPct', label: 'Magnet arc', unit: '%', min: 55, max: 90, step: 1 },
 ];
 
 export const MAGNETIC_CIRCUIT_PHASE_CURRENT = {
@@ -196,28 +196,28 @@ export const MAGNETIC_CIRCUIT_STEPS: MagneticCircuitStep[] = [
     overlay: 'flux-path',
     title: 'Trace the loop',
     instruction: 'Run the baseline solve and follow one closed flux loop through its four series reluctances.',
-    observe: 'Almost the entire MMF drop happens across the two tiny airgaps — not the iron.',
+    observe: 'Almost the entire MMF drop happens across the two tiny airgaps, not the iron.',
   },
   {
     id: 'budget-the-loop',
     overlay: 'budget',
     title: 'Budget the loop',
-    instruction: 'Hand-calc B_gap from the givens (calculator allowed) and enter your value. Then run the balanced solve and compare your prediction against the FEM frame.',
-    observe: 'A one-line circuit model lands within ~10–20% of the FEM frame — the miss is fringing, leakage, and slotting.',
+    instruction: 'Hand-calc B_gap from the givens (calculator allowed) and enter your value. Then run the balanced solve and compare your prediction against the FEA frame.',
+    observe: 'A one-line circuit model lands within ~10–20% of the FEA frame; the miss is fringing, leakage, and slotting.',
   },
   {
     id: 'shrink-the-airgap',
     overlay: 'airgap-flux',
     title: 'Shrink the airgap',
     instruction: 'Drag the Airgap slider down and re-solve. Watch the airgap-flux gauge climb.',
-    observe: 'Halving the airgap roughly doubles airgap flux — reluctance is proportional to gap length.',
+    observe: 'Halving the airgap roughly doubles airgap flux because reluctance is proportional to gap length.',
   },
   {
     id: 'saturate-the-iron',
     overlay: 'saturation',
     title: 'Saturate the iron',
     instruction: 'Increase magnet thickness and/or phase current and re-solve. Watch the teeth light up.',
-    observe: 'Iron is "free" reluctance only until it saturates — then it becomes the bottleneck and flux stops scaling.',
+    observe: 'Iron is "free" reluctance only until it saturates, when it becomes the bottleneck and flux stops scaling.',
   },
 ];
 
@@ -252,7 +252,7 @@ export const MAGNETIC_CIRCUIT_KNOWLEDGE_CHECK: KnowledgeCheckQuestion[] = [
       'The airgap gets smaller as the rotor turns',
     ],
     correctIndex: 1,
-    explanation: 'The three currents are timed to the rotor angle, so the stator field stays a quarter of a cycle ahead of the rotor and keeps pulling it the same way. With a fixed stator field, as in Lesson 6, the torque would fall to zero at alignment and reverse beyond it.',
+    explanation: 'The three currents are timed to the rotor angle, so the stator field stays a quarter of a cycle ahead of the rotor and keeps pulling it the same way. With a fixed stator field, as in Lesson 5, the torque would fall to zero at alignment and reverse beyond it.',
   },
   {
     id: 'torque-pulses',
@@ -265,6 +265,18 @@ export const MAGNETIC_CIRCUIT_KNOWLEDGE_CHECK: KnowledgeCheckQuestion[] = [
     ],
     correctIndex: 2,
     explanation: 'The pull on the magnets changes each time they pass a slot, so six slots give six pulses in one turn. The average of the curve is the useful torque.',
+  },
+  {
+    id: 'tooth-shoe-purpose',
+    prompt: 'Why do stator teeth flare into wider tooth shoes at the airgap bore?',
+    options: [
+      'To collect more magnet flux across the gap, hold the windings in the slots, and smooth the airgap field',
+      'To close the slots completely so copper wires cannot fit inside',
+      'To make the airgap wider so less flux reaches the rotor',
+      'Only for decoration in the 3D CAD view; they do not affect the magnetic field',
+    ],
+    correctIndex: 0,
+    explanation: 'Tooth shoes widen the iron face facing the rotor magnets (lowering effective airgap reluctance), retain the copper windings behind a semi-closed slot mouth, and smooth airgap permeance variations, trading off against tip saturation and slot-mouth leakage if made too close.',
   },
 ];
 

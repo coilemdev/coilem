@@ -1,5 +1,6 @@
 import { ringShape } from './ringShape';
 import { ReferenceMotor3D } from './ReferenceMotor3D';
+import { buildCadCallouts, updateCadCallouts, type CadCalloutNode, type CadCalloutSpec } from './cadCallouts3D';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as THREE from 'three';
@@ -11,6 +12,7 @@ import { deriveStatorSectionWidths } from './dimensionAnnotations';
 import { publicFlatIpmMagnetCenterRadiusMm } from './flatIpmBurialHealth';
 import { magnetPoleCoverage } from './magnetCoverage';
 import type { GeometryPreview, MotorConfig, PublicMotorComponentSelection, PublicWindingCoil } from './model';
+import type { MotorOperatingVisual } from './MotorCanvas';
 import { PUBLIC_MOTOR_COLORS, PUBLIC_PHASE_COLORS, renderTargetColor } from './motorPalette';
 import { STRIP_END, phaseCurrents, phaseDriveFrame, phaseStrips, rotorElectricalDeg, slotCurrents, toothPoles, type PhaseDrive, type WindingSide } from './phaseDrive';
 import { drawPhaseDriveWired } from './phaseDrivePanel';
@@ -46,6 +48,8 @@ interface PublicMotor3DProps {
    */
   controlsInDock?: boolean;
   dockSlot?: HTMLElement | null;
+  /** Optional operating-point visual cues (glowing copper/iron heat, 3D torque ring & stall shaft clamp). */
+  operatingVisual?: MotorOperatingVisual | null;
 }
 
 export interface Motor3DOverlays { slots: boolean; teeth: boolean; windings: boolean }
@@ -749,6 +753,7 @@ function ParametricMotor3D({
   previewRpm = 20,
   controlsInDock = false,
   dockSlot = null,
+  operatingVisual = null,
 }: PublicMotor3DProps) {
   // The named vehicle example supplies the mechanical arrangement; a large
   // rotor bore alone does not imply either a large shaft or a crank mounting.
@@ -791,8 +796,8 @@ function ParametricMotor3D({
     ? Number((insulatedDiameterMm(wireRecord.strand_diameter_mm) * Math.sqrt(wireRecord.strands_in_hand)).toFixed(3))
     : null;
   // What the scene shows now. It is built once per design, so the toggles reach it through this.
-  const displayRef = useRef({ plainWinding, showToothPoles, showPhases, overlays, rotorAngleDeg, phaseDrive, windingLayout, windingCoils, turnDiameter, strandsInHand, previewRpm });
-  displayRef.current = { plainWinding, showToothPoles, showPhases, overlays, rotorAngleDeg, phaseDrive, windingLayout, windingCoils, turnDiameter, strandsInHand, previewRpm };
+  const displayRef = useRef({ plainWinding, showToothPoles, showPhases, overlays, rotorAngleDeg, phaseDrive, windingLayout, windingCoils, turnDiameter, strandsInHand, previewRpm, operatingVisual });
+  displayRef.current = { plainWinding, showToothPoles, showPhases, overlays, rotorAngleDeg, phaseDrive, windingLayout, windingCoils, turnDiameter, strandsInHand, previewRpm, operatingVisual };
   // The Phases waveforms are drawn on a flat canvas: under the 3D one while the
   // drive leads are on the far side of the motor, so the wires pass behind it, and
   // over it once the view is turned to the back and the leads are in sight.
@@ -801,6 +806,7 @@ function ParametricMotor3D({
   const applyDisplayRef = useRef<(() => void) | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const calloutSvgRef = useRef<SVGSVGElement>(null);
   const rotorRef = useRef<THREE.Group | null>(null);
   const bearingRigsRef = useRef<BearingAnimationRig[]>([]);
   const resetCameraRef = useRef<(() => void) | null>(null);
@@ -1130,14 +1136,14 @@ function ParametricMotor3D({
         roughness: 0.52,
         envMapIntensity: 0.5,
       }),
-      // Black anodized aluminium on the outrunner's open, raised end bell.
+      // Machined metallic aluminium on the outrunner's open, raised end bell.
       rotorBell: new THREE.MeshPhysicalMaterial({
-        color: 0x171a1f,
-        metalness: 0.78,
-        roughness: 0.38,
-        clearcoat: 0.16,
-        clearcoatRoughness: 0.4,
-        envMapIntensity: 0.65,
+        color: 0x9aa3b0,
+        metalness: 0.88,
+        roughness: 0.34,
+        clearcoat: 0.1,
+        clearcoatRoughness: 0.35,
+        envMapIntensity: 0.72,
       }),
       bearingRace: new THREE.MeshPhysicalMaterial({
         color: 0xbfc7d2,
@@ -1934,65 +1940,175 @@ function ParametricMotor3D({
     makeSelectable(airgap, { id: '3d-airgap', kind: 'airgap', label: 'Air gap', role: 'Magnetic clearance region' });
     addEdges(airgap, 0x5ee7f7);
     scene.add(airgap);
+
+    // Optional tutorial operating-point 3D visual (curved torque push ring + stall hold jaws on the front shaft).
+    const operatingGroup = new THREE.Group();
+    operatingGroup.visible = false;
+    const opZ = stackDepth / 2 + shaftFrontOverhang * 0.86;
+    const torqueRingR = Math.max(shaftRadius * 1.85, Math.min(rotorRadius * 0.56, shaftRadius * 2.25));
+    const torqueTubeR = Math.max(0.7, outerRadius * 0.015);
+    const opArcSpan = Math.PI * 0.56;
+    const torqueArcMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.55,
+      roughness: 0.25,
+      metalness: 0.15,
+    });
+    const torqueArcGeo = extrude(
+      sectorShape(torqueRingR - torqueTubeR, torqueRingR + torqueTubeR, opArcSpan / 2),
+      torqueTubeR * 1.9,
+      torqueTubeR * 0.25,
+    );
+    const torqueConeGeo = new THREE.ConeGeometry(torqueTubeR * 2.6, torqueTubeR * 6.2, 16);
+    geometries.push(torqueArcGeo, torqueConeGeo);
+    for (const startRad of [Math.PI * 0.22, Math.PI * 1.22]) {
+      // Clockwise when viewed from +Z: startRad -> startRad - opArcSpan (sectorShape is centered on 0).
+      const arcCenter = startRad - opArcSpan / 2;
+      const arcMesh = new THREE.Mesh(torqueArcGeo, torqueArcMaterial);
+      arcMesh.position.z = opZ;
+      arcMesh.rotation.z = arcCenter;
+      arcMesh.raycast = () => {};
+      operatingGroup.add(arcMesh);
+
+      const tipAngle = startRad - opArcSpan;
+      const cone = new THREE.Mesh(torqueConeGeo, torqueArcMaterial);
+      cone.position.set(Math.cos(tipAngle) * torqueRingR, Math.sin(tipAngle) * torqueRingR, opZ);
+      // Cone points along +Y locally; clockwise tangent at angle θ is (sin θ, -cos θ), i.e., rotation.z = θ - π.
+      cone.rotation.z = tipAngle - Math.PI;
+      cone.raycast = () => {};
+      operatingGroup.add(cone);
+    }
+    const clampGroup = new THREE.Group();
+    const clampMaterial = new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 0.55,
+      roughness: 0.28,
+      metalness: 0.2,
+    });
+    const clampR = Math.max(shaftRadius * 1.14, shaftRadius + torqueTubeR * 1.2);
+    const clampArcGeo = extrude(
+      sectorShape(clampR - torqueTubeR * 0.75, clampR + torqueTubeR * 0.75, Math.PI * 0.2),
+      torqueTubeR * 1.9,
+      torqueTubeR * 0.2,
+    );
+    const clampLugGeo = new THREE.BoxGeometry(torqueTubeR * 3.6, torqueTubeR * 1.6, torqueTubeR * 1.6);
+    geometries.push(clampArcGeo, clampLugGeo);
+    for (const centerRad of [0, Math.PI]) {
+      const jaw = new THREE.Mesh(clampArcGeo, clampMaterial);
+      jaw.position.z = opZ;
+      jaw.rotation.z = centerRad;
+      jaw.raycast = () => {};
+      clampGroup.add(jaw);
+
+      const lug = new THREE.Mesh(clampLugGeo, clampMaterial);
+      lug.position.set(Math.cos(centerRad) * (clampR + torqueTubeR * 2.4), Math.sin(centerRad) * (clampR + torqueTubeR * 2.4), opZ);
+      lug.rotation.z = centerRad;
+      lug.raycast = () => {};
+      clampGroup.add(lug);
+    }
+    operatingGroup.add(clampGroup);
+    scene.add(operatingGroup);
+
     scene.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       object.castShadow = true;
       object.receiveShadow = true;
     });
 
-    // Floating part labels, revealed by the explode. Each chip is parented to
-    // the scene and tracks its part's z every frame rather than being parented
-    // to the part itself: the rotor, magnet and shaft groups spin with
-    // rotorAngleDeg, and a parented chip would orbit the axis with them.
-    const partChips: Array<{ sprite: THREE.Sprite; anchor: THREE.Vector3; follows: THREE.Object3D }> = [];
     const chipTextures: THREE.CanvasTexture[] = [];
-    // Sized off the distance the chips are actually READ from, so every machine
-    // gets the same apparent chip size. Scaling off a model dimension instead
-    // shrinks the chips to an unreadable smudge on a long machine, because the
-    // exploded dolly grows faster than the radius does.
-    const chipScale = Math.max(8, explodedFitDistance * 0.047);
-    const addPartChip = (text: string, follows: THREE.Object3D, anchor: THREE.Vector3) => {
-      const { sprite, texture } = makeChipSprite(text);
-      if (texture) chipTextures.push(texture);
-      sprite.scale.set(chipScale * (sprite.userData.aspect as number) * 0.32, chipScale * 0.32, 1);
-      sprite.position.copy(anchor);
-      sprite.visible = false;
-      // Chips are annotation, not geometry — they must never win a pick.
-      sprite.raycast = () => {};
-      scene.add(sprite);
-      partChips.push({ sprite, anchor, follows });
-    };
 
-    // Anchors sit outside their part's silhouette and alternate above/below the
-    // axis in chip-position order — not station order, which is not the same
-    // thing once the housing anchors add their own offset. Anchoring the
-    // bearing chip on the inboard face instead drops it between the yoke and
-    // the teeth, which is how the dev viewer ends up captioning the stator body
-    // "Bearing". Each housing chip therefore rides its own end's outboard face.
-    // Chips hold a constant apparent size, so on a very long stack the lanes
-    // have to widen with them or the row's chips overlap even though the parts
-    // are well separated. The max() is inert until the stack passes ~2× the OD.
-    const chipLane = Math.max(outerRadius, chipScale);
+    // Sleek Retina vector CAD callouts for the exploded view (replaces bulky
+    // 3D sprite pills with crisp hairline leader lines & zero-overlap rails).
+    let currentExplodeEased = 0;
+    const bearingOuterR = outerRotor ? hubBearingOuterRadius : capBoreRadius;
+    const endcapOuterR = fittedEndcaps ? fittedCapRadius : outerRadius;
+    const statorOuterR = outerRotor ? statorInnerRadius : outerRadius;
+    const airgapOuterR = outerRotor ? magnetSeatRadius : statorInnerRadius;
+    const rearBearingLocalZ = -(outerRotor ? stackDepth / 2 - bearingWidth * 0.7 : rearCapCenterZ);
+    const driveBearingLocalZ = outerRotor ? stackDepth / 2 - bearingWidth * 0.7 : driveCapCenterZ;
+    const magnetBaseOuterR = config.topology === 'SPM'
+      ? (outerRotor ? magnetSeatRadius : rotorRadius + config.rotor.magnet_thickness_mm)
+      : rotorRadius * 0.92;
+    const magnetRadialSpread = config.topology === 'SPM'
+      ? (outerRotor ? -0.1 : 0.14) * rotorRadius
+      : 0.16 * rotorRadius;
+    const windingBaseOuterR = outerRotor ? statorInnerRadius : yokeInnerRadius;
+    const shaftAnchorR = hondaIma
+      ? Math.min(((config.rotor.ID_mm ?? 0) / 2) * 0.98, outerRadius * 0.85)
+      : shaftRadius;
+
+    // Declare parts in strict rear (-Z) to front (+Z) order so lanes strictly
+    // alternate top / bottom with zero crossed leader lines on any motor layout.
+    type MotorCalloutEntry = {
+      text: string;
+      tone: 'amber' | 'cyan';
+      follows: THREE.Object3D;
+      baseZ: number;
+      getRadius: () => number;
+    };
+    const rawCalloutEntries: MotorCalloutEntry[] = [];
     if (!hondaIma) {
-      addPartChip(outerRotor ? 'Stator mount' : 'End cap', rearEndcapGroup, new THREE.Vector3(0, chipLane * 1.3, -rearCapCenterZ));
-      addPartChip('Bearing', rearBearingGroup, new THREE.Vector3(0, -chipLane * 1.22, -(outerRotor ? defaultCapCenterZ : rearCapCenterZ)));
+      rawCalloutEntries.push(
+        { text: outerRotor ? 'Stator mount' : 'End cap', tone: 'cyan', follows: rearEndcapGroup, baseZ: -rearCapCenterZ, getRadius: () => endcapOuterR },
+        { text: 'Bearing', tone: 'cyan', follows: rearBearingGroup, baseZ: rearBearingLocalZ, getRadius: () => bearingOuterR },
+      );
     }
-    // Yoke and teeth explode as one part now, so they take one chip between
-    // them — two labels on a single station would just stack on each other.
-    addPartChip('Stator', statorGroup, new THREE.Vector3(0, chipLane * 1.14, 0));
-    addPartChip('Windings', windingsGroup, new THREE.Vector3(0, chipLane * 0.98, 0));
+    rawCalloutEntries.push({ text: 'Stator', tone: 'amber', follows: statorGroup, baseZ: 0, getRadius: () => statorOuterR });
     if (harnessGroup) {
-      addPartChip('Phase links', harnessGroup, new THREE.Vector3(0, -chipLane * 0.5, 0));
+      const harnessLocalZ = -(stackDepth / 2 + (concentratedCoil?.axialOverhang ?? stackDepth * 0.14) * 1.12);
+      const harnessRadius = outerRotor ? yokeOuterRadius : (yokeInnerRadius + outerRadius) * 0.52;
+      rawCalloutEntries.push({ text: 'Phase links', tone: 'amber', follows: harnessGroup, baseZ: harnessLocalZ, getRadius: () => harnessRadius });
     }
-    addPartChip('Air gap', airgap, new THREE.Vector3(0, -chipLane * 0.9, 0));
-    addPartChip('Magnets', magnetsGroup, new THREE.Vector3(0, Math.max(rotorRadius * 1.5, chipLane * 0.82), 0));
-    addPartChip(outerRotor ? 'Rotor can' : 'Rotor core', rotorCoreGroup, new THREE.Vector3(0, -Math.max(rotorRadius * 1.28, chipLane * 0.7), 0));
-    if (outerRotor) addPartChip('Rotor bell', rotorBellGroup, new THREE.Vector3(0, chipLane * 1.2, bellOuterFaceZ));
-    addPartChip(hondaIma ? 'Mounting hub' : 'Shaft', shaftGroup, new THREE.Vector3(0, shaftRadius + chipLane * 0.22, 0));
+    rawCalloutEntries.push(
+      {
+        text: 'Windings',
+        tone: 'amber',
+        follows: windingsGroup,
+        baseZ: 0,
+        getRadius: () => (!concentratedCoil && slotBlocks.length > 0 && !slotBlocks[0].visible
+          ? windingBaseOuterR
+          : windingBaseOuterR + outerRadius * 0.14 * currentExplodeEased),
+      },
+      { text: 'Air gap', tone: 'cyan', follows: airgap, baseZ: 0, getRadius: () => airgapOuterR },
+      {
+        text: 'Magnets',
+        tone: 'amber',
+        follows: magnetsGroup,
+        baseZ: 0,
+        getRadius: () => Math.max(shaftRadius, magnetBaseOuterR + magnetRadialSpread * currentExplodeEased),
+      },
+      { text: outerRotor ? 'Rotor can' : 'Rotor core', tone: 'amber', follows: rotorCoreGroup, baseZ: 0, getRadius: () => rotorRadius },
+    );
+    if (outerRotor) {
+      rawCalloutEntries.push({ text: 'Rotor bell', tone: 'cyan', follows: rotorBellGroup, baseZ: bellOuterFaceZ, getRadius: () => rotorRadius });
+    }
+    rawCalloutEntries.push({ text: hondaIma ? 'Mounting hub' : 'Shaft', tone: 'cyan', follows: shaftGroup, baseZ: 0, getRadius: () => shaftAnchorR });
     if (!hondaIma) {
-      addPartChip('Bearing', driveBearingGroup, new THREE.Vector3(0, -chipLane * 1.22, driveCapCenterZ));
-      if (!outerRotor) addPartChip('End cap', driveEndcapGroup, new THREE.Vector3(0, chipLane * 1.3, driveCapCenterZ));
+      rawCalloutEntries.push({ text: 'Bearing', tone: 'cyan', follows: driveBearingGroup, baseZ: driveBearingLocalZ, getRadius: () => bearingOuterR });
+      if (!outerRotor) {
+        rawCalloutEntries.push({ text: 'End cap', tone: 'cyan', follows: driveEndcapGroup, baseZ: driveCapCenterZ, getRadius: () => endcapOuterR });
+      }
     }
+
+    const cadCalloutSpecs: CadCalloutSpec[] = rawCalloutEntries.map((entry, idx) => {
+      const lane: 'top' | 'bottom' = idx % 2 === 0 ? 'top' : 'bottom';
+      const ySign = lane === 'top' ? 1 : -1;
+      return {
+        text: entry.text,
+        lane,
+        tone: entry.tone,
+        getAnchor: (out) => {
+          if (!isVisibleThrough(entry.follows)) return false;
+          out.set(0, ySign * entry.getRadius(), entry.baseZ + entry.follows.position.z);
+          return true;
+        },
+      };
+    });
+    const cadCalloutNodes: CadCalloutNode[] = calloutSvgRef.current
+      ? buildCadCallouts(calloutSvgRef.current, cadCalloutSpecs)
+      : [];
 
     // Slot, tooth and coil-side chips on the stack's end face, for the Overlay toggles.
     const overlayLabels: Array<{ sprite: THREE.Sprite; kind: keyof Motor3DOverlays }> = [];
@@ -2128,11 +2244,21 @@ function ParametricMotor3D({
       const currents = (shown.showPhases || shown.showToothPoles) && drive
         ? phaseCurrents(drive, rotorElectricalDeg(shown.rotorAngleDeg, drive.poleCount))
         : null;
-      phaseTints.forEach((tints, index) => {
+      const opVisual = shown.operatingVisual;
+      const copperGlow = opVisual ? Math.min(1, Math.max(0, opVisual.copperGlow)) : 0;
+      const ironGlow = opVisual ? Math.min(1, Math.max(0, opVisual.ironGlow)) : 0;
+      phaseTints.forEach((tints) => {
         // The coils hold a steady colour under Phases, as in 2D: phase colours, or copper with Coil colors off.
         const strength = 1;
         tints.forEach(({ material, base }) => {
           material.color.copy(shown.plainWinding ? plainCoil : base).multiplyScalar(strength);
+          if (copperGlow > 0.02) {
+            material.emissive.setHex(0xf97316);
+            material.emissiveIntensity = 0.16 + copperGlow * 0.62;
+          } else {
+            material.emissive.setHex(0x000000);
+            material.emissiveIntensity = 0;
+          }
         });
       });
       const poles = shown.showToothPoles && currents && shown.windingLayout?.length
@@ -2142,7 +2268,23 @@ function ParametricMotor3D({
         const strength = poles?.[tooth] ?? 0;
         material.color.copy(toothBase);
         if (Math.abs(strength) > 0.06) material.color.lerp(strength > 0 ? northPole : southPole, 0.25 + 0.6 * Math.abs(strength));
+        if (ironGlow > 0.02) {
+          material.emissive.setHex(0x38bdf8);
+          material.emissiveIntensity = 0.08 + ironGlow * 0.34;
+        } else {
+          material.emissive.setHex(0x000000);
+          material.emissiveIntensity = 0;
+        }
       });
+      if (opVisual) {
+        const stalled = opVisual.speedRpm <= 0.5;
+        operatingGroup.visible = true;
+        clampGroup.visible = stalled;
+        torqueArcMaterial.color.setHex(stalled ? 0xfbbf24 : 0x34d399);
+        torqueArcMaterial.emissive.setHex(stalled ? 0xf59e0b : 0x10b981);
+      } else {
+        operatingGroup.visible = false;
+      }
     };
     applyDisplayRef.current = applyDisplay;
     applyDisplay();
@@ -2250,10 +2392,10 @@ function ParametricMotor3D({
     applyPartVisibility(hiddenPartsRef.current);
 
     let fullExplosionAutoFitApplied = false;
-    let explodedChipFitScale = 1;
     const applyExplosion = (amount: number) => {
       const normalized = THREE.MathUtils.clamp(amount, 0, 1);
       const eased = normalized * normalized * (3 - 2 * normalized);
+      currentExplodeEased = eased;
       // At 70% the smoothstep easing is only ~78% complete. A 0.72-stack
       // station therefore left the nearly full-depth air-gap sleeve intersecting
       // the magnets until the slider was close to 100%. This larger base step
@@ -2297,14 +2439,6 @@ function ParametricMotor3D({
         1,
         THREE.MathUtils.smoothstep(normalized, 0.05, 0.4),
       );
-      const chipOpacity = THREE.MathUtils.smoothstep(normalized, 0.22, 0.6);
-      partChips.forEach(({ sprite, anchor, follows }) => {
-        sprite.position.set(anchor.x, anchor.y, anchor.z + follows.position.z);
-        // A chip goes with its part: labelling something the user just hid
-        // would leave a caption pointing at empty space.
-        sprite.visible = chipOpacity > 0.02 && follows.visible;
-        sprite.material.opacity = chipOpacity;
-      });
       // The number chips belong to the assembled stator: they go while it is hidden or taken apart.
       overlayLabels.forEach(({ sprite, kind }) => {
         sprite.visible = displayRef.current.overlays[kind] && normalized < 0.05 && statorGroup.visible;
@@ -2361,9 +2495,6 @@ function ParametricMotor3D({
             }
           }
           controls.maxDistance = Math.max(controls.maxDistance, fitDistance * 1.1);
-          const chipFitScale = fitDistance / explodedFitDistance;
-          partChips.forEach(({ sprite }) => sprite.scale.multiplyScalar(chipFitScale / explodedChipFitScale));
-          explodedChipFitScale = chipFitScale;
         }
         if (cameraOffset.length() < fitDistance) {
           camera.position.copy(controls.target).add(cameraOffset.setLength(fitDistance));
@@ -2422,6 +2553,7 @@ function ParametricMotor3D({
     resizeObserver.observe(host);
     resize();
 
+    const inWorkspaceViewport = host.closest('.public-motor-viewport') !== null;
     const render = () => {
       animationFrame = renderContinuously ? window.requestAnimationFrame(render) : 0;
       displayedExplosion = THREE.MathUtils.lerp(
@@ -2448,6 +2580,20 @@ function ParametricMotor3D({
       const driveLayout = phaseDrivePanel();
       renderer.render(scene, camera);
       drawPhaseDriveOverlay(driveLayout);
+      updateCadCallouts(
+        calloutSvgRef.current,
+        host,
+        camera,
+        controls.target,
+        cadCalloutNodes,
+        intro === null ? displayedExplosion : 0,
+        {
+          fadeStart: 0.22,
+          fadeEnd: 0.6,
+          topClearance: inWorkspaceViewport ? 56 : 52,
+          bottomClearance: 32,
+        },
+      );
     };
     const requestRender = () => {
       if (!animationFrame) animationFrame = window.requestAnimationFrame(render);
@@ -2489,13 +2635,17 @@ function ParametricMotor3D({
       Object.values(materials).forEach((material) => material.dispose());
       environmentTarget.dispose();
       renderer.dispose();
+      if (calloutSvgRef.current) {
+        calloutSvgRef.current.replaceChildren();
+        calloutSvgRef.current.style.opacity = '0';
+      }
     };
   }, [config, hondaIma]);
 
   useEffect(() => {
     applyDisplayRef.current?.();
     requestRenderRef.current?.();
-  }, [plainWinding, showToothPoles, showPhases, overlays, phaseDrive, rotorAngleDeg, windingLayout, windingCoils, turnDiameter, strandsInHand, previewRpm]);
+  }, [plainWinding, showToothPoles, showPhases, overlays, phaseDrive, rotorAngleDeg, windingLayout, windingCoils, turnDiameter, strandsInHand, previewRpm, operatingVisual]);
 
   useEffect(() => {
     if (!rotorRef.current) return;
@@ -2525,6 +2675,7 @@ function ParametricMotor3D({
       <canvas className="public-3d-drive is-under" ref={driveUnderRef} aria-hidden="true" />
       <canvas ref={canvasRef} />
       <canvas className="public-3d-drive is-over" ref={driveOverRef} aria-hidden="true" />
+      <svg className="cad-callouts" ref={calloutSvgRef} aria-hidden="true" />
       {introProgress === null && !controlsInDock && (
         <div className="public-3d-part-toggles" role="group" aria-label="Show or hide motor parts">
           {availableParts.map(({ id, label }) => {
@@ -2583,12 +2734,14 @@ function ParametricMotor3D({
               // Opens above the dock, lined up with its button, as More does on the Mesh tab.
               onToggle={(event) => {
                 const menu = event.currentTarget;
-                const dock = menu.closest('.viewport-bottom-bar');
+                const dock = menu.closest('.viewport-bottom-bar, .lesson-lab-dock');
                 const panel = menu.querySelector<HTMLElement>('.public-field-layer-controls');
                 // The list is placed against whatever positions it, so it is measured from there: clear of the whole dock, tab row included.
                 const anchor = panel?.offsetParent?.getBoundingClientRect();
                 if (dock && panel && anchor) {
-                  panel.style.left = `${menu.getBoundingClientRect().left - anchor.left}px`;
+                  const desiredLeft = menu.getBoundingClientRect().left - anchor.left;
+                  const maxLeft = Math.max(8, anchor.width - panel.offsetWidth - 8);
+                  panel.style.left = `${Math.min(maxLeft, Math.max(8, desiredLeft))}px`;
                   panel.style.bottom = `${anchor.bottom - dock.getBoundingClientRect().top + 6}px`;
                 }
               }}

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend import iron_loss
 from backend.flux_linkage_map import (
     MapStore,
     map_agreement_pct,
@@ -186,8 +187,8 @@ def test_scope_key_tracks_physics_and_loss_coefficients(monkeypatch):
     hashes["backend/geometry.py"] = "changed"
     assert map_scope_key(config) != original
     hashes["backend/geometry.py"] = "first"
-    grade = maps.LOSS_GRADES[config.materials.stator_steel]
-    monkeypatch.setitem(maps.LOSS_GRADES, config.materials.stator_steel,
+    grade = iron_loss.LOSS_GRADES[config.materials.stator_steel]
+    monkeypatch.setitem(iron_loss.LOSS_GRADES, config.materials.stator_steel,
                         replace(grade, coefficients=replace(grade.coefficients, kh=grade.coefficients.kh * 1.1)))
     assert map_scope_key(config) != original
 
@@ -251,7 +252,7 @@ def test_imported_steel_is_embedded_in_scope_and_has_no_external_loss_coefficien
     raw["materials"].update(stator_steel=steel.id, custom_steels={steel.id: steel.model_dump(mode="json")})
     config = MotorConfig.model_validate(raw)
     assert map_computation_identity(config)["iron_loss"] is None
-    assert "No cited loss data" in iron_loss_unavailable_reason(config, [])
+    assert "No loss data" in iron_loss_unavailable_reason(config, [])
     assert config.model_dump(mode="json")["materials"]["custom_steels"][steel.id] == steel.model_dump(mode="json")
     with pytest.raises(ValidationError, match="Extra inputs"):
         CustomSteel.model_validate(steel.model_dump() | {"loss_coefficients": {"kh": 1}})

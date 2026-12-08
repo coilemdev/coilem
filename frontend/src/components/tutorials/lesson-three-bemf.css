@@ -1,23 +1,10 @@
-/* Tier 1 - Lesson 10: BEMF and voltage headroom.
-   Analytic motor action widgets layered on the shared learning lesson shell. */
+/* Lesson 9 — BEMF & Voltage Headroom.
+   Real 2p/6s SPM motor in the center (2D + 3D + unified motor console dock),
+   guided Faraday/speed-limit/recovery controls on the left, live BEMF charts
+   and voltage headroom budget in the right Inspect rail.
+   Also preserves .bemf-motor-action styles shared with Lesson 10/11's BEMFActionMotor. */
 
-.bemf-hero-panel {
-  width: min(100%, 1040px);
-  min-height: 390px;
-  display: grid;
-  grid-template-columns: minmax(260px, 330px) minmax(420px, 1fr);
-  grid-template-rows: minmax(290px, 1fr) auto;
-  gap: 14px;
-  align-items: stretch;
-}
-
-.bemf-motor-action {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: rgba(11, 11, 15, 0.84);
-  box-shadow: var(--shadow-sm);
-}
-
+/* ── Shared BEMFActionMotor (imported by LessonElevenMotorConstants.tsx) ── */
 .bemf-motor-action {
   min-width: 0;
   margin: 0;
@@ -25,6 +12,10 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   place-items: center;
   padding: 14px 14px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: rgba(11, 11, 15, 0.84);
+  box-shadow: var(--shadow-sm);
 }
 
 .bemf-motor-svg {
@@ -131,285 +122,860 @@
   font-family: var(--font-mono);
 }
 
-.bemf-waveform-svg {
-  width: 100%;
-  height: 100%;
-  min-height: 230px;
-  display: block;
+/* ── Shared chart, readout & checklist utilities (reused by Lessons 10–21) ── */
+.bemf-hero-panel {
+  width: min(100%, 1040px);
+  min-height: 390px;
+  display: grid;
+  grid-template-columns: minmax(260px, 330px) minmax(420px, 1fr);
+  grid-template-rows: minmax(290px, 1fr) auto;
+  gap: 14px;
+  align-items: center;
 }
 
 .bemf-wave-grid {
   stroke: rgba(148, 163, 184, 0.28);
   stroke-width: 1;
 }
-
-.bemf-wave-grid.is-muted {
-  stroke: rgba(148, 163, 184, 0.12);
-}
-
-.bemf-wave-limit {
-  stroke: #22d3ee;
-  stroke-width: 2;
-}
-
-.bemf-wave-reserve {
-  stroke: #fbbf24;
-  stroke-width: 2;
-  stroke-dasharray: 7 6;
-}
-
-.bemf-wave-phase {
-  stroke-width: 3.5;
-  stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-}
-
-.bemf-wave-marker-line {
-  stroke: rgba(248, 250, 252, 0.75);
-  stroke-width: 1.5;
-  stroke-dasharray: 5 5;
-}
-
-.bemf-wave-marker {
-  stroke: #0b0b0f;
-  stroke-width: 2;
-}
-
-.bemf-wave-label {
-  fill: #67e8f9;
-  font: 800 12px var(--font-ui);
-}
-
-.bemf-wave-label.is-reserve {
-  fill: #fbbf24;
-}
-
-.bemf-wave-label.is-live {
-  fill: #f8fafc;
-}
-
-.bemf-wave-axis {
-  fill: var(--text-muted);
-  font: 800 10px var(--font-mono);
-}
-
-.bemf-wave-legend text {
-  fill: var(--text-secondary);
-  font: 800 11px var(--font-ui);
-}
+.bemf-wave-grid.is-muted { stroke: rgba(148, 163, 184, 0.12); }
+.bemf-wave-limit { stroke: #22d3ee; stroke-width: 2; }
+.bemf-wave-reserve { stroke: #fbbf24; stroke-width: 2; stroke-dasharray: 7 6; }
+.bemf-wave-phase { stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.bemf-wave-marker-line { stroke: rgba(248, 250, 252, 0.75); stroke-width: 1.5; stroke-dasharray: 5 5; }
+.bemf-wave-marker { stroke: #0b0b0f; stroke-width: 2; }
+.bemf-wave-label { fill: #67e8f9; font: 800 12px var(--font-ui); }
+.bemf-wave-label.is-reserve { fill: #fbbf24; }
+.bemf-wave-label.is-live { fill: #f8fafc; }
+.bemf-wave-axis { fill: var(--text-muted); font: 800 10px var(--font-mono); }
+.bemf-wave-legend text { fill: var(--text-secondary); font: 800 11px var(--font-ui); }
 
 .bemf-chart {
-  width: 100%;
-  height: 210px;
+  width: min(100%, 680px);
+  height: auto;
+  max-height: 100%;
   display: block;
-  margin-top: 8px;
 }
+.bemf-chart-grid { stroke: rgba(148, 163, 184, 0.28); stroke-width: 1; }
+.bemf-chart-grid.is-muted { stroke: rgba(148, 163, 184, 0.12); }
+.bemf-chart-danger { fill: rgba(248, 113, 113, 0.08); }
+.bemf-chart-line { fill: none; stroke: #f59e0b; stroke-width: 4; stroke-linecap: round; }
+.bemf-chart-voltage { stroke: #22d3ee; stroke-width: 2.5; }
+.bemf-chart-reserve { stroke: #fbbf24; stroke-width: 2; stroke-dasharray: 7 6; }
+.bemf-chart-marker-line { stroke: #e2e8f0; stroke-width: 1.5; stroke-dasharray: 5 5; opacity: 0.68; }
+.bemf-chart-marker { fill: #f8fafc; stroke: #f59e0b; stroke-width: 3; }
+.bemf-chart-label { fill: #67e8f9; font: 800 12px var(--font-ui); }
+.bemf-chart-label.is-reserve { fill: #fbbf24; }
+.bemf-chart-label.is-live { fill: #f8fafc; }
+.bemf-chart-axis { fill: var(--text-muted); font: 800 10px var(--font-mono); }
 
-.bemf-chart-grid {
-  stroke: rgba(148, 163, 184, 0.28);
-  stroke-width: 1;
-}
-
-.bemf-chart-grid.is-muted {
-  stroke: rgba(148, 163, 184, 0.12);
-}
-
-.bemf-chart-danger {
-  fill: rgba(248, 113, 113, 0.08);
-}
-
-.bemf-chart-line {
-  fill: none;
-  stroke: #f59e0b;
-  stroke-width: 4;
-  stroke-linecap: round;
-}
-
-.bemf-chart-voltage {
-  stroke: #22d3ee;
-  stroke-width: 2.5;
-}
-
-.bemf-chart-reserve {
-  stroke: #fbbf24;
-  stroke-width: 2;
-  stroke-dasharray: 7 6;
-}
-
-.bemf-chart-marker-line {
-  stroke: #e2e8f0;
-  stroke-width: 1.5;
-  stroke-dasharray: 5 5;
-  opacity: 0.68;
-}
-
-.bemf-chart-marker {
-  fill: #f8fafc;
-  stroke: #f59e0b;
-  stroke-width: 3;
-}
-
-.bemf-chart-label {
-  fill: #67e8f9;
-  font: 800 12px var(--font-ui);
-}
-
-.bemf-chart-label.is-reserve {
-  fill: #fbbf24;
-}
-
-.bemf-chart-label.is-live {
-  fill: #f8fafc;
-}
-
-.bemf-chart-axis {
-  fill: var(--text-muted);
-  font: 800 10px var(--font-mono);
-}
-
-.bemf-checklist p {
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.bemf-phase-values {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.back-emf-lab .back-emf-readout { margin: 0; }
+.back-emf-lab .back-emf-readout > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
-  margin: 12px 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+  min-width: 0;
 }
-
-.bemf-checklist .is-complete {
-  color: var(--bemf-ok);
+.back-emf-lab .back-emf-readout > div:first-child { padding-top: 0; border-top: 0; }
+.back-emf-lab .back-emf-readout > div:last-child { padding-bottom: 0; }
+.back-emf-lab .back-emf-readout dt {
+  color: var(--text-secondary);
+  font: 500 12px var(--font-ui);
+  min-width: 0;
 }
-
-.bemf-phase-values div {
-  display: grid;
-  gap: 4px;
-  padding: 8px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  font-size: 12px;
+.back-emf-lab .back-emf-readout dt.is-reserve { color: #fbbf24; }
+.back-emf-lab .back-emf-readout dt.is-limit { color: #67e8f9; }
+.back-emf-lab .back-emf-readout dd {
+  margin: 0;
+  color: var(--text-primary);
+  font: 600 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
 }
+.back-emf-lab .back-emf-readout dd.is-ok { color: var(--bemf-ok); }
+.back-emf-lab .back-emf-readout dd.is-warning { color: var(--bemf-warn); }
+.back-emf-lab .back-emf-readout dd.is-danger { color: var(--bemf-danger); }
 
-.bemf-phase-values output { color: var(--text-primary); font-family: var(--font-mono); }
-.bemf-phase-values span { font-weight: 800; }
-
-.bemf-checklist > div {
+.back-emf-lab .bemf-checklist > div {
   display: grid;
   grid-template-columns: auto 1fr auto;
   gap: 8px;
   align-items: center;
-  padding: 12px 0;
+  padding: 7px 0;
   border-bottom: 1px solid var(--border-default);
+  font: 500 12px var(--font-ui);
+}
+.back-emf-lab .bemf-checklist > div:first-child { padding-top: 0; }
+.back-emf-lab .bemf-checklist .is-complete { color: var(--bemf-ok); }
+.back-emf-lab .bemf-checklist p {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
   font-size: 12px;
+  line-height: 1.5;
 }
 
-@media (min-width: 761px) and (max-width: 1799px) {
-  .bemf-hero-panel { grid-template-columns: 1fr; grid-template-rows: auto auto auto; }
-  .bemf-motor-action { padding: 8px; }
-  .bemf-motor-svg { width: min(100%, 210px); }
-}
-
-@media (max-width: 760px) {
-
-  .bemf-hero-panel {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto auto auto;
-    min-height: auto;
-  }
-
-  .bemf-waveform-svg {
-    min-height: 260px;
-  }
-}
-
-/* ── Lesson 10 inside the shared lesson shell (lab/lesson-lab.css) ─────────
-   The layout, panels and dock are shared by every lesson. What is left here
-   fits this lesson's own content into them. The rules above that hang off
-   .bemf-shell no longer match anything; the lesson root is .back-emf-lab. */
+/* ── Lesson 9 root inside the shared LessonLab shell ─────────────────────── */
 .back-emf-lab {
   --bemf-ok: #4ade80;
   --bemf-warn: #fbbf24;
   --bemf-danger: #f87171;
+  --bemf-limit: #22d3ee;
+  grid-template-columns: minmax(272px, 316px) minmax(0, 1fr) var(--lesson-lab-inspect-width, minmax(320px, 360px));
+}
+
+.back-emf-lab .lesson-lab-panel-body {
+  min-width: 0;
 }
 
 .back-emf-lab .lesson-lab-panel-body > * {
+  min-width: 0;
   margin-right: 0;
   margin-left: 0;
 }
 
-/* The questions stay mounted while the experiment is reviewed, so the answers
-   are kept; they are simply not shown. */
 .back-emf-lab .lesson-lab-viewport.is-parked { display: none; }
-
-/* Focus is moved here by script when the check opens; it is not a tab stop. */
 .back-emf-lab .back-emf-check:focus { outline: none; }
 
-/* Canvas: the rotor beside the three phase waveforms, both sized to the card.
-   The picture starts below the chip through the viewport's own top padding. */
-.back-emf-lab .bemf-hero-panel {
+/* ── Center viewport: real 2D MotorCanvas + 3D PublicMotor3D ─────────────── */
+.back-emf-lab .bemf-motor-viewport {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.back-emf-lab .bemf-motor-viewport > .public-motor-canvas,
+.back-emf-lab .bemf-motor-viewport > .public-motor-3d,
+.back-emf-lab .bemf-stage-motor-pane > .public-motor-canvas {
   width: 100%;
-  max-width: 980px;
   height: 100%;
   min-height: 0;
-  grid-template-columns: minmax(170px, 0.42fr) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  gap: 20px;
+}
+
+.back-emf-lab .bemf-stage-bench {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
   align-items: center;
-}
-
-.back-emf-lab .bemf-motor-action {
-  min-height: 0;
-  grid-template-rows: auto auto;
-  align-content: center;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.back-emf-lab .bemf-motor-svg { width: min(100%, 300px); }
-
-.back-emf-lab .bemf-motor-action figcaption {
-  flex-wrap: wrap;
   justify-content: center;
-  margin-top: 8px;
+  container-type: inline-size;
 }
 
-.back-emf-lab .bemf-waveform-svg {
-  height: auto;
+.back-emf-lab .bemf-stage-bench.has-scope {
+  padding-right: 14px;
+  gap: 44px;
+  background-color: #0b0e14;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.back-emf-lab .bemf-stage-motor-pane {
+  position: relative;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
   min-height: 0;
-  max-height: 100%;
 }
 
-.back-emf-lab .bemf-chart {
-  width: min(100%, 680px);
-  height: auto;
-  max-height: 100%;
-  margin: 0;
+/* ── Open-circuit phase leads + 3-pin terminal block SVG overlay ─────────── */
+.back-emf-lab .bemf-scope-wires {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: visible;
 }
 
-@media (max-width: 760px) {
-  .back-emf-lab .bemf-hero-panel {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 10px;
-  }
-
-  .back-emf-lab .bemf-motor-svg { width: min(100%, 150px); }
+.back-emf-lab .bemf-wire-phase {
+  fill: none;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.72));
 }
 
-/* Left card: one plain card of controls per exercise. */
-.back-emf-lab .back-emf-controls,
-.back-emf-lab .back-emf-field {
+.back-emf-lab .bemf-wire-phase.is-floating {
+  stroke-dasharray: 5 3.5;
+  opacity: 0.72;
+}
+
+.back-emf-lab .bemf-terminal-block {
+  fill: rgba(12, 16, 24, 0.94);
+  stroke: rgba(148, 163, 184, 0.36);
+  stroke-width: 1.2;
+}
+
+.back-emf-lab .bemf-term-tag {
+  font: 700 9.5px var(--font-mono);
+  fill: var(--text-muted);
+}
+
+.back-emf-lab .bemf-term-tag.is-open {
+  fill: #c4b5fd;
+  font-weight: 600;
+}
+
+.back-emf-lab .bemf-term-tag.is-pos {
+  fill: #fbbf24;
+  font-size: 9.5px;
+}
+
+.back-emf-lab .bemf-term-tag.is-com {
+  fill: #cbd5e1;
+  font-size: 9.5px;
+}
+
+.back-emf-lab .bemf-wire-probe {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78));
+}
+
+.back-emf-lab .bemf-wire-probe.is-pos {
+  stroke: #f59e0b;
+}
+
+.back-emf-lab .bemf-wire-probe.is-com {
+  stroke: #94a3b8;
+}
+
+/* ── Benchtop 1-channel Voltmeter + Oscilloscope instrument ──────────────── */
+.back-emf-lab .bemf-scope-instrument {
+  position: relative;
+  z-index: 5;
+  flex: 0 0 228px;
+  width: 228px;
+  margin-top: 16px;
+  padding: 12px 13px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(14, 18, 26, 0.96), rgba(9, 12, 18, 0.98));
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   display: grid;
   gap: 10px;
 }
 
-.back-emf-lab .back-emf-field { gap: 7px; }
+.back-emf-lab .bemf-scope-instrument.is-warning {
+  border-color: rgba(251, 191, 36, 0.34);
+}
 
+.back-emf-lab .bemf-scope-instrument.is-danger {
+  border-color: rgba(248, 113, 113, 0.46);
+}
+
+.back-emf-lab .bemf-scope-bezel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.back-emf-lab .bemf-scope-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font: 600 10.5px var(--font-mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.back-emf-lab .bemf-scope-brand i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 7px rgba(245, 158, 11, 0.72);
+}
+
+.back-emf-lab .bemf-scope-instrument.is-danger .bemf-scope-brand i {
+  background: #f87171;
+  box-shadow: 0 0 7px rgba(248, 113, 113, 0.85);
+}
+
+.back-emf-lab .bemf-scope-pk {
+  color: var(--text-muted);
+  font: 500 10.5px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.back-emf-lab .bemf-scope-dvm-main {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-top: -4px;
+}
+
+.back-emf-lab .bemf-scope-dvm-main output {
+  color: #fde68a;
+  font: 700 26px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+.back-emf-lab .bemf-scope-instrument.is-danger .bemf-scope-dvm-main output {
+  color: #fca5a5;
+}
+
+.back-emf-lab .bemf-scope-dvm-main span {
+  color: var(--text-muted);
+  font: 600 10px var(--font-mono);
+  letter-spacing: 0.06em;
+}
+
+/* Oscilloscope glass screen */
+.back-emf-lab .bemf-scope-screen-wrap {
+  padding: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 10px;
+  background: radial-gradient(circle at 55% 42%, rgba(10, 20, 30, 0.94), rgba(5, 9, 15, 0.99));
+  box-shadow: inset 0 0 16px rgba(0, 0, 0, 0.55);
+}
+
+.back-emf-lab .bemf-scope-crt {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.back-emf-lab .bemf-crt-danger {
+  fill: rgba(248, 113, 113, 0.09);
+}
+
+.back-emf-lab .bemf-crt-grid {
+  stroke: rgba(148, 163, 184, 0.08);
+  stroke-width: 1;
+}
+
+.back-emf-lab .bemf-crt-zero {
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 1;
+}
+
+.back-emf-lab .bemf-crt-reserve {
+  stroke: rgba(251, 191, 36, 0.45);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.back-emf-lab .bemf-crt-limit {
+  stroke: rgba(34, 211, 238, 0.68);
+  stroke-width: 1.2;
+}
+
+.back-emf-lab .bemf-crt-trace-glow {
+  fill: none;
+  stroke: rgba(245, 158, 11, 0.28);
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.back-emf-lab .bemf-crt-trace-glow.is-danger {
+  stroke: rgba(248, 113, 113, 0.34);
+}
+
+.back-emf-lab .bemf-crt-trace {
+  fill: none;
+  stroke: #fbbf24;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.back-emf-lab .bemf-crt-trace.is-danger {
+  stroke: #f87171;
+}
+
+.back-emf-lab .bemf-crt-head {
+  fill: #fffbeb;
+  stroke: #f59e0b;
+  stroke-width: 2;
+}
+
+.back-emf-lab .bemf-crt-head.is-danger {
+  fill: #fef2f2;
+  stroke: #f87171;
+}
+
+.back-emf-lab .bemf-crt-tick {
+  fill: rgba(148, 163, 184, 0.68);
+  font: 600 8.5px var(--font-mono);
+}
+
+.back-emf-lab .bemf-crt-tick.is-limit {
+  fill: #67e8f9;
+}
+
+/* Front-panel BNC probe jacks */
+.back-emf-lab .bemf-scope-jacks {
+  display: grid;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.back-emf-lab .bemf-scope-jack-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.back-emf-lab .bemf-scope-jack-row strong {
+  color: var(--text-secondary);
+  font: 600 10.5px var(--font-mono);
+}
+
+.back-emf-lab .bemf-bnc-jack {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  flex: 0 0 13px;
+  background: radial-gradient(circle at center, #090c12 34%, #475569 38%, #1e293b 78%);
+  border: 2px solid #94a3b8;
+  box-shadow: inset 0 0 3px rgba(0, 0, 0, 0.85);
+}
+
+.back-emf-lab .bemf-bnc-jack.is-pos {
+  border-color: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.4);
+}
+
+.back-emf-lab .bemf-bnc-jack.is-com {
+  border-color: #94a3b8;
+}
+
+.back-emf-lab .bemf-scope-waiting,
+.back-emf-lab .bemf-fea-empty {
+  min-height: 112px;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--text-secondary);
+  font: 500 11px/1.45 var(--font-ui);
+}
+
+.back-emf-lab .bemf-fea-empty p {
+  margin: 0;
+}
+
+.back-emf-lab .bemf-scope-retry {
+  padding: 4px 10px;
+  border: 1px solid rgba(245, 158, 11, 0.44);
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  font: 600 11px var(--font-ui);
+  cursor: pointer;
+}
+
+.back-emf-lab .bemf-scope-retry:hover {
+  background: rgba(245, 158, 11, 0.24);
+}
+
+@container (max-width: 619px) {
+  .back-emf-lab .bemf-stage-bench.has-scope {
+    flex-direction: column;
+    gap: 8px;
+    padding: 40px 12px 46px;
+  }
+
+  .back-emf-lab .bemf-scope-instrument {
+    flex: 0 0 auto;
+    width: min(100%, 300px);
+    margin-top: 0;
+  }
+}
+
+.back-emf-lab .bemf-motor-viewport .public-motor-canvas canvas {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.back-emf-lab .bemf-motor-viewport > .public-canvas-legend {
+  position: absolute;
+  z-index: 7;
+  top: 14px;
+  right: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: rgba(7, 9, 14, 0.82);
+  box-shadow: var(--shadow-sm);
+  font: 11px var(--font-ui);
+  pointer-events: none;
+}
+
+.back-emf-lab .bemf-motor-viewport > .public-canvas-legend i {
+  width: 9px;
+  height: 9px;
+}
+
+.back-emf-lab .bemf-motor-viewport > .public-canvas-legend .direction-key {
+  display: inline-flex;
+}
+
+.back-emf-lab .bemf-motor-viewport .public-3d-hint {
+  top: auto;
+  right: 14px;
+  bottom: 14px;
+}
+
+/* Compact live operating pill tucked into bottom-left corner of the motor viewport. */
+.back-emf-lab .bemf-stage-hud {
+  position: absolute;
+  z-index: 7;
+  left: 14px;
+  bottom: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 28px);
+  padding: 6px 11px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 999px;
+  background: rgba(7, 9, 14, 0.84);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-secondary);
+  font: 600 11px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.back-emf-lab .bemf-stage-hud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bemf-ok);
+  flex: 0 0 7px;
+}
+
+.back-emf-lab .bemf-stage-hud strong {
+  color: var(--text-primary);
+}
+
+.back-emf-lab .bemf-hud-scale {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  font-size: 10px;
+}
+
+.back-emf-lab .bemf-stage-hud em {
+  font-style: normal;
+  color: var(--bemf-ok);
+}
+
+.back-emf-lab .bemf-stage-hud.is-warning {
+  border-color: rgba(251, 191, 36, 0.36);
+}
+.back-emf-lab .bemf-stage-hud.is-warning .bemf-stage-hud-dot { background: var(--bemf-warn); }
+.back-emf-lab .bemf-stage-hud.is-warning em { color: var(--bemf-warn); }
+
+.back-emf-lab .bemf-stage-hud.is-danger {
+  border-color: rgba(248, 113, 113, 0.44);
+  background: rgba(28, 11, 14, 0.88);
+}
+.back-emf-lab .bemf-stage-hud.is-danger .bemf-stage-hud-dot { background: var(--bemf-danger); }
+.back-emf-lab .bemf-stage-hud.is-danger em { color: var(--bemf-danger); }
+
+/* ── Bottom motor console dock (identical architecture to Lesson 8 & workspace) ── */
+.back-emf-lab .lesson-lab-dock-end .public-viewport-nav-controls {
+  position: static;
+  padding: 2px;
+  border-color: rgba(148, 163, 184, 0.14);
+  background: rgba(10, 12, 17, 0.62);
+  box-shadow: none;
+}
+
+.back-emf-lab .lesson-lab-dock:has(.lesson-nine-motor-console) {
+  container-type: inline-size;
+  overflow: visible;
+}
+
+.back-emf-lab .lesson-lab-dock:has(.public-dock-more[open]),
+.back-emf-lab .lesson-lab-dock:has(.public-dock-more[open]) .lesson-lab-dock-controls:has(> .lesson-nine-motor-console) {
+  overflow: visible;
+}
+
+.back-emf-lab .lesson-lab-dock-controls:has(> .lesson-nine-motor-console) {
+  display: block;
+  padding: 8px 14px;
+}
+
+.back-emf-lab .lesson-nine-motor-console {
+  display: grid;
+  justify-content: start;
+  align-items: center;
+  row-gap: 6px;
+  max-width: 100%;
+}
+
+.back-emf-lab .lesson-nine-motor-console.is-2d {
+  grid-template-columns: minmax(0, max-content);
+}
+
+.back-emf-lab .lesson-nine-motor-console.is-3d {
+  grid-template-columns: max-content minmax(0, max-content);
+  column-gap: 24px;
+}
+
+.back-emf-lab .lesson-nine-motor-console .vc-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.back-emf-lab .lesson-nine-motor-console.is-2d .vc-group {
+  flex-wrap: wrap;
+}
+
+.back-emf-lab .lesson-nine-motor-console.is-3d > .public-view-modes { grid-area: 1 / 1; }
+.back-emf-lab .lesson-nine-motor-console.is-3d > .public-view-toggles { grid-area: 2 / 1; }
+.back-emf-lab .lesson-nine-motor-console.is-3d > .public-preview-transport { grid-area: 3 / 1; }
+.back-emf-lab .lesson-nine-motor-console.is-3d > .public-explode-controls { grid-area: 1 / 2; }
+.back-emf-lab .lesson-nine-motor-console.is-3d .public-dock-peel { grid-area: 2 / 2; }
+.back-emf-lab .lesson-nine-motor-console.is-3d .public-dock-parts { grid-area: 3 / 2; }
+.back-emf-lab .lesson-nine-motor-console > .public-dock-3d-slot { display: contents; }
+
+.back-emf-lab .lesson-nine-motor-console .public-dock-group-label {
+  display: inline-block;
+}
+
+.back-emf-lab .lesson-nine-motor-console > .public-view-modes > .public-dock-group-label,
+.back-emf-lab .lesson-nine-motor-console > .public-view-toggles > .public-dock-group-label,
+.back-emf-lab .lesson-nine-motor-console > .public-preview-transport > .public-dock-group-label {
+  min-width: 54px;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-explode-controls > .public-dock-group-label,
+.back-emf-lab .lesson-nine-motor-console .public-dock-peel > .public-dock-group-label,
+.back-emf-lab .lesson-nine-motor-console .public-dock-parts > .public-dock-group-label {
+  min-width: 72px;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-dock-segmented button {
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--text-muted);
+  background: transparent;
+  font: 600 12px var(--font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-dock-segmented button:hover:not(:disabled):not([aria-pressed="true"]) {
+  color: var(--text-secondary);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-dock-segmented button[aria-pressed="true"] {
+  color: var(--text-accent);
+  background: rgba(245, 158, 11, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.32);
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-dock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: rgba(10, 12, 17, 0.62);
+  font: 600 12px var(--font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-dock-toggle::before {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  content: '';
+  opacity: 0.7;
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-dock-toggle:hover {
+  color: var(--text-secondary);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-dock-toggle[aria-pressed="true"] {
+  border-color: rgba(148, 163, 184, 0.26);
+  color: var(--text-secondary);
+  background: rgba(15, 17, 23, 0.76);
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-dock-toggle[aria-pressed="true"]::before {
+  border-color: var(--text-accent);
+  background: var(--text-accent);
+  opacity: 1;
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-field-transport-play {
+  display: grid;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: var(--bg-surface-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-field-transport-play:hover:not(:disabled) {
+  border-color: var(--border-accent);
+  color: var(--text-accent);
+}
+
+.back-emf-lab .lesson-nine-motor-console button.public-field-transport-play:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.back-emf-lab .bemf-dock-readout {
+  padding: 0 9px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 8px;
+  background: rgba(10, 12, 17, 0.62);
+  color: var(--text-secondary);
+  font: 600 11px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-explode-controls input {
+  width: 78px;
+  accent-color: #fbbf24;
+  cursor: pointer;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-explode-controls output {
+  min-width: 32px;
+  color: var(--text-secondary);
+  font: 600 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-dock-peel > input {
+  width: 112px;
+  accent-color: #fbbf24;
+  cursor: pointer;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-dock-peel > output {
+  min-width: 58px;
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.back-emf-lab .lesson-nine-motor-console .public-dock-more > summary {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.back-emf-lab .lesson-lab-dock .public-dock-reset-view {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+@container (max-width: 730px) {
+  .back-emf-lab .lesson-nine-motor-console.is-3d {
+    column-gap: 14px;
+  }
+  .back-emf-lab .lesson-nine-motor-console .public-dock-segmented button {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .back-emf-lab .lesson-nine-motor-console button.public-dock-toggle {
+    padding: 0 9px;
+    font-size: 11px;
+  }
+  .back-emf-lab .lesson-nine-motor-console .public-explode-controls input {
+    width: 62px;
+  }
+  .back-emf-lab .lesson-nine-motor-console .public-dock-peel > input {
+    width: 82px;
+  }
+  .back-emf-lab .lesson-nine-motor-console .public-dock-peel > output {
+    min-width: 46px;
+    font-size: 11px;
+  }
+}
+
+@container (max-width: 500px) {
+  .back-emf-lab .lesson-nine-motor-console.is-3d {
+    grid-template-columns: 1fr;
+    row-gap: 6px;
+  }
+  .back-emf-lab .lesson-nine-motor-console.is-3d > .public-view-modes,
+  .back-emf-lab .lesson-nine-motor-console.is-3d > .public-view-toggles,
+  .back-emf-lab .lesson-nine-motor-console.is-3d > .public-preview-transport,
+  .back-emf-lab .lesson-nine-motor-console.is-3d > .public-explode-controls,
+  .back-emf-lab .lesson-nine-motor-console.is-3d .public-dock-peel,
+  .back-emf-lab .lesson-nine-motor-console.is-3d .public-dock-parts {
+    grid-area: auto;
+    flex-wrap: wrap;
+  }
+  .back-emf-lab .lesson-nine-motor-console.is-3d .public-dock-group-label {
+    min-width: 72px;
+  }
+}
+
+/* ── Left panel: guided controls & physics callouts ──────────────────────── */
+.back-emf-lab .back-emf-controls,
+.back-emf-lab .back-emf-field {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.back-emf-lab .back-emf-field { gap: 7px; }
 .back-emf-lab .learning-setting-field { margin-top: 0; }
 
 .back-emf-lab .learning-setting-field > span,
@@ -425,22 +991,504 @@
 
 .back-emf-lab .learning-setting-field em { font-size: 12px; }
 
-/* The winding presets carry their value on a second line. */
+.back-emf-lab .bemf-control-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.back-emf-lab .bemf-control-top-row > span {
+  color: var(--text-muted);
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.back-emf-lab .bemf-spin-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  font: 600 11px var(--font-ui);
+  cursor: pointer;
+}
+
+.back-emf-lab .bemf-spin-chip:hover {
+  border-color: var(--border-accent);
+  color: var(--text-primary);
+}
+
+.back-emf-lab .bemf-spin-chip.is-active {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--text-accent);
+}
+
 .back-emf-lab .back-emf-winding .lesson-lab-segmented button {
   height: auto;
-  min-height: 30px;
+  min-height: 34px;
   padding: 5px 4px;
   line-height: 1.25;
 }
 
 .back-emf-lab .back-emf-winding .lesson-lab-segmented small {
   display: block;
-  margin-top: 1px;
+  margin-top: 2px;
   color: var(--text-muted);
-  font: 500 11px var(--font-mono);
+  font: 500 10px var(--font-mono);
 }
 
-/* The two disclosures: free exploration (left) and the model notes (right). */
+.back-emf-lab .bemf-callout-card {
+  display: grid;
+  gap: 6px;
+  border-left: 3px solid var(--accent-primary);
+}
+
+.back-emf-lab .bemf-callout-card.is-ok { border-left-color: var(--bemf-ok); }
+.back-emf-lab .bemf-callout-card.is-warning { border-left-color: var(--bemf-warn); }
+.back-emf-lab .bemf-callout-card.is-danger {
+  border-left-color: var(--bemf-danger);
+  background: rgba(248, 113, 113, 0.06);
+}
+
+.back-emf-lab .bemf-callout-card h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font: 700 12px/1.3 var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.back-emf-lab .bemf-callout-card p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.48;
+}
+
+.back-emf-lab .bemf-timescale-note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.56);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.back-emf-lab .bemf-timescale-note.is-inline {
+  margin-top: 2px;
+}
+
+.back-emf-lab .bemf-timescale-note strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* ── Right panel: Voltage budget meter, live charts, KPI strip & disclosures ── */
+.back-emf-lab .bemf-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.back-emf-lab .bemf-card-head h3 {
+  margin: 0;
+}
+
+.back-emf-lab .bemf-card-pill {
+  color: var(--text-secondary);
+  font: 600 10px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.back-emf-lab .bemf-status-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.back-emf-lab .bemf-status-badge.is-ok {
+  color: var(--bemf-ok);
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+}
+
+.back-emf-lab .bemf-status-badge.is-warning {
+  color: var(--bemf-warn);
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+}
+
+.back-emf-lab .bemf-status-badge.is-danger {
+  color: var(--bemf-danger);
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.38);
+}
+
+/* Stacked voltage budget meter */
+.back-emf-lab .bemf-budget-meter {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.back-emf-lab .bemf-budget-track {
+  position: relative;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.back-emf-lab .bemf-budget-reserve-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(251, 191, 36, 0.14);
+}
+
+.back-emf-lab .bemf-budget-danger-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(248, 113, 113, 0.14);
+}
+
+.back-emf-lab .bemf-budget-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 5px 0 0 5px;
+  transition: width 120ms ease;
+}
+
+.back-emf-lab .bemf-budget-fill.is-ok {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
+}
+
+.back-emf-lab .bemf-budget-fill.is-warning {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.back-emf-lab .bemf-budget-fill.is-danger {
+  background: linear-gradient(90deg, #ef4444, #f87171);
+}
+
+.back-emf-lab .bemf-budget-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
+}
+
+.back-emf-lab .bemf-budget-tick.is-reserve {
+  background: repeating-linear-gradient(to bottom, #fbbf24 0 3px, transparent 3px 5px);
+}
+
+.back-emf-lab .bemf-budget-tick.is-limit {
+  background: var(--bemf-limit);
+}
+
+.back-emf-lab .bemf-budget-scale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  font: 600 10px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.back-emf-lab .bemf-budget-scale .is-reserve { color: var(--bemf-warn); }
+.back-emf-lab .bemf-budget-scale .is-limit { color: #67e8f9; }
+
+/* 3-column compact KPI tiles */
+.back-emf-lab .bemf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.back-emf-lab .bemf-kpi {
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(8, 10, 16, 0.62);
+  display: grid;
+  gap: 2px;
+}
+
+.back-emf-lab .bemf-kpi span {
+  color: var(--text-muted);
+  font: 600 10px var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.back-emf-lab .bemf-kpi strong {
+  color: var(--text-primary);
+  font: 700 13px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.back-emf-lab .bemf-kpi.is-ok strong { color: var(--bemf-ok); }
+.back-emf-lab .bemf-kpi.is-warning strong { color: var(--bemf-warn); }
+.back-emf-lab .bemf-kpi.is-danger strong { color: var(--bemf-danger); }
+
+.back-emf-lab .bemf-speed-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.back-emf-lab .bemf-speed-limits > div {
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(8, 10, 16, 0.48);
+  display: grid;
+  gap: 2px;
+}
+
+.back-emf-lab .bemf-speed-limits span {
+  font: 600 10px var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.back-emf-lab .bemf-speed-limits .is-reserve { color: var(--bemf-warn); }
+.back-emf-lab .bemf-speed-limits .is-limit { color: #67e8f9; }
+
+.back-emf-lab .bemf-speed-limits strong {
+  color: var(--text-primary);
+  font: 700 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Right-panel compact SVG charts */
+.back-emf-lab .bemf-chart-card {
+  display: grid;
+  gap: 6px;
+}
+
+.back-emf-lab .bemf-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font: 600 10px var(--font-ui);
+  color: var(--text-secondary);
+}
+
+.back-emf-lab .bemf-chart-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.back-emf-lab .bemf-chart-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.back-emf-lab .bemf-chart-legend i.is-line {
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.back-emf-lab .bemf-chart-legend i.is-dash {
+  width: 12px;
+  height: 0;
+  border-radius: 0;
+  border-top: 2px dashed #fbbf24;
+}
+
+.back-emf-lab .bemf-chart-legend .is-bemf i { background: #f59e0b; }
+.back-emf-lab .bemf-chart-legend .is-limit i { background: #22d3ee; }
+.back-emf-lab .bemf-chart-legend .is-reserve { color: #fbbf24; }
+.back-emf-lab .bemf-chart-legend .is-limit { color: #67e8f9; }
+
+.back-emf-lab .bemf-inspect-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  background: rgba(7, 10, 16, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.back-emf-lab .bemf-inspect-svg.is-interactive {
+  cursor: crosshair;
+}
+
+.back-emf-lab .bemf-plot-danger { fill: rgba(248, 113, 113, 0.11); }
+.back-emf-lab .bemf-plot-reserve-band { fill: rgba(251, 191, 36, 0.06); }
+.back-emf-lab .bemf-plot-axis-line { stroke: rgba(148, 163, 184, 0.34); stroke-width: 1; }
+.back-emf-lab .bemf-plot-grid { stroke: rgba(148, 163, 184, 0.12); stroke-width: 1; }
+.back-emf-lab .bemf-plot-limit { stroke: #22d3ee; stroke-width: 1.6; }
+.back-emf-lab .bemf-plot-reserve { stroke: #fbbf24; stroke-width: 1.4; stroke-dasharray: 5 4; }
+.back-emf-lab .bemf-plot-drop { stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.55; }
+.back-emf-lab .bemf-plot-drop.is-reserve { stroke: #fbbf24; }
+.back-emf-lab .bemf-plot-drop.is-limit { stroke: #22d3ee; }
+.back-emf-lab .bemf-plot-bemf { stroke: #f59e0b; stroke-width: 2.6; stroke-linecap: round; }
+.back-emf-lab .bemf-plot-phase { stroke-width: 2.1; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.back-emf-lab .bemf-plot-cursor { stroke: rgba(248, 250, 252, 0.72); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.back-emf-lab .bemf-plot-dot { stroke: #090c12; stroke-width: 1.6; }
+.back-emf-lab .bemf-plot-badge-bg { fill: rgba(12, 16, 24, 0.92); stroke: rgba(245, 158, 11, 0.5); stroke-width: 1; }
+.back-emf-lab .bemf-plot-badge-text { fill: #f8fafc; font: 700 10px var(--font-mono); }
+.back-emf-lab .bemf-plot-tick { fill: var(--text-muted); font: 600 9.5px var(--font-mono); }
+.back-emf-lab .bemf-plot-tick.is-limit { fill: #67e8f9; }
+
+/* Instantaneous 3-phase voltage strip under waveforms chart */
+.back-emf-lab .bemf-phase-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.back-emf-lab .bemf-phase-cell {
+  min-width: 0;
+  padding: 6px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(8, 10, 16, 0.62);
+  display: grid;
+  gap: 2px;
+}
+
+.back-emf-lab .bemf-phase-cell span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font: 600 10px var(--font-ui);
+}
+
+.back-emf-lab .bemf-phase-cell i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 7px;
+}
+
+.back-emf-lab .bemf-phase-cell output {
+  color: var(--text-primary);
+  font: 700 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Physics / Equations summary card */
+.back-emf-lab .bemf-physics-card {
+  display: grid;
+  gap: 9px;
+}
+
+.back-emf-lab .bemf-formula-row {
+  display: grid;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.back-emf-lab .bemf-formula-row:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.back-emf-lab .bemf-formula-row strong {
+  color: var(--text-primary);
+  font: 600 11px var(--font-ui);
+}
+
+.back-emf-lab .bemf-formula-row code {
+  display: block;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.2);
+  color: var(--text-accent);
+  font: 600 11px var(--font-mono);
+}
+
+.back-emf-lab .bemf-formula-row p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.back-emf-lab .bemf-formula-row em {
+  font-style: normal;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+/* Collapsed-by-default Reference · Terms disclosure (matches Lessons 1–8) */
+.back-emf-lab .bemf-terms-disclosure {
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  overflow: hidden;
+}
+
+.back-emf-lab .bemf-terms-disclosure > summary {
+  padding: 11px 12px;
+  color: var(--text-muted);
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.back-emf-lab .bemf-terms-disclosure > summary:hover {
+  color: var(--text-accent);
+}
+
+.back-emf-lab .bemf-terms-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 12px 12px;
+}
+
+.back-emf-lab .bemf-terms-list dt {
+  color: var(--text-primary);
+  font: 600 12px var(--font-ui);
+}
+
+.back-emf-lab .bemf-terms-list dd {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+/* Free exploration (left) & model assumptions (right) disclosures */
 .back-emf-lab .back-emf-details {
   padding: 10px 12px;
   border: 1px solid var(--border-default);
@@ -477,41 +1525,345 @@
 
 .back-emf-lab .back-emf-details fieldset:disabled { opacity: 0.45; }
 
-/* Right card: one row per measurement, label left and number right. */
-.back-emf-lab .back-emf-readout { margin: 0; }
+/* ── Inline Circuit Diagram CTA button (left panel callouts) ─────────────── */
+.back-emf-lab .bemf-circuit-cta {
+  justify-self: start;
+  margin-top: 2px;
+  padding: 5px 10px;
+  border: 1px solid rgba(34, 211, 238, 0.36);
+  border-radius: 7px;
+  background: rgba(34, 211, 238, 0.1);
+  color: #67e8f9;
+  font: 600 11.5px var(--font-ui);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
 
-.back-emf-lab .back-emf-readout > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+.back-emf-lab .bemf-circuit-cta:hover {
+  background: rgba(34, 211, 238, 0.18);
+  border-color: rgba(34, 211, 238, 0.62);
+}
+
+/* ── Equivalent Circuit tab viewport & SVG diagram ───────────────────────── */
+.back-emf-lab .bemf-motor-viewport.is-circuit {
+  padding: 48px 20px 16px;
+  align-items: center;
+  justify-content: center;
+  background-color: #0b0e14;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+  overflow-y: auto;
+}
+
+.back-emf-lab .bemf-circuit-view {
+  width: min(100%, 840px);
+  display: grid;
+  gap: 14px;
+}
+
+.back-emf-lab .bemf-circuit-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(14, 18, 26, 0.94), rgba(9, 12, 18, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.38);
+}
+
+.back-emf-lab .bemf-ckt-kicker {
+  fill: var(--text-muted);
+  font: 700 9.5px var(--font-mono);
+  letter-spacing: 0.09em;
+}
+
+.back-emf-lab .bemf-ckt-box {
+  fill: rgba(15, 21, 32, 0.78);
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 1.2;
+}
+
+.back-emf-lab .bemf-ckt-box.is-source {
+  stroke: rgba(34, 211, 238, 0.32);
+  fill: rgba(10, 22, 32, 0.74);
+}
+
+.back-emf-lab .bemf-ckt-box.is-inverter {
+  stroke: rgba(34, 211, 238, 0.26);
+}
+
+.back-emf-lab .bemf-ckt-inner {
+  fill: rgba(8, 12, 20, 0.9);
+  stroke: rgba(148, 163, 184, 0.32);
+  stroke-width: 1.2;
+}
+
+.back-emf-lab .bemf-ckt-diag {
+  stroke: rgba(148, 163, 184, 0.36);
+  stroke-width: 1.2;
+}
+
+.back-emf-lab .bemf-ckt-tiny {
+  fill: var(--text-secondary);
+  font: 700 10px var(--font-mono);
+}
+
+.back-emf-lab .bemf-ckt-tiny.is-cyan { fill: #67e8f9; }
+
+.back-emf-lab .bemf-ckt-wire {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.52);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.back-emf-lab .bemf-ckt-wire.is-dc { stroke: #22d3ee; }
+.back-emf-lab .bemf-ckt-wire.is-ac { stroke: #cbd5e1; }
+.back-emf-lab .bemf-ckt-wire.is-return { stroke: rgba(148, 163, 184, 0.45); }
+
+.back-emf-lab .bemf-ckt-plate {
+  stroke-linecap: round;
+}
+
+.back-emf-lab .bemf-ckt-plate.is-long {
+  stroke: #67e8f9;
+  stroke-width: 2.6;
+}
+
+.back-emf-lab .bemf-ckt-plate.is-short {
+  stroke: #94a3b8;
+  stroke-width: 4.5;
+}
+
+.back-emf-lab .bemf-ckt-component {
+  fill: none;
+  stroke: #e2e8f0;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.back-emf-lab .bemf-ckt-comp-lbl {
+  fill: #f8fafc;
+  font: 700 12px var(--font-mono);
+}
+
+.back-emf-lab .bemf-ckt-sign {
+  fill: var(--text-secondary);
+  font: 700 15px var(--font-mono);
+}
+
+.back-emf-lab .bemf-ckt-sign.is-pos { fill: #67e8f9; }
+.back-emf-lab .bemf-ckt-sign.is-neg { fill: #94a3b8; }
+.back-emf-lab .bemf-ckt-sign.is-warn { fill: #fbbf24; }
+.back-emf-lab .bemf-ckt-sign.is-danger { fill: #f87171; }
+
+.back-emf-lab .bemf-ckt-label {
+  fill: var(--text-secondary);
+  font: 600 11px var(--font-ui);
+}
+
+.back-emf-lab .bemf-ckt-val {
+  fill: #f8fafc;
+  font: 700 17px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.back-emf-lab .bemf-ckt-val.is-cyan { fill: #67e8f9; }
+.back-emf-lab .bemf-ckt-val.is-amber { fill: #fde68a; }
+.back-emf-lab .bemf-ckt-val.is-danger { fill: #fca5a5; }
+
+.back-emf-lab .bemf-ckt-sub {
+  fill: var(--text-secondary);
+  font: 500 10.5px var(--font-ui);
+}
+
+.back-emf-lab .bemf-ckt-sub.is-dim { fill: var(--text-muted); font-family: var(--font-mono); font-size: 9.8px; }
+
+.back-emf-lab .bemf-ckt-rail-lbl {
+  fill: var(--text-muted);
+  font: 600 10px var(--font-mono);
+}
+
+.back-emf-lab .bemf-ckt-rail-lbl.is-cyan { fill: #67e8f9; }
+
+.back-emf-lab .bemf-ckt-bemf-circle {
+  fill: rgba(245, 158, 11, 0.1);
+  stroke: #f59e0b;
+  stroke-width: 2.4;
+}
+
+.back-emf-lab .bemf-ckt-bemf-circle.is-danger {
+  fill: rgba(248, 113, 113, 0.14);
+  stroke: #f87171;
+}
+
+.back-emf-lab .bemf-ckt-bemf-wave {
+  fill: none;
+  stroke: #fde68a;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.back-emf-lab .bemf-ckt-bemf-wave.is-danger {
+  stroke: #fca5a5;
+}
+
+@keyframes bemfCurrentFlow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+.back-emf-lab .bemf-ckt-flow {
+  fill: none;
+  stroke-width: 3.2;
+  stroke-dasharray: 6 18;
+  stroke-linecap: round;
+  animation: bemfCurrentFlow 1.4s linear infinite;
+}
+
+.back-emf-lab .bemf-ckt-flow.is-ok { stroke: #34d399; }
+.back-emf-lab .bemf-ckt-flow.is-warning { stroke: #fbbf24; }
+
+.back-emf-lab .bemf-ckt-pill {
+  fill: rgba(15, 23, 42, 0.92);
+  stroke-width: 1.2;
+}
+
+.back-emf-lab .bemf-ckt-pill.is-ok { fill: rgba(16, 185, 129, 0.14); stroke: rgba(52, 211, 153, 0.45); }
+.back-emf-lab .bemf-ckt-pill.is-warning { fill: rgba(245, 158, 11, 0.14); stroke: rgba(251, 191, 36, 0.45); }
+.back-emf-lab .bemf-ckt-pill.is-danger { fill: rgba(248, 113, 113, 0.16); stroke: rgba(248, 113, 113, 0.55); }
+
+.back-emf-lab .bemf-ckt-pill-txt {
+  font: 700 10.5px var(--font-mono);
+}
+
+.back-emf-lab .bemf-ckt-pill-txt.is-ok { fill: #6ee7b7; }
+.back-emf-lab .bemf-ckt-pill-txt.is-warning { fill: #fde68a; }
+.back-emf-lab .bemf-ckt-pill-txt.is-danger { fill: #fca5a5; }
+
+.back-emf-lab .bemf-ckt-eq-bar {
+  fill: rgba(8, 12, 20, 0.88);
+  stroke: rgba(148, 163, 184, 0.18);
+  stroke-width: 1;
+}
+
+.back-emf-lab .bemf-ckt-eq-txt {
+  fill: var(--text-primary);
+  font: 600 11.5px var(--font-mono);
+}
+
+/* Comparison bars & dynamic takeaway beneath the circuit diagram */
+.back-emf-lab .bemf-circuit-compare {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(11, 15, 23, 0.92);
+  display: grid;
+  gap: 9px;
+}
+
+.back-emf-lab .bemf-circuit-bar-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) 56px;
+  align-items: center;
   gap: 10px;
-  padding: 6px 0;
-  border-top: 1px solid var(--border-subtle);
 }
 
-.back-emf-lab .back-emf-readout > div:first-child { padding-top: 0; border-top: 0; }
-.back-emf-lab .back-emf-readout > div:last-child { padding-bottom: 0; }
-.back-emf-lab .back-emf-readout dt { color: var(--text-secondary); font: 500 12px var(--font-ui); }
-/* The two speed thresholds take the colours of their lines on the plots. */
-.back-emf-lab .back-emf-readout dt.is-reserve { color: #fbbf24; }
-.back-emf-lab .back-emf-readout dt.is-limit { color: #67e8f9; }
+.back-emf-lab .bemf-circuit-bar-label {
+  color: var(--text-secondary);
+  font: 600 11.5px var(--font-ui);
+  white-space: nowrap;
+}
 
-.back-emf-lab .back-emf-readout dd {
-  margin: 0;
-  color: var(--text-primary);
-  font: 600 12px var(--font-mono);
+.back-emf-lab .bemf-circuit-bar-label small {
+  color: var(--text-muted);
+  font: 500 10.5px var(--font-mono);
+}
+
+.back-emf-lab .bemf-circuit-bar-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  overflow: hidden;
+}
+
+.back-emf-lab .bemf-circuit-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 160ms ease;
+}
+
+.back-emf-lab .bemf-circuit-bar-fill.is-cyan {
+  background: linear-gradient(90deg, #0891b2, #22d3ee);
+}
+
+.back-emf-lab .bemf-circuit-bar-fill.is-amber {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+
+.back-emf-lab .bemf-circuit-bar-fill.is-danger {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.back-emf-lab .bemf-circuit-bar-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #fde68a;
+  opacity: 0.78;
+}
+
+.back-emf-lab .bemf-circuit-bar-row > strong {
   text-align: right;
+  font: 700 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.back-emf-lab .back-emf-readout dd.is-ok { color: var(--bemf-ok); }
-.back-emf-lab .back-emf-readout dd.is-warning { color: var(--bemf-warn); }
-.back-emf-lab .back-emf-readout dd.is-danger { color: var(--bemf-danger); }
+.back-emf-lab .bemf-circuit-bar-row > strong.is-cyan { color: #67e8f9; }
+.back-emf-lab .bemf-circuit-bar-row > strong.is-amber { color: #fde68a; }
+.back-emf-lab .bemf-circuit-bar-row > strong.is-danger { color: #fca5a5; }
 
-.back-emf-lab .bemf-phase-values { gap: 6px; margin: 0; }
-.back-emf-lab .bemf-phase-values div { padding: 7px 6px; }
-.back-emf-lab .bemf-phase-values span { font: 600 12px var(--font-ui); }
-.back-emf-lab .bemf-phase-values output { font: 600 12px var(--font-mono); }
+.back-emf-lab .bemf-circuit-takeaway {
+  margin: 2px 0 0;
+  padding-top: 9px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
+  font: 500 12px/1.5 var(--font-ui);
+}
 
-.back-emf-lab .bemf-checklist > div { padding: 7px 0; font: 500 12px var(--font-ui); }
-.back-emf-lab .bemf-checklist > div:first-child { padding-top: 0; }
-.back-emf-lab .bemf-checklist p { margin: 8px 0 0; line-height: 1.5; }
+.back-emf-lab .bemf-circuit-view.is-danger .bemf-circuit-takeaway {
+  color: #fecaca;
+}
+
+.back-emf-lab .bemf-circuit-dock-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 2px 4px;
+  font: 600 11.5px var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.back-emf-lab .bemf-circuit-dock-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.back-emf-lab .bemf-circuit-dock-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 8px;
+}
+
+.back-emf-lab .bemf-circuit-dock-key i.is-cyan { background: #22d3ee; }
+.back-emf-lab .bemf-circuit-dock-key i.is-amber { background: #fbbf24; }
+.back-emf-lab .bemf-circuit-dock-key i.is-danger { background: #f87171; }

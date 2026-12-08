@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_serializer, model_validator
 
 CURRENT_ANGLE_CONVENTION = "q_axis_gamma_flux_weakening_positive"
 DQ_TRANSFORM = "amplitude_invariant_park"
@@ -504,17 +504,62 @@ class DriveLimits(BaseModel):
         le=SVPWM_LINEAR_MODULATION_LIMIT,
         description="Peak phase-voltage limit = modulation_index_max · dc_bus_V / 2",
     )
-    peak_current_A: float = Field(gt=0, le=5000.0, description="Peak phase current for the peak curve")
+    peak_current_A: float = Field(
+        gt=0, le=5000.0, description="Peak drive (line) current for the peak curve; for wye also the phase current"
+    )
     continuous_current_A: Optional[float] = Field(
-        default=None, gt=0, le=5000.0, description="Peak phase current for the continuous curve"
+        default=None, gt=0, le=5000.0,
+        description="Peak drive (line) current for the continuous curve; for wye also the phase current",
     )
     max_speed_rpm: float = Field(gt=0, le=100000.0)
+    phase_connection: Literal["wye", "delta"] = Field(
+        default="wye",
+        description=(
+            "The design's winding connection, set from the design (never a separate input). "
+            "The drive limits its line currents and line-to-line voltage; for a delta winding "
+            "each winding carries 1/√3 of the line current and sees the full line-to-line voltage."
+        ),
+    )
 
     @model_validator(mode="after")
     def continuous_must_not_exceed_peak(self):
         if self.continuous_current_A is not None and self.continuous_current_A > self.peak_current_A:
             raise ValueError("continuous_current_A must not exceed peak_current_A")
         return self
+
+    @model_serializer(mode="wrap")
+    def omit_wye_connection(self, handler):
+        # Wye is the historical connection: existing limits, records and cache keys stay byte-identical.
+        data = handler(self)
+        if data.get("phase_connection") == "wye":
+            del data["phase_connection"]
+        return data
+
+    @property
+    def _line_per_winding_current(self) -> float:
+        return math.sqrt(3.0) if self.phase_connection == "delta" else 1.0
+
+    @property
+    def peak_winding_current_A(self) -> float:
+        """Peak current in each winding at the drive's peak line current."""
+        return self.peak_current_A / self._line_per_winding_current
+
+    @property
+    def continuous_winding_current_A(self) -> float | None:
+        """Peak current in each winding at the drive's continuous line current, when set."""
+        if self.continuous_current_A is None:
+            return None
+        return self.continuous_current_A / self._line_per_winding_current
+
+    @property
+    def winding_voltage_limit_peak_V(self) -> float:
+        """Peak voltage each winding may reach: the phase voltage for wye, line-to-line for delta."""
+        line_to_neutral = self.modulation_index_max * self.dc_bus_V / 2
+        return line_to_neutral * (math.sqrt(3.0) if self.phase_connection == "delta" else 1.0)
+
+    def for_connection(self, connection: str) -> "DriveLimits":
+        """These limits applied to a design wound with ``connection``."""
+        return self if connection == self.phase_connection else self.model_copy(update={"phase_connection": connection})
 
 
 class TorqueSpeedCurve(BaseModel):

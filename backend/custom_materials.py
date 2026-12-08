@@ -9,7 +9,9 @@ import math
 import re
 import struct
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
+
+from backend.steel_loss_table import CoreLossTable, build_table
 
 MU_0 = 4 * math.pi * 1e-7
 MAX_CURVE_POINTS = 4096
@@ -53,6 +55,8 @@ class CustomSteel(BaseModel):
     lamination_thickness_mm: float | None = Field(default=None, gt=0, le=10)
     bh_curve: list[tuple[float, float]] = Field(min_length=3, max_length=MAX_CURVE_POINTS)
     curve_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    #: A measured core-loss table and its fitted coefficients (public issue 309); None: no loss data.
+    core_loss: CoreLossTable | None = None
 
     @field_validator("bh_curve", mode="before")
     @classmethod
@@ -70,12 +74,27 @@ class CustomSteel(BaseModel):
         validate_bh_points(self.bh_curve)
         if self.curve_sha256 != curve_digest(self.bh_curve):
             raise ValueError("Custom steel curve checksum mismatch; reimport the original CSV.")
+        if self.core_loss is not None:
+            self.core_loss.check_against(self.lamination_thickness_mm)
         if self.id != self.content_id():
-            raise ValueError("Custom steel identity mismatch; reimport after changing its name, source, thickness, or curve.")
+            raise ValueError("Custom steel identity mismatch; reimport after changing its name, source, thickness, curve or loss table.")
         return self
 
+    @model_serializer(mode="wrap")
+    def _without_empty_loss(self, handler):
+        # A steel without a table serialises exactly as before 0.5.11, so its run
+        # identities stay the same and older builds still open the design.
+        data = handler(self)
+        if data.get("core_loss") is None:
+            data.pop("core_loss", None)
+        return data
+
     def content_id(self) -> str:
-        identity = [self.name, self.source, self.lamination_thickness_mm, self.curve_sha256]
+        identity: list = [self.name, self.source, self.lamination_thickness_mm, self.curve_sha256]
+        if self.core_loss is not None:
+            # Steels without a table keep the identity they always had.
+            loss = self.core_loss
+            identity.append([loss.table_sha256, loss.density_kg_m3, loss.resistivity_ohm_m])
         return "custom:" + hashlib.sha256(json.dumps(identity, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
 
     def preflight_record(self, roles: list[str]) -> dict:
@@ -91,7 +110,7 @@ class CustomSteel(BaseModel):
             "h_range_A_per_m": [0, self.bh_curve[-1][1]],
             "source": {"description": self.source, "kind": "user_supplied"},
             "lamination_thickness_mm": self.lamination_thickness_mm,
-            "core_loss_model": "unavailable",
+            "core_loss_model": "fitted_table" if self.core_loss is not None else "unavailable",
         }
 
 
@@ -101,6 +120,10 @@ class SteelImportRequest(BaseModel):
     source: str = Field(min_length=1, max_length=500)
     lamination_thickness_mm: float | None = Field(default=None, gt=0, le=10)
     csv_text: str = Field(min_length=1, max_length=524288)
+    #: Optional core-loss table (CSV f_Hz,B_T,P_W_per_kg); density is then required.
+    loss_csv_text: str | None = Field(default=None, min_length=1, max_length=524288)
+    density_kg_m3: float | None = Field(default=None, gt=0)
+    resistivity_ohm_m: float | None = Field(default=None, gt=0)
 
 
 def import_steel(request: SteelImportRequest) -> CustomSteel:
@@ -123,6 +146,18 @@ def import_steel(request: SteelImportRequest) -> CustomSteel:
             raise ValueError(f"CSV row {index}: expected numeric B and H values.") from exc
         points.append((point[1], point[0]) if reverse else point)
     validate_bh_points(points)
+    core_loss = None
+    if request.loss_csv_text is not None:
+        if request.density_kg_m3 is None:
+            raise ValueError("A loss table needs the steel's mass density in kg/m³; no default is assumed.")
+        core_loss = build_table(
+            request.loss_csv_text,
+            density_kg_m3=request.density_kg_m3,
+            resistivity_ohm_m=request.resistivity_ohm_m,
+            thickness_mm=request.lamination_thickness_mm,
+        )
+    elif request.density_kg_m3 is not None or request.resistivity_ohm_m is not None:
+        raise ValueError("Density and resistivity are used only with a loss table; add one or leave them empty.")
     provisional = CustomSteel.model_construct(
         id="",
         name=request.name,
@@ -130,6 +165,7 @@ def import_steel(request: SteelImportRequest) -> CustomSteel:
         lamination_thickness_mm=request.lamination_thickness_mm,
         bh_curve=points,
         curve_sha256=curve_digest(points),
+        core_loss=core_loss,
     )
     return CustomSteel.model_validate({**provisional.model_dump(), "id": provisional.content_id()})
 

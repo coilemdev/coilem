@@ -78,11 +78,27 @@ updates them; the client does not migrate them itself.
 `motor.stator`, `motor.rotor`, `motor.operating_point` and `motor.analyses`
 show what a loaded file holds.
 
+`coilem.custom_steel` builds a custom steel from a B-H curve CSV and,
+optionally, a core-loss table, with the app's own checks and loss fit
+(see [Materials](../MATERIALS.md#a-core-loss-table-for-a-custom-steel)). Each
+CSV is its text or a `Path`; a problem raises `InputError`:
+
+```python
+from pathlib import Path
+
+steel = coilem.custom_steel("My M330-50A", source="Supplier sheet, Epstein, 2025",
+                            bh_csv=Path("bh.csv"), loss_csv=Path("loss.csv"),
+                            density_kg_m3=7650, lamination_thickness_mm=0.5)
+motor = motor.replace(materials={"stator_steel": steel.id, "rotor_steel": steel.id,
+                                 "custom_steels": {steel.id: steel}})
+print(steel.core_loss.fit_mean_error, steel.core_loss.fit_max_error)
+```
+
 ## Operating point and solve settings
 
 ```python
 point = coilem.OperatingPoint(
-    current_A=50,              # phase current amplitude, peak unless current_convention="rms"
+    current_A=50,              # current in each winding, peak unless current_convention="rms"
     current_angle_deg=30,      # γ from the q-axis; positive is toward flux weakening (negative i_d)
     speed_rpm=3000,            # for back-EMF voltage and losses; 0 is a static solve
     magnet_temperature_C=80,   # optional Br/Hc derating; None is room temperature
@@ -96,8 +112,9 @@ result = coilem.solve(motor, point, analyses=["torque", "back_emf"], quality="st
   the app's defaults for a motor with none.
   `rotor_loss` also selects `losses` and adds 384 full mechanical-turn poses
   plus an independently solved endpoint. It is an experimental option for
-  full inner-rotor SPM and flat-IPM models with sinusoidal excitation and
-  M350-50A rotor steel. Sector rotor loss is unavailable in 0.5.9.
+  full inner-rotor SPM and flat-IPM models and outer-rotor SPM models, with
+  sinusoidal excitation and M350-50A rotor steel. Rotor loss is unavailable
+  on a sector solve.
   `coilem.check(...)` warns before solving when a requested `rotor_loss`
   cannot be computed for the design, with the reason.
   With `losses`, a plan that does not already solve a full electrical cycle
@@ -170,7 +187,8 @@ setup's operating point.
 | --- | --- |
 | `average_torque_Nm`, `torque_ripple_pct` | Loaded torque sweep |
 | `back_emf_fundamental_V`, `back_emf_thd_pct` | Phase back-EMF fundamental at the operating point's speed |
-| `lambda_pm_Wb`, `Kt_Nm_per_A`, `Ke_Vs_per_rad_mech` | Magnet flux linkage and constants |
+| `lambda_pm_Wb`, `Kt_Nm_per_A`, `Ke_Vs_per_rad_mech` | Magnet flux linkage and constants, per winding in SI peak units |
+| `connection`, `terminals` | `"wye"` or `"delta"`, and the values at the motor's leads (see below) |
 | `dq` | `i_d_A`, `i_q_A`, `lambda_d_Wb`, `lambda_q_Wb`, `lambda_pm_Wb`, `L_d_H`, `L_q_H`, `torque_dq_Nm`, status |
 | `cogging` | `peak_to_peak_Nm`, `peak_Nm`, `first_harmonic_Nm`, period, harmonics, status |
 | `torque`, `cogging_torque` | `Waveform`: `angle_deg` (electrical) and `values` arrays |
@@ -182,6 +200,40 @@ Anything the run did not compute is `None`: `cogging` without the cogging
 analysis, `dq.L_d_H` without back-EMF (the apparent L_d needs the magnet flux
 linkage from the no-load sweep). `result.save(path)` and
 `coilem.Result.load(path)` keep a result with its request.
+
+### Wye or delta: winding values and terminal values
+
+Currents and voltages are entered, solved and stored per winding.
+`OperatingPoint(current_A=...)` is the current in each winding,
+`back_emf_fundamental_V` is one winding's RMS fundamental, `Kt_Nm_per_A` is
+torque per peak winding ampere, and the phase resistance in
+`result.summary["winding_resistance"]` is one winding's. A wye and a delta
+design (`Winding(connection="delta")`) solved at the same winding current give
+the same numbers under these names.
+
+`result.terminals` gives the same run at the motor's three leads, as the
+app's Results and a datasheet quote it:
+
+| `result.terminals` | Meaning | Wye | Delta |
+| --- | --- | --- | --- |
+| `line_current_peak_A`, `line_current_rms_A` | Current in each lead | winding current | √3 × winding current |
+| `back_emf_line_to_line_rms_V` | Back-EMF fundamental between two leads, RMS | √3 × winding voltage | winding voltage |
+| `Kt_Nm_per_A_rms_line` | Torque per RMS line ampere | √2 × `Kt_Nm_per_A` | √2 / √3 × `Kt_Nm_per_A` |
+| `Ke_V_per_krpm` | Line-to-line RMS back-EMF per 1000 rpm | | |
+| `Kv_rpm_per_V` | rpm per line-to-line peak volt | | |
+| `line_to_line_resistance_ohm`, `line_to_line_resistance_20C_ohm` | Resistance between two leads, at the run's winding temperature and at 20 °C | 2 R | 2/3 R |
+
+```python
+delta = motor.replace(winding={"connection": "delta"})
+result = coilem.solve(delta, coilem.OperatingPoint(current_A=20), analyses=["torque", "back_emf"])
+leads = result.terminals
+print(result.connection, leads.line_current_rms_A, leads.Kt_Nm_per_A_rms_line, leads.Kv_rpm_per_V)
+```
+
+To solve a delta design at a given line current, divide it by √3 for
+`current_A`. A delta can also carry a current that circulates inside it from
+third-harmonic back-EMF; coilEM does not include it. Six-step drive accepts
+wye windings only.
 
 The field pictures for the app's viewers (field-line frames and playback,
 several MB per result) are not built unless you pass `fields=True` to
@@ -230,8 +282,43 @@ example for a motor that would settle far too hot for the entered cooling;
 `estimate.status_reason` says why and `estimate.available` is False.
 `estimate.parts` has each part's temperature, limit, margin and heat,
 `estimate.metrics()` the headline numbers as one flat dict, and
-`estimate.save(path)` writes the estimate with its inputs. The same estimate
-from a terminal is `coilem thermal` ([Command line](COMMAND_LINE.md)).
+`estimate.save(path)` writes the estimate with its inputs and
+`coilem.ThermalEstimate.load(path)` reads it back, as it reads a document
+written by `coilem thermal`. A saved estimate can be passed as `inputs=` to
+reuse its inputs. The same estimate from a terminal is `coilem thermal`
+([Command line](COMMAND_LINE.md)).
+
+A result solved with the `rotor_loss` analysis heats the rotor with its rotor
+iron loss; `estimate.data["rotor_heating"]` records the watts. If you entered
+that loss yourself as `extra_rotor_heat_W` for 0.5.10, remove it, or it is
+counted twice.
+
+## Thermal torque curve
+
+`coilem.thermal_curve(motor)` finds the torque the motor can hold at each
+speed within its current, voltage and temperature limits. It is the app's
+experimental thermally limited torque curve. It solves two torque-speed maps
+and one direct solve per speed, so it takes minutes; the maps are stored and
+reused.
+
+```python
+curve = coilem.thermal_curve("motor.coilem", ambient_C=40, on_progress=print)
+for row in curve.rows():
+    print(row["speed_rpm"], row["torque_Nm"] if row["held"] else row["reason"])
+curve.to_csv("curve.csv")
+curve.save("curve.json")
+```
+
+It takes the thermal inputs of `coilem.thermal` and the drive limits
+`dc_bus_V`, `continuous_current_A`, `peak_current_A` (peak amperes) and
+`max_speed_rpm`; what is left out follows the design's saved torque-speed
+limits, or the app's defaults for a design without them.
+`cold_C` and `hot_C` are the magnet temperatures of the two maps; `hot_C`
+defaults to the magnet grade's highest operating temperature.
+`curve.held` lists the speeds that hold a torque, `curve.metrics()` the
+headline numbers, and `coilem.ThermalCurve.load(path)` reads a saved curve
+or a `coilem thermal-curve` document. From a terminal it is
+`coilem thermal-curve`.
 
 ## Sweeps
 

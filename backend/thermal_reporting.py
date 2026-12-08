@@ -27,13 +27,37 @@ READ_AS_UNAVAILABLE = ("Read as unavailable: an earlier coilEM build saved this 
                        "although its direct solve could not run. Saved value: ")
 
 
+def run_rotor_iron_loss(summary: dict):
+    """The rotor iron loss an electromagnetic run calculated, or None when it has none to give.
+
+    A run without the rotor-loss analysis, or one whose rotor loss is
+    unavailable, heats the rotor only by heat transfer, as before.
+    """
+    from backend.models import RotorIronLoss
+
+    rotor = summary.get("rotor_iron_loss")
+    if not isinstance(rotor, dict):
+        return None
+    try:
+        record = RotorIronLoss.model_validate(rotor)
+    except ValueError:
+        return None
+    return record if record.status != "unavailable" and record.rotor_iron_loss_W is not None else None
+
+
 def rotor_loss_scope_note(summary: dict) -> str | None:
     """Explain the heat balance when the electromagnetic run reports rotor iron loss."""
-    rotor = summary.get("rotor_iron_loss")
-    watts = rotor.get("rotor_iron_loss_W") if isinstance(rotor, dict) else None
-    if type(watts) in (int, float) and math.isfinite(watts):
-        return f"The electromagnetic run reports {watts:g} W of rotor iron loss. The thermal heat balance excludes this component."
-    return None
+    record = run_rotor_iron_loss(summary)
+    if record is None:
+        reported = summary.get("rotor_iron_loss")
+        watts = reported.get("rotor_iron_loss_W") if isinstance(reported, dict) else None
+        if type(watts) in (int, float) and math.isfinite(watts):
+            # A number is there but its record is incomplete (an older or hand-made result): say it was left out.
+            return (f"The electromagnetic run reports {watts:.4g} W of rotor iron loss, but its record is incomplete, "
+                    "so it is not included as heat. Enter it as added rotor heat to include it.")
+        return None
+    return (f"The electromagnetic run calculated {record.rotor_iron_loss_W:.4g} W of rotor iron loss. "
+            "It is included as heat in the rotor steel.")
 
 
 def direct_solve_failed(point) -> bool:
@@ -140,12 +164,15 @@ def missing_speed_label(reason: str) -> str:
                            ("outside the two solved maps", "Magnets outside the solved maps"),
                            ("outside -50 to 250", "Too hot with this cooling"),
                            ("No stable thermal equilibrium", "No stable temperature"),
+                           ("missing temperature limit", "A part has no temperature limit"),
                            ("temperature: ", "Past a temperature limit at any current"),
+                           ("No positive feasible torque", "No torque within the limits"),
                            ("voltage", "Past the voltage limit at any current"),
                            ("cancel", "Cancelled")):
         if pattern.lower() in first.lower():
             return label
-    return "No result"
+    # A reason without a short label is given in its own words: "No result" alone explains nothing.
+    return first.strip().rstrip(".") or "No result"
 
 
 def limit_label(constraint) -> str:
@@ -249,10 +276,14 @@ def thermal_story(record, *, rating=False, figure=None, heading=None, show_input
         rotor = record.get("rotor_heating")
         if rotor:
             story.append(Paragraph("Rotor and magnet heating scope", styles["Heading3"]))
-            story.append(text("Heat transfer only at rotor/magnets." if rotor["basis"] == "heat_transfer_only"
-                              else "Heat transfer plus supplied heat at rotor/magnets."))
+            story.append(text({"heat_transfer_only": "Heat transfer only at rotor/magnets.",
+                               "heat_transfer_plus_rotor_iron_loss":
+                                   "Heat transfer plus the run's calculated rotor iron loss and any supplied heat."}
+                              .get(rotor["basis"], "Heat transfer plus supplied heat at rotor/magnets.")))
             story.append(text(rotor["status_reason"]))
-            story.append(text(f"Additional rotor/magnet heat: {rotor['additional_heat_W']:.4g} W; "
+            calculated = rotor.get("rotor_iron_loss_W") or 0
+            story.append(text((f"Calculated rotor iron loss: {calculated:.4g} W; " if calculated else "")
+                              + f"Additional rotor/magnet heat: {rotor['additional_heat_W']:.4g} W; "
                               f"mechanical heat assigned to rotor: {rotor['mechanical_heat_to_rotor_W']:.4g} W. "
                               "Zero additional heat means internal losses are omitted, not known to be zero. "
                               "Margins apply only to this scenario."))

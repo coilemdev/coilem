@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
+
 from backend import fast_json
 from backend.field_lines import generate_contour_levels, generate_contour_segments
 from backend.gmsh_solver import (
@@ -54,27 +56,62 @@ _ROTOR_CHASE_ROTOR_THICKNESS_MM = 6.0
 _ROTOR_CHASE_COIL_RADIUS_MM = 3.0
 _ROTOR_CHASE_COIL_Y_MM = 10.0
 _ROTOR_CHASE_COIL_TURNS = 1008
+# Distributed solenoid winding for Lesson 5's wound-pole electromagnet:
+# 6 small turns evenly spanning each 24 mm iron bar (top ⊙ / bottom ⊗) so the
+# field mimics a permanent magnet's uniform bound surface current.
+_ROTOR_CHASE_SOLENOID_TURN_OFFSETS_MM = (-10.0, -6.0, -2.0, 2.0, 6.0, 10.0)
+_ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM = 1.35
+_ROTOR_CHASE_SOLENOID_COIL_Y_MM = 7.75
+_ROTOR_CHASE_SOLENOID_TURNS = 990
+_ROTOR_CHASE_STEEL_MU_R = 1210.0
+_ROTOR_CHASE_MAGNET_BR_T = 1.315
+_ROTOR_CHASE_MAGNET_MU_R = 1.05
 _ROTATING_FIELD_COIL_RADIUS_MM = 5.0
 _ROTATING_FIELD_COIL_OFFSET_MM = 22.0
 _ROTATING_FIELD_DOMAIN_HALF_MM = 42.0
-_ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM = 7.0
-_ROTATING_FIELD_MOTOR_CORE_INNER_MM = 11.0
-_ROTATING_FIELD_MOTOR_CORE_OUTER_MM = 34.0
-_ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM = 5.5
-_ROTATING_FIELD_MOTOR_COIL_RADIUS_MM = 2.4
-_ROTATING_FIELD_MOTOR_COIL_CENTER_MM = 22.0
-_ROTATING_FIELD_MOTOR_COIL_SIDE_MM = 9.0
+# Lesson 6 four-pole two-phase motor with circular steel back-iron ring and
+# larger permanent-magnet rotor.
+_ROTATING_FIELD_MOTOR_DOMAIN_HALF_MM = 50.0
+_ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM = 11.0
+_ROTATING_FIELD_MOTOR_CORE_INNER_MM = 13.5
+_ROTATING_FIELD_MOTOR_CORE_OUTER_MM = 31.0
+_ROTATING_FIELD_MOTOR_YOKE_INNER_MM = 31.0
+_ROTATING_FIELD_MOTOR_YOKE_OUTER_MM = 41.0
+_ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM = 5.0
+_ROTATING_FIELD_MOTOR_COIL_RADIUS_MM = 1.15
+_ROTATING_FIELD_MOTOR_COIL_RADII_MM = (16.2, 19.2, 22.2, 25.2, 28.2)
+_ROTATING_FIELD_MOTOR_COIL_CENTER_MM = 22.2
+_ROTATING_FIELD_MOTOR_COIL_SIDE_MM = 6.75
+_ROTATING_FIELD_MOTOR_COIL_TURNS = 360
 _ROTATING_FIELD_MOTOR_LAG_DEG = 15.0
-_THREE_PHASE_MOTOR_CORE_INNER_MM = 11.0
-_THREE_PHASE_MOTOR_CORE_OUTER_MM = 35.0
-_THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM = 4.2
-_THREE_PHASE_MOTOR_COIL_RADIUS_MM = 2.1
-_THREE_PHASE_MOTOR_COIL_CENTER_MM = 23.0
-_THREE_PHASE_MOTOR_COIL_SIDE_MM = 7.2
+# Lesson 7 six-tooth three-phase motor with circular steel back-iron ring,
+# distributed tooth windings, and circular diametral N42 PM rotor.
+_THREE_PHASE_MOTOR_DOMAIN_HALF_MM = 48.5
+_THREE_PHASE_MOTOR_ROTOR_RADIUS_MM = 11.0
+_THREE_PHASE_MOTOR_CORE_INNER_MM = 13.5
+_THREE_PHASE_MOTOR_CORE_OUTER_MM = 29.0
+_THREE_PHASE_MOTOR_YOKE_INNER_MM = 29.0
+_THREE_PHASE_MOTOR_YOKE_OUTER_MM = 39.5
+_THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM = 3.9
+_THREE_PHASE_MOTOR_COIL_RADIUS_MM = 1.05
+_THREE_PHASE_MOTOR_COIL_RADII_MM = (16.2, 19.2, 22.2, 25.2)
+_THREE_PHASE_MOTOR_COIL_CENTER_MM = 20.7
+_THREE_PHASE_MOTOR_COIL_SIDE_MM = 5.4
+_THREE_PHASE_MOTOR_COIL_TURNS = 260
 _ROTATING_FIELD_STEP_DEG = 45.0 / 4.0
 _ROTATING_FIELD_ANGLES_DEG = tuple(
     index * _ROTATING_FIELD_STEP_DEG
     for index in range(round(360.0 / _ROTATING_FIELD_STEP_DEG))
+)
+_ROTATING_FIELD_MOTOR_STEP_DEG = 45.0 / 16.0
+_ROTATING_FIELD_MOTOR_ANGLES_DEG = tuple(
+    index * _ROTATING_FIELD_MOTOR_STEP_DEG
+    for index in range(round(360.0 / _ROTATING_FIELD_MOTOR_STEP_DEG))
+)
+_THREE_PHASE_MOTOR_STEP_DEG = 2.5
+_THREE_PHASE_MOTOR_ANGLES_DEG = tuple(
+    index * _THREE_PHASE_MOTOR_STEP_DEG
+    for index in range(round(360.0 / _THREE_PHASE_MOTOR_STEP_DEG))
 )
 
 
@@ -87,17 +124,33 @@ _TEACHING_MESH_CACHE_LIMIT = 16
 _TEACHING_MESH_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 _TEACHING_MESH_CACHE_LOCK = threading.Lock()
 _TEACHING_MESH_BUILDS: dict[tuple[Any, ...], threading.Lock] = {}
+_ROTATING_MOTOR_BASIS_CACHE: dict[str, dict[str, Any]] = {}
+_ROTATING_MOTOR_BASIS_LOCK = threading.Lock()
+_THREE_PHASE_MOTOR_BASIS_CACHE: dict[str, dict[str, Any]] = {}
+_THREE_PHASE_MOTOR_BASIS_LOCK = threading.Lock()
 # The cached meshes are only useful while a lesson is open; let them go after.
 _TEACHING_MESH_IDLE_SECONDS = 300.0
 _TEACHING_MESH_RELEASE: threading.Timer | None = None
 # Per-frame keys that repeat the mesh; a sweep response carries them once.
 _SWEEP_SHARED_FRAME_KEYS = ("nodes_mm", "triangles", "regions")
+# A lesson only draws and probes a sweep's frames, so the response carries their
+# field arrays at display precision. At full precision Lesson 7's 144 frames
+# were 538 MB of JSON, and Chrome and Edge cannot hold a string that long.
+_SWEEP_ELEMENT_FIELD_KEYS = ("element_b_mag_t", "element_bx_t", "element_by_t")
+_SWEEP_SEGMENT_FIELD_KEYS = ("segment_b_mag_t", "segment_bx_t", "segment_by_t")
+_SWEEP_FLUX_DENSITY_DECIMALS = 4  # 0.1 mT
+_SWEEP_CONTOUR_DECIMALS_MM = 3  # 1 micrometre
+_SWEEP_POTENTIAL_SIGNIFICANT_DIGITS = 6  # of the frame's largest |Az|
 _SWEEP_FRAME_LIST_KEYS = ("frames", "phase_a_frames", "phase_b_frames")
 
 
 def _release_teaching_meshes() -> None:
     with _TEACHING_MESH_CACHE_LOCK:
         _TEACHING_MESH_CACHE.clear()
+    with _ROTATING_MOTOR_BASIS_LOCK:
+        _ROTATING_MOTOR_BASIS_CACHE.clear()
+    with _THREE_PHASE_MOTOR_BASIS_LOCK:
+        _THREE_PHASE_MOTOR_BASIS_CACHE.clear()
 
 
 def _keep_teaching_meshes_while_in_use() -> None:
@@ -146,12 +199,69 @@ def _cached_teaching_mesh(build: Callable[..., dict[str, Any]]) -> Callable[...,
     return cached
 
 
+def _rounded(values: Any, decimals: int) -> Any:
+    """``values`` rounded to ``decimals`` places, or unchanged when it is not a regular array of finite numbers."""
+
+    try:
+        array = np.asarray(values, dtype=float)
+    except (TypeError, ValueError):
+        return values
+    # A missing value would come back as NaN, which is not JSON.
+    if not np.isfinite(array).all():
+        return values
+    return np.round(array, decimals).tolist()
+
+
+def _display_precision_fields(frame: dict[str, Any]) -> dict[str, Any]:
+    """The frame's field arrays at the precision a lesson draws them with.
+
+    Flux density to 0.1 mT, flux-line coordinates to a micrometre and the
+    vector potential to six digits of its largest value in the frame. The
+    frame itself is not changed.
+    """
+
+    rounded: dict[str, Any] = {}
+    for key in _SWEEP_ELEMENT_FIELD_KEYS:
+        if frame.get(key):
+            rounded[key] = _rounded(frame[key], _SWEEP_FLUX_DENSITY_DECIMALS)
+    potential = frame.get("az_nodal")
+    if potential:
+        try:
+            largest = float(np.max(np.abs(np.asarray(potential, dtype=float))))
+        except (TypeError, ValueError):
+            largest = 0.0
+        if math.isfinite(largest) and largest > 0.0:
+            decimals = _SWEEP_POTENTIAL_SIGNIFICANT_DIGITS - 1 - math.floor(math.log10(largest))
+            # Beyond 15 places a double has nothing left to round.
+            if decimals <= 15:
+                rounded["az_nodal"] = _rounded(potential, decimals)
+    levels = frame.get("contour_levels")
+    if levels:
+        rounded["contour_levels"] = [_display_precision_level(level) for level in levels]
+    return rounded
+
+
+def _display_precision_level(level: Any) -> Any:
+    """One flux line's segments and the flux density along them, at display precision."""
+
+    if not isinstance(level, dict):
+        return level
+    rounded = dict(level)
+    if level.get("segments_mm"):
+        rounded["segments_mm"] = _rounded(level["segments_mm"], _SWEEP_CONTOUR_DECIMALS_MM)
+    for key in _SWEEP_SEGMENT_FIELD_KEYS:
+        if level.get(key):
+            rounded[key] = _rounded(level[key], _SWEEP_FLUX_DENSITY_DECIMALS)
+    return rounded
+
+
 def encode_sweep_response(sweep: dict[str, Any]) -> bytes:
     """Encode a lesson sweep as JSON with the mesh every frame shares sent once.
 
     Each solved frame repeats the mesh it was solved on, which made a 32-frame
     sweep about 200 MB. Keys equal in every frame move to ``shared_frame_data``;
-    the lesson client puts them back on each frame.
+    the lesson client puts them back on each frame. Each frame's field arrays
+    are written at display precision, which is a third of their full text.
     """
 
     frame_lists = [sweep[key] for key in _SWEEP_FRAME_LIST_KEYS if sweep.get(key)]
@@ -167,7 +277,10 @@ def encode_sweep_response(sweep: dict[str, Any]) -> bytes:
     for key in _SWEEP_FRAME_LIST_KEYS:
         if sweep.get(key):
             compact[key] = [
-                {name: value for name, value in frame.items() if name not in shared}
+                {
+                    **{name: value for name, value in frame.items() if name not in shared},
+                    **_display_precision_fields(frame),
+                }
                 for frame in sweep[key]
             ]
     compact["shared_frame_data"] = shared
@@ -935,17 +1048,20 @@ def _build_rotor_chase_gmsh_mesh(
             gmsh.model.occ.rotate([(2, rotor_s), (2, rotor_n)], 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, angle_rad)
             source_objects = [(2, left_stator), (2, right_stator), (2, rotor_s), (2, rotor_n)]
             if source_kind == "electromagnet":
-                coil_x_mm = (stator_inner_x_mm + stator_outer_x_mm) / 2.0
-                for x_mm in (-coil_x_mm, coil_x_mm):
-                    for y_mm in (-_ROTOR_CHASE_COIL_Y_MM, _ROTOR_CHASE_COIL_Y_MM):
-                        coil = gmsh.model.occ.addDisk(
-                            x_mm,
-                            y_mm,
-                            0.0,
-                            _ROTOR_CHASE_COIL_RADIUS_MM,
-                            _ROTOR_CHASE_COIL_RADIUS_MM,
-                        )
-                        source_objects.append((2, coil))
+                coil_center_x_mm = (stator_inner_x_mm + stator_outer_x_mm) / 2.0
+                for side in (-1.0, 1.0):
+                    pole_center_x_mm = side * coil_center_x_mm
+                    for dx_mm in _ROTOR_CHASE_SOLENOID_TURN_OFFSETS_MM:
+                        x_mm = pole_center_x_mm + dx_mm
+                        for y_mm in (-_ROTOR_CHASE_SOLENOID_COIL_Y_MM, _ROTOR_CHASE_SOLENOID_COIL_Y_MM):
+                            coil = gmsh.model.occ.addDisk(
+                                x_mm,
+                                y_mm,
+                                0.0,
+                                _ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM,
+                                _ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM,
+                            )
+                            source_objects.append((2, coil))
             gmsh.model.occ.fragment(
                 [(2, domain)],
                 source_objects,
@@ -971,7 +1087,11 @@ def _build_rotor_chase_gmsh_mesh(
             gmsh.model.mesh.field.setNumber(distance_field, "Sampling", 280)
             threshold_field = gmsh.model.mesh.field.add("Threshold")
             gmsh.model.mesh.field.setNumber(threshold_field, "IField", distance_field)
-            chase_edge_lc_mm = max(0.26, edge_lc_mm * 1.2)
+            chase_edge_lc_mm = (
+                max(0.42, edge_lc_mm * 1.45)
+                if source_kind == "electromagnet"
+                else max(0.26, edge_lc_mm * 1.2)
+            )
             gmsh.model.mesh.field.setNumber(threshold_field, "SizeMin", chase_edge_lc_mm)
             gmsh.model.mesh.field.setNumber(threshold_field, "SizeMax", far_lc_mm)
             gmsh.model.mesh.field.setNumber(threshold_field, "DistMin", chase_edge_lc_mm)
@@ -980,7 +1100,7 @@ def _build_rotor_chase_gmsh_mesh(
             gmsh.option.setNumber("Mesh.MeshSizeMin", chase_edge_lc_mm)
             gmsh.option.setNumber("Mesh.MeshSizeMax", far_lc_mm)
             gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 14 if source_kind == "electromagnet" else 24)
             gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
             gmsh.model.mesh.generate(2)
             nodes_mm, triangles = _extract_gmsh_triangles()
@@ -1119,7 +1239,7 @@ def _build_rotating_field_motor_gmsh_mesh(
     *,
     mesh_density: Literal["coarse", "normal", "fine"] = "normal",
 ) -> dict[str, Any]:
-    """Build the four wound poles and circular PM rotor used by Lesson 7."""
+    """Build four wound M350-50A poles joined to a circular steel back-iron ring and PM rotor."""
 
     if not GMSH_AVAILABLE:
         raise Magneto2DExecutionError(
@@ -1128,40 +1248,49 @@ def _build_rotating_field_motor_gmsh_mesh(
         )
 
     _, far_lc_mm, edge_lc_mm, influence_mm = _teaching_mesh_sizes(mesh_density)
-    coil_centers = (
-        (-_ROTATING_FIELD_MOTOR_COIL_CENTER_MM, _ROTATING_FIELD_MOTOR_COIL_SIDE_MM),
-        (-_ROTATING_FIELD_MOTOR_COIL_CENTER_MM, -_ROTATING_FIELD_MOTOR_COIL_SIDE_MM),
-        (_ROTATING_FIELD_MOTOR_COIL_CENTER_MM, _ROTATING_FIELD_MOTOR_COIL_SIDE_MM),
-        (_ROTATING_FIELD_MOTOR_COIL_CENTER_MM, -_ROTATING_FIELD_MOTOR_COIL_SIDE_MM),
-        (-_ROTATING_FIELD_MOTOR_COIL_SIDE_MM, _ROTATING_FIELD_MOTOR_COIL_CENTER_MM),
-        (_ROTATING_FIELD_MOTOR_COIL_SIDE_MM, _ROTATING_FIELD_MOTOR_COIL_CENTER_MM),
-        (-_ROTATING_FIELD_MOTOR_COIL_SIDE_MM, -_ROTATING_FIELD_MOTOR_COIL_CENTER_MM),
-        (_ROTATING_FIELD_MOTOR_COIL_SIDE_MM, -_ROTATING_FIELD_MOTOR_COIL_CENTER_MM),
-    )
+    domain_half = _ROTATING_FIELD_MOTOR_DOMAIN_HALF_MM
+    yoke_inner = _ROTATING_FIELD_MOTOR_YOKE_INNER_MM
+    yoke_outer = _ROTATING_FIELD_MOTOR_YOKE_OUTER_MM
+    core_inner = _ROTATING_FIELD_MOTOR_CORE_INNER_MM
+    core_hw = _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM
+    tooth_overlap = 1.5
+    coil_side = _ROTATING_FIELD_MOTOR_COIL_SIDE_MM
+    coil_centers: list[tuple[float, float]] = []
+    for r_mm in _ROTATING_FIELD_MOTOR_COIL_RADII_MM:
+        coil_centers.extend((
+            (-r_mm, coil_side),
+            (-r_mm, -coil_side),
+            (r_mm, coil_side),
+            (r_mm, -coil_side),
+            (-coil_side, r_mm),
+            (coil_side, r_mm),
+            (-coil_side, -r_mm),
+            (coil_side, -r_mm),
+        ))
     core_rectangles = (
         (
-            -_ROTATING_FIELD_MOTOR_CORE_OUTER_MM,
-            -_ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
-            _ROTATING_FIELD_MOTOR_CORE_OUTER_MM - _ROTATING_FIELD_MOTOR_CORE_INNER_MM,
-            2.0 * _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
+            -(yoke_inner + tooth_overlap),
+            -core_hw,
+            (yoke_inner + tooth_overlap) - core_inner,
+            2.0 * core_hw,
         ),
         (
-            _ROTATING_FIELD_MOTOR_CORE_INNER_MM,
-            -_ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
-            _ROTATING_FIELD_MOTOR_CORE_OUTER_MM - _ROTATING_FIELD_MOTOR_CORE_INNER_MM,
-            2.0 * _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
+            core_inner,
+            -core_hw,
+            (yoke_inner + tooth_overlap) - core_inner,
+            2.0 * core_hw,
         ),
         (
-            -_ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
-            _ROTATING_FIELD_MOTOR_CORE_INNER_MM,
-            2.0 * _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
-            _ROTATING_FIELD_MOTOR_CORE_OUTER_MM - _ROTATING_FIELD_MOTOR_CORE_INNER_MM,
+            -core_hw,
+            core_inner,
+            2.0 * core_hw,
+            (yoke_inner + tooth_overlap) - core_inner,
         ),
         (
-            -_ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
-            -_ROTATING_FIELD_MOTOR_CORE_OUTER_MM,
-            2.0 * _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
-            _ROTATING_FIELD_MOTOR_CORE_OUTER_MM - _ROTATING_FIELD_MOTOR_CORE_INNER_MM,
+            -core_hw,
+            -(yoke_inner + tooth_overlap),
+            2.0 * core_hw,
+            (yoke_inner + tooth_overlap) - core_inner,
         ),
     )
 
@@ -1176,11 +1305,11 @@ def _build_rotating_field_motor_gmsh_mesh(
             gmsh.model.add("openem_rotating_field_motor_teaching")
 
             domain = gmsh.model.occ.addRectangle(
-                -_ROTATING_FIELD_DOMAIN_HALF_MM,
-                -_ROTATING_FIELD_DOMAIN_HALF_MM,
+                -domain_half,
+                -domain_half,
                 0.0,
-                2.0 * _ROTATING_FIELD_DOMAIN_HALF_MM,
-                2.0 * _ROTATING_FIELD_DOMAIN_HALF_MM,
+                2.0 * domain_half,
+                2.0 * domain_half,
             )
             rotor = gmsh.model.occ.addDisk(
                 0.0,
@@ -1189,28 +1318,35 @@ def _build_rotating_field_motor_gmsh_mesh(
                 _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM,
                 _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM,
             )
-            cores = [
-                gmsh.model.occ.addRectangle(x_mm, y_mm, 0.0, width_mm, height_mm)
+            outer_yoke = gmsh.model.occ.addDisk(0.0, 0.0, 0.0, yoke_outer, yoke_outer)
+            inner_yoke = gmsh.model.occ.addDisk(0.0, 0.0, 0.0, yoke_inner, yoke_inner)
+            yoke_ring, _ = gmsh.model.occ.cut([(2, outer_yoke)], [(2, inner_yoke)])
+            teeth = [
+                (2, gmsh.model.occ.addRectangle(x_mm, y_mm, 0.0, width_mm, height_mm))
                 for x_mm, y_mm, width_mm, height_mm in core_rectangles
             ]
+            stator_fused, _ = gmsh.model.occ.fuse(yoke_ring, teeth)
             coils = [
-                gmsh.model.occ.addDisk(
-                    center_x_mm,
-                    center_y_mm,
-                    0.0,
-                    _ROTATING_FIELD_MOTOR_COIL_RADIUS_MM,
-                    _ROTATING_FIELD_MOTOR_COIL_RADIUS_MM,
+                (
+                    2,
+                    gmsh.model.occ.addDisk(
+                        center_x_mm,
+                        center_y_mm,
+                        0.0,
+                        _ROTATING_FIELD_MOTOR_COIL_RADIUS_MM,
+                        _ROTATING_FIELD_MOTOR_COIL_RADIUS_MM,
+                    ),
                 )
                 for center_x_mm, center_y_mm in coil_centers
             ]
             gmsh.model.occ.fragment(
                 [(2, domain)],
-                [(2, rotor), *((2, tag) for tag in cores), *((2, tag) for tag in coils)],
+                [(2, rotor), *stator_fused, *coils],
             )
             gmsh.model.occ.synchronize()
 
             material_curves: list[int] = []
-            domain_edge = _ROTATING_FIELD_DOMAIN_HALF_MM - 1.0e-5
+            domain_edge = domain_half - 1.0e-5
             for _dim, tag in gmsh.model.getEntities(1):
                 x_min, y_min, _z_min, x_max, y_max, _z_max = gmsh.model.getBoundingBox(1, tag)
                 on_outer_boundary = (
@@ -1223,7 +1359,7 @@ def _build_rotating_field_motor_gmsh_mesh(
                     material_curves.append(int(tag))
             if len(material_curves) < 17:
                 raise Magneto2DExecutionError(
-                    "Gmsh did not preserve the rotor, pole, and winding boundaries "
+                    "Gmsh did not preserve the rotor, back-iron, pole, and winding boundaries "
                     "required for the four-pole motor fixture."
                 )
 
@@ -1232,7 +1368,7 @@ def _build_rotating_field_motor_gmsh_mesh(
             gmsh.model.mesh.field.setNumber(distance_field, "Sampling", 280)
             threshold_field = gmsh.model.mesh.field.add("Threshold")
             gmsh.model.mesh.field.setNumber(threshold_field, "IField", distance_field)
-            motor_edge_lc_mm = max(0.28, edge_lc_mm * 1.2)
+            motor_edge_lc_mm = max(0.48, edge_lc_mm * 1.15)
             gmsh.model.mesh.field.setNumber(threshold_field, "SizeMin", motor_edge_lc_mm)
             gmsh.model.mesh.field.setNumber(threshold_field, "SizeMax", far_lc_mm)
             gmsh.model.mesh.field.setNumber(threshold_field, "DistMin", motor_edge_lc_mm)
@@ -1256,10 +1392,10 @@ def _build_rotating_field_motor_gmsh_mesh(
 
     boundary_nodes = _outer_boundary_nodes(
         nodes_mm,
-        x_min_mm=-_ROTATING_FIELD_DOMAIN_HALF_MM,
-        x_max_mm=_ROTATING_FIELD_DOMAIN_HALF_MM,
-        y_min_mm=-_ROTATING_FIELD_DOMAIN_HALF_MM,
-        y_max_mm=_ROTATING_FIELD_DOMAIN_HALF_MM,
+        x_min_mm=-domain_half,
+        x_max_mm=domain_half,
+        y_min_mm=-domain_half,
+        y_max_mm=domain_half,
     )
     if not triangles or not boundary_nodes:
         raise Magneto2DExecutionError(
@@ -1270,8 +1406,8 @@ def _build_rotating_field_motor_gmsh_mesh(
         "triangles": triangles,
         "boundary_nodes": boundary_nodes,
         "source_detail": (
-            f"Gmsh {mesh_density} Lesson 7 motor fixture with four wound M350-50A poles, "
-            "eight copper winding sides, and a circular PM rotor"
+            f"Gmsh {mesh_density} Lesson 6 motor fixture with four wound M350-50A poles, "
+            "circular steel back-iron ring, eight copper winding sides, and a circular PM rotor"
         ),
         "corner_refinement": True,
     }
@@ -1282,7 +1418,7 @@ def _build_three_phase_motor_gmsh_mesh(
     *,
     mesh_density: Literal["coarse", "normal", "fine"] = "normal",
 ) -> dict[str, Any]:
-    """Build six wound M350-50A teaching teeth around a circular PM rotor."""
+    """Build six wound M350-50A teeth fused into a circular back-iron ring around a circular PM rotor."""
 
     if not GMSH_AVAILABLE:
         raise Magneto2DExecutionError(
@@ -1291,6 +1427,13 @@ def _build_three_phase_motor_gmsh_mesh(
         )
 
     _, far_lc_mm, edge_lc_mm, influence_mm = _teaching_mesh_sizes(mesh_density)
+    domain_half = _THREE_PHASE_MOTOR_DOMAIN_HALF_MM
+    yoke_inner = _THREE_PHASE_MOTOR_YOKE_INNER_MM
+    yoke_outer = _THREE_PHASE_MOTOR_YOKE_OUTER_MM
+    core_inner = _THREE_PHASE_MOTOR_CORE_INNER_MM
+    core_hw = _THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM
+    tooth_overlap = 1.5
+    coil_side = _THREE_PHASE_MOTOR_COIL_SIDE_MM
     phase_axes_deg = (0.0, 120.0, 240.0)
     coil_centers: list[tuple[float, float]] = []
     for axis_deg in phase_axes_deg:
@@ -1299,14 +1442,13 @@ def _build_three_phase_motor_gmsh_mesh(
         normal_x, normal_y = -axis_y, axis_x
         for pole_sign in (-1.0, 1.0):
             for side_sign in (-1.0, 1.0):
-                coil_centers.append(
-                    (
-                        pole_sign * _THREE_PHASE_MOTOR_COIL_CENTER_MM * axis_x
-                        + side_sign * _THREE_PHASE_MOTOR_COIL_SIDE_MM * normal_x,
-                        pole_sign * _THREE_PHASE_MOTOR_COIL_CENTER_MM * axis_y
-                        + side_sign * _THREE_PHASE_MOTOR_COIL_SIDE_MM * normal_y,
+                for r_mm in _THREE_PHASE_MOTOR_COIL_RADII_MM:
+                    coil_centers.append(
+                        (
+                            pole_sign * r_mm * axis_x + side_sign * coil_side * normal_x,
+                            pole_sign * r_mm * axis_y + side_sign * coil_side * normal_y,
+                        )
                     )
-                )
 
     with _GMSH_API_LOCK:
         initialize_gmsh()
@@ -1319,27 +1461,31 @@ def _build_three_phase_motor_gmsh_mesh(
             gmsh.model.add("openem_three_phase_motor_teaching")
 
             domain = gmsh.model.occ.addRectangle(
-                -_ROTATING_FIELD_DOMAIN_HALF_MM,
-                -_ROTATING_FIELD_DOMAIN_HALF_MM,
+                -domain_half,
+                -domain_half,
                 0.0,
-                2.0 * _ROTATING_FIELD_DOMAIN_HALF_MM,
-                2.0 * _ROTATING_FIELD_DOMAIN_HALF_MM,
+                2.0 * domain_half,
+                2.0 * domain_half,
             )
             rotor = gmsh.model.occ.addDisk(
                 0.0,
                 0.0,
                 0.0,
-                _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM,
-                _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM,
+                _THREE_PHASE_MOTOR_ROTOR_RADIUS_MM,
+                _THREE_PHASE_MOTOR_ROTOR_RADIUS_MM,
             )
-            cores: list[int] = []
+            outer_yoke = gmsh.model.occ.addDisk(0.0, 0.0, 0.0, yoke_outer, yoke_outer)
+            inner_yoke = gmsh.model.occ.addDisk(0.0, 0.0, 0.0, yoke_inner, yoke_inner)
+            yoke_ring, _ = gmsh.model.occ.cut([(2, outer_yoke)], [(2, inner_yoke)])
+            teeth: list[tuple[int, int]] = []
+            tooth_len = (yoke_inner + tooth_overlap) - core_inner
             for pole_angle_deg in (0.0, 60.0, 120.0, 180.0, 240.0, 300.0):
                 core = gmsh.model.occ.addRectangle(
-                    _THREE_PHASE_MOTOR_CORE_INNER_MM,
-                    -_THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM,
+                    core_inner,
+                    -core_hw,
                     0.0,
-                    _THREE_PHASE_MOTOR_CORE_OUTER_MM - _THREE_PHASE_MOTOR_CORE_INNER_MM,
-                    2.0 * _THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM,
+                    tooth_len,
+                    2.0 * core_hw,
                 )
                 gmsh.model.occ.rotate(
                     [(2, core)],
@@ -1351,25 +1497,29 @@ def _build_three_phase_motor_gmsh_mesh(
                     1.0,
                     math.radians(pole_angle_deg),
                 )
-                cores.append(core)
+                teeth.append((2, core))
+            stator_fused, _ = gmsh.model.occ.fuse(yoke_ring, teeth)
             coils = [
-                gmsh.model.occ.addDisk(
-                    center_x_mm,
-                    center_y_mm,
-                    0.0,
-                    _THREE_PHASE_MOTOR_COIL_RADIUS_MM,
-                    _THREE_PHASE_MOTOR_COIL_RADIUS_MM,
+                (
+                    2,
+                    gmsh.model.occ.addDisk(
+                        center_x_mm,
+                        center_y_mm,
+                        0.0,
+                        _THREE_PHASE_MOTOR_COIL_RADIUS_MM,
+                        _THREE_PHASE_MOTOR_COIL_RADIUS_MM,
+                    ),
                 )
                 for center_x_mm, center_y_mm in coil_centers
             ]
             gmsh.model.occ.fragment(
                 [(2, domain)],
-                [(2, rotor), *((2, tag) for tag in cores), *((2, tag) for tag in coils)],
+                [(2, rotor), *stator_fused, *coils],
             )
             gmsh.model.occ.synchronize()
 
             material_curves: list[int] = []
-            domain_edge = _ROTATING_FIELD_DOMAIN_HALF_MM - 1.0e-5
+            domain_edge = domain_half - 1.0e-5
             for _dim, tag in gmsh.model.getEntities(1):
                 x_min, y_min, _z_min, x_max, y_max, _z_max = gmsh.model.getBoundingBox(1, tag)
                 on_outer_boundary = (
@@ -1380,10 +1530,10 @@ def _build_three_phase_motor_gmsh_mesh(
                 )
                 if not on_outer_boundary:
                     material_curves.append(int(tag))
-            if len(material_curves) < 25:
+            if len(material_curves) < 40:
                 raise Magneto2DExecutionError(
-                    "Gmsh did not preserve the six teeth, PM rotor, and twelve "
-                    "winding-side boundaries required for Lesson 8."
+                    "Gmsh did not preserve the six teeth, circular back-iron, PM rotor, "
+                    "and distributed winding boundaries required for Lesson 7."
                 )
 
             distance_field = gmsh.model.mesh.field.add("Distance")
@@ -1391,7 +1541,7 @@ def _build_three_phase_motor_gmsh_mesh(
             gmsh.model.mesh.field.setNumber(distance_field, "Sampling", 320)
             threshold_field = gmsh.model.mesh.field.add("Threshold")
             gmsh.model.mesh.field.setNumber(threshold_field, "IField", distance_field)
-            motor_edge_lc_mm = max(0.3, edge_lc_mm * 1.25)
+            motor_edge_lc_mm = max(0.48, edge_lc_mm * 1.15)
             gmsh.model.mesh.field.setNumber(threshold_field, "SizeMin", motor_edge_lc_mm)
             gmsh.model.mesh.field.setNumber(threshold_field, "SizeMax", far_lc_mm)
             gmsh.model.mesh.field.setNumber(threshold_field, "DistMin", motor_edge_lc_mm)
@@ -1415,10 +1565,10 @@ def _build_three_phase_motor_gmsh_mesh(
 
     boundary_nodes = _outer_boundary_nodes(
         nodes_mm,
-        x_min_mm=-_ROTATING_FIELD_DOMAIN_HALF_MM,
-        x_max_mm=_ROTATING_FIELD_DOMAIN_HALF_MM,
-        y_min_mm=-_ROTATING_FIELD_DOMAIN_HALF_MM,
-        y_max_mm=_ROTATING_FIELD_DOMAIN_HALF_MM,
+        x_min_mm=-domain_half,
+        x_max_mm=domain_half,
+        y_min_mm=-domain_half,
+        y_max_mm=domain_half,
     )
     if not triangles or not boundary_nodes:
         raise Magneto2DExecutionError(
@@ -1429,8 +1579,8 @@ def _build_three_phase_motor_gmsh_mesh(
         "triangles": triangles,
         "boundary_nodes": boundary_nodes,
         "source_detail": (
-            f"Gmsh {mesh_density} Lesson 8 fixture with six wound M350-50A teeth, "
-            "twelve copper winding sides, and a circular N42 PM rotor"
+            f"Gmsh {mesh_density} Lesson 7 fixture with six wound M350-50A teeth, "
+            "circular steel back-iron ring, distributed copper coils, and a circular N42 PM rotor"
         ),
         "corner_refinement": True,
     }
@@ -2549,6 +2699,139 @@ def run_linear_motor_capstone_fixture(
     return payload
 
 
+_MOTOR_LOOP_RADIUS_MM = 7.5
+_MOTOR_LOOP_WIRE_RADIUS_MM = 2.5
+_MOTOR_LOOP_MAGNET_WIDTH_MM = 18.0
+_MOTOR_LOOP_MAGNET_HALF_HEIGHT_MM = 22.0
+_MOTOR_LOOP_MAGNET_BR_T = 1.28
+_MOTOR_LOOP_MAGNET_MU_R = 1.05
+
+
+def _motor_loop_side_centers_mm(loop_angle_deg: float) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Return active conductor centers ((x1, y1), (x2, y2)) in mm for loop angle delta.
+
+    At delta = 90 deg the loop is horizontal (side 1 on the left carrying +I out,
+    side 2 on the right carrying -I in), matching the 2D schematic and 3D viewer.
+    """
+
+    phi = math.radians(loop_angle_deg - 90.0)
+    x1 = -_MOTOR_LOOP_RADIUS_MM * math.cos(phi)
+    y1 = -_MOTOR_LOOP_RADIUS_MM * math.sin(phi)
+    return (x1, y1), (-x1, -y1)
+
+
+@_cached_teaching_mesh
+def _build_field_force_motor_gmsh_mesh(
+    *,
+    geometry_angle_deg: float = 90.0,
+    pole_gap_mm: float = 8.0,
+    mesh_density: Literal["coarse", "normal", "fine"] = "normal",
+) -> dict[str, Any]:
+    """Mesh two N42 poles and BOTH rotating copper conductors of the motor loop."""
+
+    if not _FORCE_MIN_POLE_GAP_MM <= pole_gap_mm <= _FORCE_MAX_POLE_GAP_MM:
+        raise ValueError("pole_gap_mm must be between 0.5 and 16 mm")
+    if not GMSH_AVAILABLE:
+        raise Magneto2DExecutionError(
+            "Motor-loop meshing requires the Gmsh Python package; no synthetic grid fallback is used."
+        )
+
+    _, far_lc_mm, edge_lc_mm, influence_mm = _teaching_mesh_sizes(mesh_density)
+    mag_inner_x = 12.0 + pole_gap_mm * 0.5
+    mag_outer_x = mag_inner_x + _MOTOR_LOOP_MAGNET_WIDTH_MM
+    mag_hh = _MOTOR_LOOP_MAGNET_HALF_HEIGHT_MM
+    (x1, y1), (x2, y2) = _motor_loop_side_centers_mm(geometry_angle_deg)
+
+    with _GMSH_API_LOCK:
+        initialize_gmsh()
+        try:
+            gmsh.option.setNumber("General.Terminal", 0)
+            gmsh.option.setNumber("Mesh.Algorithm", 6)
+            gmsh.option.setNumber("Mesh.ElementOrder", 1)
+            gmsh.option.setNumber("Mesh.RecombineAll", 0)
+            gmsh.option.setNumber("Mesh.Smoothing", _TEACHING_SMOOTHING_PASSES)
+            gmsh.model.add("openem_field_force_motor_loop")
+
+            domain = gmsh.model.occ.addRectangle(
+                _DOMAIN_X_MIN_MM,
+                _DOMAIN_Y_MIN_MM,
+                0.0,
+                _DOMAIN_X_MAX_MM - _DOMAIN_X_MIN_MM,
+                _DOMAIN_Y_MAX_MM - _DOMAIN_Y_MIN_MM,
+            )
+            left_magnet = gmsh.model.occ.addRectangle(
+                -mag_outer_x,
+                -mag_hh,
+                0.0,
+                _MOTOR_LOOP_MAGNET_WIDTH_MM,
+                2.0 * mag_hh,
+            )
+            right_magnet = gmsh.model.occ.addRectangle(
+                mag_inner_x,
+                -mag_hh,
+                0.0,
+                _MOTOR_LOOP_MAGNET_WIDTH_MM,
+                2.0 * mag_hh,
+            )
+            wire1 = gmsh.model.occ.addDisk(x1, y1, 0.0, _MOTOR_LOOP_WIRE_RADIUS_MM, _MOTOR_LOOP_WIRE_RADIUS_MM)
+            wire2 = gmsh.model.occ.addDisk(x2, y2, 0.0, _MOTOR_LOOP_WIRE_RADIUS_MM, _MOTOR_LOOP_WIRE_RADIUS_MM)
+            gmsh.model.occ.fragment(
+                [(2, domain)],
+                [(2, left_magnet), (2, right_magnet), (2, wire1), (2, wire2)],
+            )
+            gmsh.model.occ.synchronize()
+
+            material_curves: list[int] = []
+            for _dim, tag in gmsh.model.getEntities(1):
+                x_min, y_min, _z_min, x_max, y_max, _z_max = gmsh.model.getBoundingBox(1, tag)
+                is_outer = (
+                    (abs(x_min - _DOMAIN_X_MIN_MM) < 1.0e-5 and abs(x_max - _DOMAIN_X_MIN_MM) < 1.0e-5)
+                    or (abs(x_min - _DOMAIN_X_MAX_MM) < 1.0e-5 and abs(x_max - _DOMAIN_X_MAX_MM) < 1.0e-5)
+                    or (abs(y_min - _DOMAIN_Y_MIN_MM) < 1.0e-5 and abs(y_max - _DOMAIN_Y_MIN_MM) < 1.0e-5)
+                    or (abs(y_min - _DOMAIN_Y_MAX_MM) < 1.0e-5 and abs(y_max - _DOMAIN_Y_MAX_MM) < 1.0e-5)
+                )
+                if not is_outer:
+                    material_curves.append(int(tag))
+
+            distance_field = gmsh.model.mesh.field.add("Distance")
+            gmsh.model.mesh.field.setNumbers(distance_field, "CurvesList", material_curves)
+            gmsh.model.mesh.field.setNumber(distance_field, "Sampling", 120)
+            threshold_field = gmsh.model.mesh.field.add("Threshold")
+            gmsh.model.mesh.field.setNumber(threshold_field, "IField", distance_field)
+            size_min = max(0.95, edge_lc_mm * 1.9)
+            size_max = max(4.8, far_lc_mm * 1.15)
+            gmsh.model.mesh.field.setNumber(threshold_field, "SizeMin", size_min)
+            gmsh.model.mesh.field.setNumber(threshold_field, "SizeMax", size_max)
+            gmsh.model.mesh.field.setNumber(threshold_field, "DistMin", 0.9)
+            gmsh.model.mesh.field.setNumber(threshold_field, "DistMax", influence_mm * 1.5)
+            gmsh.model.mesh.field.setAsBackgroundMesh(threshold_field)
+            gmsh.option.setNumber("Mesh.MeshSizeMin", size_min * 0.8)
+            gmsh.option.setNumber("Mesh.MeshSizeMax", size_max)
+            gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 18)
+            gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+            gmsh.model.mesh.generate(2)
+            nodes_mm, triangles = _extract_gmsh_triangles()
+        except Magneto2DExecutionError:
+            raise
+        except Exception as exc:
+            raise Magneto2DExecutionError(f"Motor-loop Gmsh generation failed: {exc}") from exc
+        finally:
+            gmsh.finalize()
+
+    boundary_nodes = _outer_boundary_nodes(nodes_mm)
+    if not triangles or not boundary_nodes:
+        raise Magneto2DExecutionError("Motor-loop Gmsh mesh is missing triangles or outer boundary nodes.")
+    return {
+        "nodes_mm": nodes_mm,
+        "triangles": triangles,
+        "boundary_nodes": boundary_nodes,
+        "source_detail": (
+            f"Gmsh {mesh_density} 2-conductor rotating motor-loop mesh at {geometry_angle_deg:.1f}°"
+        ),
+    }
+
+
 def run_field_force_motor_fixture(
     *,
     current_a: float = 8.0,
@@ -2557,56 +2840,245 @@ def run_field_force_motor_fixture(
     mesh_density: Literal["coarse", "normal", "fine"] = "normal",
     runner: Any = subprocess.run,
 ) -> dict[str, Any]:
-    """Run a fresh side-conductor FEM solve and project its force into loop torque.
+    """Solve the real 2-conductor rotating motor loop between N42 poles in Magneto2D.
 
-    Magneto2D resolves the active conductor cross-section at ``theta(I, B) =
-    90 deg``. The requested loop-normal angle then sets the projected lever arm
-    of the equal and opposite force pair. Keeping those two operations explicit
-    avoids presenting a 2D solve as a tilted 3D mesh while still ensuring every
-    motor-effect control change is backed by a fresh FEM field/force result.
+    Places BOTH active loop sides (+I and -I) at their true coordinates for
+    ``loop_angle_deg``, solves the coupled 2D magnetostatic field through
+    Magneto2D ``--mode field``, and integrates J x B force on each conductor
+    and total shaft torque about the origin.
     """
 
     if not math.isfinite(loop_angle_deg) or not 0.0 <= loop_angle_deg <= 360.0:
         raise ValueError("loop_angle_deg must be between 0 and 360 degrees")
-
-    payload = run_field_force_fixture(
-        current_a=current_a,
-        pole_gap_mm=pole_gap_mm,
-        mesh_density=mesh_density,
-        runner=runner,
-    )
-    metrics = payload.get("metrics") or {}
-    side_force_y_n = metrics.get("wire_force_y_n")
-    side_force_bil_n = metrics.get("wire_force_bil_n")
-    if side_force_y_n is None or side_force_bil_n is None:
-        raise Magneto2DExecutionError(
-            "Motor-effect FEM solve returned no conductor-force integral."
-        )
+    if not -20.0 <= current_a <= 20.0:
+        raise ValueError("current_a must be between -20 and 20 A")
+    if not _FORCE_MIN_POLE_GAP_MM <= pole_gap_mm <= _FORCE_MAX_POLE_GAP_MM:
+        raise ValueError("pole_gap_mm must be between 0.5 and 16 mm")
 
     resolved_angle_deg = float(loop_angle_deg)
-    side_force_magnitude_n = abs(float(side_force_y_n))
-    torque_max_nm = 0.024 * side_force_magnitude_n
-    torque_sign = -1.0 if current_a >= 0.0 else 1.0
-    torque_nm = (
-        torque_sign
-        * torque_max_nm
-        * math.sin(math.radians(resolved_angle_deg))
-    )
+    # Disk geometry repeats every 180 deg (sides swap signs when crossing 180 deg)
+    geometry_angle_deg = round(resolved_angle_deg % 180.0, 1)
+    if geometry_angle_deg >= 180.0:
+        geometry_angle_deg = 0.0
 
-    payload["fixture"] = "current_force_motor"
-    payload["motor_effect_solve"] = True
-    payload["loop_angle_deg"] = resolved_angle_deg
-    payload["fem_reference_angle_deg"] = 90.0
-    payload["active_side_force_y_n"] = float(side_force_y_n)
-    payload["opposite_side_force_y_n"] = -float(side_force_y_n)
-    payload["side_force_magnitude_n"] = side_force_magnitude_n
-    payload["side_force_bil_n"] = abs(float(side_force_bil_n))
-    payload["net_force_y_n"] = 0.0
-    payload["loop_active_side_spacing_mm"] = 24.0
-    payload["torque_max_nm"] = torque_max_nm
-    payload["torque_nm"] = torque_nm
-    payload["projection_method"] = "fresh_2d_fem_side_force_plus_3d_lever_arm"
-    return payload
+    t0 = time.perf_counter()
+    mesh = _build_field_force_motor_gmsh_mesh(
+        geometry_angle_deg=geometry_angle_deg,
+        pole_gap_mm=round(pole_gap_mm, 3),
+        mesh_density=mesh_density,
+    )
+    nodes_mm: list[list[float]] = mesh["nodes_mm"]
+    triangles: list[list[int]] = mesh["triangles"]
+
+    mag_inner_x = 12.0 + pole_gap_mm * 0.5
+    mag_outer_x = mag_inner_x + _MOTOR_LOOP_MAGNET_WIDTH_MM
+    mag_hh = _MOTOR_LOOP_MAGNET_HALF_HEIGHT_MM
+    (x1, y1), (x2, y2) = _motor_loop_side_centers_mm(resolved_angle_deg)
+    r_w2 = (_MOTOR_LOOP_WIRE_RADIUS_MM + 1.0e-4) ** 2
+    area_wire_m2 = math.pi * (_MOTOR_LOOP_WIRE_RADIUS_MM * 1.0e-3) ** 2
+    j_mag = current_a / area_wire_m2
+
+    regions: list[str] = []
+    elements: list[dict[str, Any]] = []
+    side_tag: list[int] = []  # 1 = side1 (+I), -1 = side2 (-I), 0 = other
+    for a, b, c in triangles:
+        cx = (nodes_mm[a][0] + nodes_mm[b][0] + nodes_mm[c][0]) / 3.0
+        cy = (nodes_mm[a][1] + nodes_mm[b][1] + nodes_mm[c][1]) / 3.0
+        if -mag_outer_x <= cx <= -mag_inner_x and -mag_hh <= cy <= mag_hh:
+            regions.append("force_magnet_n")
+            side_tag.append(0)
+            elements.append({
+                "material_id": 1,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [_MOTOR_LOOP_MAGNET_BR_T, 0.0],
+            })
+        elif mag_inner_x <= cx <= mag_outer_x and -mag_hh <= cy <= mag_hh:
+            regions.append("force_magnet_s")
+            side_tag.append(0)
+            elements.append({
+                "material_id": 1,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [_MOTOR_LOOP_MAGNET_BR_T, 0.0],
+            })
+        elif (cx - x1) ** 2 + (cy - y1) ** 2 <= r_w2:
+            regions.append("tooth_coil_out" if current_a >= 0.0 else "tooth_coil_in")
+            side_tag.append(1)
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": j_mag,
+                "remanence_t": [0.0, 0.0],
+            })
+        elif (cx - x2) ** 2 + (cy - y2) ** 2 <= r_w2:
+            regions.append("tooth_coil_in" if current_a >= 0.0 else "tooth_coil_out")
+            side_tag.append(-1)
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": -j_mag,
+                "remanence_t": [0.0, 0.0],
+            })
+        else:
+            regions.append("air")
+            side_tag.append(0)
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [0.0, 0.0],
+            })
+
+    problem = {
+        "kind": "magnetostatic_problem",
+        "version": "1.0",
+        "units": {"length": "mm"},
+        "mesh": {"nodes": nodes_mm, "triangles": triangles},
+        "materials": [
+            {"kind": "linear", "mu_r": 1.0},
+            {"kind": "linear", "mu_r": _MOTOR_LOOP_MAGNET_MU_R},
+        ],
+        "elements": elements,
+        "boundaries": {"dirichlet_az_zero_nodes": mesh["boundary_nodes"]},
+    }
+
+    executable = ensure_magneto2d_binary() if runner is subprocess.run else None
+    with tempfile.TemporaryDirectory(prefix="openem_field_force_motor_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        input_path = tmp_path / "problem.json"
+        output_path = tmp_path / "report.json"
+        input_path.write_bytes(fast_json.dumps_bytes(problem))
+        completed = _run_teaching_solver(
+            runner,
+            [
+                str(executable or "magneto2d"),
+                str(input_path),
+                "--mode",
+                "field",
+                "-o",
+                str(output_path),
+            ],
+            cwd=tmp_path,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "unknown solver failure").strip()
+            raise Magneto2DExecutionError(f"Motor-loop solve failed: {detail}")
+        if not output_path.exists():
+            raise Magneto2DExecutionError("Motor-loop solve produced no report")
+        try:
+            report: dict[str, Any] = fast_json.loads(output_path.read_bytes())
+        except json.JSONDecodeError as exc:
+            raise Magneto2DExecutionError("Motor-loop solve returned invalid JSON") from exc
+
+    solution = report["solution"]
+    az_nodal: list[float] = solution["az_nodal"]
+    fields: list[dict[str, float]] = solution["element_fields"]
+    if len(az_nodal) != len(nodes_mm) or len(fields) != len(triangles):
+        raise Magneto2DExecutionError("Motor-loop solve returned a field that does not match its mesh")
+
+    depth_m = _TEACHING_DEPTH_MM * 1.0e-3
+    f1x = f1y = f2x = f2y = torque_nm = 0.0
+    center_bx_samples: list[float] = []
+    for (a, b, c), s_tag, fld in zip(triangles, side_tag, fields):
+        xa, ya = nodes_mm[a]
+        xb, yb = nodes_mm[b]
+        xc, yc = nodes_mm[c]
+        cx_mm = (xa + xb + xc) / 3.0
+        cy_mm = (ya + yb + yc) / 3.0
+        if cx_mm * cx_mm + cy_mm * cy_mm <= 9.0:
+            center_bx_samples.append(fld["bx"])
+        if s_tag == 0:
+            continue
+        area_m2 = 0.5 * abs((xb - xa) * (yc - ya) - (xc - xa) * (yb - ya)) * 1.0e-6
+        jz = s_tag * j_mag
+        fx = -jz * fld["by"] * area_m2 * depth_m
+        fy = +jz * fld["bx"] * area_m2 * depth_m
+        torque_nm += (cx_mm * 1.0e-3) * fy - (cy_mm * 1.0e-3) * fx
+        if s_tag > 0:
+            f1x += fx
+            f1y += fy
+        else:
+            f2x += fx
+            f2y += fy
+
+    center_bx_t = sum(center_bx_samples) / len(center_bx_samples) if center_bx_samples else 0.0
+    side_force_magnitude_n = 0.5 * (math.hypot(f1x, f1y) + math.hypot(f2x, f2y))
+    side_force_bil_n = abs(center_bx_t * current_a * depth_m)
+    loop_spacing_m = 2.0 * _MOTOR_LOOP_RADIUS_MM * 1.0e-3
+    torque_max_nm = loop_spacing_m * max(side_force_magnitude_n, side_force_bil_n)
+
+    levels = generate_contour_levels(az_nodal, nodes_mm=nodes_mm, triangles=triangles)
+    contours = generate_contour_segments(nodes_mm, triangles, az_nodal, levels)
+    elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
+
+    return {
+        "schema_version": "openem.teaching_field.v1",
+        "fixture": "current_force_motor",
+        "solved": True,
+        "motor_effect_solve": True,
+        "current_a": current_a,
+        "pole_gap_mm": pole_gap_mm,
+        "wire_radius_mm": _MOTOR_LOOP_WIRE_RADIUS_MM,
+        "loop_radius_mm": _MOTOR_LOOP_RADIUS_MM,
+        "teaching_depth_mm": _TEACHING_DEPTH_MM,
+        "magnet_inner_x_mm": mag_inner_x,
+        "magnet_outer_x_mm": mag_outer_x,
+        "magnet_half_height_mm": mag_hh,
+        "loop_angle_deg": resolved_angle_deg,
+        "fem_reference_angle_deg": 90.0,
+        "side1_x_mm": x1,
+        "side1_y_mm": y1,
+        "side2_x_mm": x2,
+        "side2_y_mm": y2,
+        "side1_force_x_n": f1x,
+        "side1_force_y_n": f1y,
+        "side2_force_x_n": f2x,
+        "side2_force_y_n": f2y,
+        "active_side_force_y_n": f1y,
+        "opposite_side_force_y_n": f2y,
+        "side_force_magnitude_n": side_force_magnitude_n,
+        "side_force_bil_n": side_force_bil_n,
+        "net_force_y_n": f1y + f2y,
+        "loop_active_side_spacing_mm": 2.0 * _MOTOR_LOOP_RADIUS_MM,
+        "torque_max_nm": torque_max_nm,
+        "torque_nm": torque_nm,
+        "projection_method": "two_conductor_2d_fem_loop",
+        "config_summary": {
+            "topology": "Two-conductor rotating motor loop between N42 poles",
+            "slots": 0,
+            "poles": 2,
+            "stator_od_mm": _DOMAIN_X_MAX_MM - _DOMAIN_X_MIN_MM,
+            "rotor_od_mm": 2.0 * _MOTOR_LOOP_RADIUS_MM,
+            "magnet_thickness_mm": _MOTOR_LOOP_MAGNET_WIDTH_MM,
+        },
+        "mesh_info": {
+            "num_nodes": len(nodes_mm),
+            "num_triangles": len(triangles),
+            "pole_pitch_deg": 360.0,
+            "n_pole_pitches": 1,
+            "total_span_deg": 360.0,
+            "mesh_source": "gmsh",
+            "mesh_source_detail": mesh["source_detail"],
+        },
+        "nodes_mm": nodes_mm,
+        "triangles": triangles,
+        "regions": regions,
+        "n_pole_pitches": 1,
+        "total_span_deg": 360.0,
+        "generation_time_ms": elapsed_ms,
+        "az_nodal": az_nodal,
+        "element_b_mag_t": [fld["b_mag"] for fld in fields],
+        "element_bx_t": [fld["bx"] for fld in fields],
+        "element_by_t": [fld["by"] for fld in fields],
+        "contour_levels": [_contour_payload(contour) for contour in contours],
+        "az_min": min(az_nodal),
+        "az_max": max(az_nodal),
+        "metrics": {
+            "wire_force_x_n": f1x + f2x,
+            "wire_force_y_n": f1y,
+            "wire_force_magnitude_n": side_force_magnitude_n,
+            "wire_force_bil_n": side_force_bil_n,
+            "wire_mean_bx_t": center_bx_t,
+            "airgap_bx_center_t": center_bx_t,
+            "torque_nm": torque_nm,
+        },
+    }
 
 
 def _mirror_mesh_left_right(mesh: dict[str, Any]) -> dict[str, Any]:
@@ -2636,6 +3108,276 @@ def _rotor_chase_mesh(*, rotor_angle_deg: float, **mesh_options: Any) -> dict[st
     )
 
 
+def _run_rotor_chase_solenoid_field(
+    *,
+    field_source: Literal["stator", "rotor", "combined"],
+    normalized_angle_deg: float,
+    pole_gap_mm: float,
+    source_current_a: float,
+    mesh_density: Literal["coarse", "normal", "fine"],
+    runner: Any,
+) -> dict[str, Any]:
+    """Solve Lesson 5's distributed-solenoid electromagnet through Magneto2D --mode field."""
+
+    t0 = time.perf_counter()
+    mesh = _rotor_chase_mesh(
+        rotor_angle_deg=normalized_angle_deg,
+        pole_gap_mm=pole_gap_mm,
+        source_kind="electromagnet",
+        mesh_density=mesh_density,
+    )
+    nodes_mm: list[list[float]] = mesh["nodes_mm"]
+    triangles: list[list[int]] = mesh["triangles"]
+
+    rotor_hl = _ROTOR_CHASE_ROTOR_LENGTH_MM / 2.0
+    rotor_hh = _ROTOR_CHASE_ROTOR_THICKNESS_MM / 2.0
+    stator_inner_x = rotor_hl + pole_gap_mm
+    stator_outer_x = stator_inner_x + _FORCE_MAGNET_WIDTH_MM
+    pole_center_x = 0.5 * (stator_inner_x + stator_outer_x)
+    stator_hh = _FORCE_MAGNET_HALF_HEIGHT_MM
+
+    stator_enabled = field_source != "rotor"
+    rotor_enabled = field_source != "stator"
+    n_turns_per_pole = len(_ROTOR_CHASE_SOLENOID_TURN_OFFSETS_MM)
+    turns_per_disk = _ROTOR_CHASE_SOLENOID_TURNS / float(n_turns_per_pole)
+    disk_area_m2 = math.pi * (_ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM * 1.0e-3) ** 2
+    j_mag = (source_current_a * turns_per_disk / disk_area_m2) if stator_enabled else 0.0
+    r_coil2 = (_ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM + 1.0e-4) ** 2
+
+    coil_disks: list[tuple[float, float, float]] = []
+    for side in (-1.0, 1.0):
+        px = side * pole_center_x
+        for dx_mm in _ROTOR_CHASE_SOLENOID_TURN_OFFSETS_MM:
+            cx_w = px + dx_mm
+            coil_disks.append((cx_w, _ROTOR_CHASE_SOLENOID_COIL_Y_MM, +1.0))
+            coil_disks.append((cx_w, -_ROTOR_CHASE_SOLENOID_COIL_Y_MM, -1.0))
+
+    ang_rad = math.radians(normalized_angle_deg)
+    cos_a = math.cos(ang_rad)
+    sin_a = math.sin(ang_rad)
+    rotor_br = (
+        [_ROTOR_CHASE_MAGNET_BR_T * cos_a, _ROTOR_CHASE_MAGNET_BR_T * sin_a]
+        if rotor_enabled
+        else [0.0, 0.0]
+    )
+
+    regions: list[str] = []
+    elements: list[dict[str, Any]] = []
+    centroids_areas: list[tuple[float, float, float]] = []
+    for a, b, c in triangles:
+        xa, ya = nodes_mm[a]
+        xb, yb = nodes_mm[b]
+        xc, yc = nodes_mm[c]
+        cx = (xa + xb + xc) / 3.0
+        cy = (ya + yb + yc) / 3.0
+        area_m2 = 0.5 * abs((xb - xa) * (yc - ya) - (xc - xa) * (yb - ya)) * 1.0e-6
+        centroids_areas.append((cx, cy, area_m2))
+
+        lx = cx * cos_a + cy * sin_a
+        ly = -cx * sin_a + cy * cos_a
+        if -rotor_hl <= lx <= rotor_hl and -rotor_hh <= ly <= rotor_hh:
+            regions.append("magnet_s" if lx < 0.0 else "magnet_n")
+            elements.append({
+                "material_id": 1,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": rotor_br,
+            })
+            continue
+
+        hit_sign: float | None = None
+        if abs(cy) >= _ROTOR_CHASE_SOLENOID_COIL_Y_MM - _ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM - 0.1:
+            for wx, wy, y_sign in coil_disks:
+                dx = cx - wx
+                dy = cy - wy
+                if dx * dx + dy * dy <= r_coil2:
+                    hit_sign = y_sign
+                    break
+        if hit_sign is not None:
+            regions.append("wire")
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": hit_sign * j_mag,
+                "remanence_t": [0.0, 0.0],
+            })
+        elif (-stator_outer_x <= cx <= -stator_inner_x or stator_inner_x <= cx <= stator_outer_x) and -stator_hh <= cy <= stator_hh:
+            regions.append("stator_yoke")
+            elements.append({
+                "material_id": 2,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [0.0, 0.0],
+            })
+        else:
+            regions.append("air")
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [0.0, 0.0],
+            })
+
+    problem = {
+        "kind": "magnetostatic_problem",
+        "version": "1.0",
+        "units": {"length": "mm"},
+        "mesh": {"nodes": nodes_mm, "triangles": triangles},
+        "materials": [
+            {"kind": "linear", "mu_r": 1.0},
+            {"kind": "linear", "mu_r": _ROTOR_CHASE_MAGNET_MU_R},
+            {"kind": "linear", "mu_r": _ROTOR_CHASE_STEEL_MU_R},
+        ],
+        "elements": elements,
+        "boundaries": {"dirichlet_az_zero_nodes": mesh["boundary_nodes"]},
+    }
+
+    executable = ensure_magneto2d_binary() if runner is subprocess.run else None
+    with tempfile.TemporaryDirectory(prefix="openem_rotor_chase_solenoid_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        input_path = tmp_path / "problem.json"
+        output_path = tmp_path / "report.json"
+        input_path.write_bytes(fast_json.dumps_bytes(problem))
+        completed = _run_teaching_solver(
+            runner,
+            [
+                str(executable or "magneto2d"),
+                str(input_path),
+                "--mode",
+                "field",
+                "-o",
+                str(output_path),
+            ],
+            cwd=tmp_path,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "unknown solver failure").strip()
+            raise Magneto2DExecutionError(f"Rotor-chase solenoid solve failed: {detail}")
+        if not output_path.exists():
+            raise Magneto2DExecutionError("Rotor-chase solenoid solve produced no report")
+        try:
+            report: dict[str, Any] = fast_json.loads(output_path.read_bytes())
+        except json.JSONDecodeError as exc:
+            raise Magneto2DExecutionError("Rotor-chase solenoid solve returned invalid JSON") from exc
+
+    solution = report["solution"]
+    az_nodal: list[float] = solution["az_nodal"]
+    fields: list[dict[str, float]] = solution["element_fields"]
+    if len(az_nodal) != len(nodes_mm) or len(fields) != len(triangles):
+        raise Magneto2DExecutionError("Rotor-chase solenoid solve returned mismatched mesh fields")
+
+    element_bx_t = [float(f["bx"]) for f in fields]
+    element_by_t = [float(f["by"]) for f in fields]
+    element_b_mag_t = [float(f["b_mag"]) for f in fields]
+
+    center_bx_num = center_by_num = center_area = 0.0
+    working_gap_b: list[float] = []
+    outside_b: list[float] = []
+    iron_b: list[float] = []
+    for (cx, cy, area_m2), reg, bx, by, bm in zip(
+        centroids_areas, regions, element_bx_t, element_by_t, element_b_mag_t
+    ):
+        if reg == "air":
+            r = math.hypot(cx, cy)
+            if r <= 6.0:
+                center_bx_num += bx * area_m2
+                center_by_num += by * area_m2
+                center_area += area_m2
+                working_gap_b.append(bm)
+        elif reg == "stator_yoke":
+            iron_b.append(bm)
+        if abs(cx) >= 36.0 or abs(cy) >= 27.0:
+            outside_b.append(bm)
+
+    center_bx = center_bx_num / center_area if center_area > 0.0 else 0.0
+    center_by = center_by_num / center_area if center_area > 0.0 else 0.0
+    center_b = math.hypot(center_bx, center_by)
+    center_angle_deg = (math.degrees(math.atan2(center_by, center_bx)) + 360.0) % 360.0
+    solve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    levels = generate_contour_levels(az_nodal, nodes_mm=nodes_mm, triangles=triangles)
+    contours = generate_contour_segments(nodes_mm, triangles, az_nodal, levels)
+
+    return {
+        "schema_version": "openem.teaching_field.v1",
+        "fixture": f"rotor_chase_coil_{field_source}",
+        "steel_return": False,
+        "steel_shape": "bar",
+        "steel_center_x_mm": pole_gap_mm,
+        "steel_center_y_mm": 0.0,
+        "magnet_center_x_mm": 0.0,
+        "magnet_center_y_mm": 0.0,
+        "magnet_angle_deg": normalized_angle_deg,
+        "magnet2_enabled": False,
+        "magnet2_center_x_mm": 44.0,
+        "magnet2_center_y_mm": 0.0,
+        "magnet2_angle_deg": 0.0,
+        "steel_angle_deg": 0.0,
+        "wire_current_a": source_current_a,
+        "solved": True,
+        "config_summary": {
+            "topology": "Wound M350-50A stator poles with a free PM rotor",
+            "slots": 0,
+            "poles": 4,
+            "stator_od_mm": 100.0,
+            "rotor_od_mm": _ROTOR_CHASE_ROTOR_LENGTH_MM,
+            "magnet_thickness_mm": _ROTOR_CHASE_ROTOR_THICKNESS_MM,
+            "stack_length_mm": 10.0,
+        },
+        "mesh_info": {
+            "num_nodes": len(nodes_mm),
+            "num_triangles": len(triangles),
+            "pole_pitch_deg": 360.0,
+            "n_pole_pitches": 1,
+            "total_span_deg": 360.0,
+            "mesh_source_detail": mesh.get("source_detail", ""),
+            "mesh_source": "gmsh",
+            "corner_refinement": True,
+            "mesh_density": mesh_density,
+        },
+        "n_pole_pitches": 1,
+        "total_span_deg": 360.0,
+        "generation_time_ms": int(round(solve_ms)),
+        "field_source": field_source,
+        "source_kind": "electromagnet",
+        "source_current_a": source_current_a,
+        "rotor_angle_deg": normalized_angle_deg,
+        "pole_gap_mm": pole_gap_mm,
+        "rotor_length_mm": _ROTOR_CHASE_ROTOR_LENGTH_MM,
+        "rotor_thickness_mm": _ROTOR_CHASE_ROTOR_THICKNESS_MM,
+        "stator_magnet_width_mm": _FORCE_MAGNET_WIDTH_MM,
+        "stator_magnet_half_height_mm": _FORCE_MAGNET_HALF_HEIGHT_MM,
+        "coil_radius_mm": _ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM,
+        "coil_y_mm": _ROTOR_CHASE_SOLENOID_COIL_Y_MM,
+        "coil_turns": _ROTOR_CHASE_SOLENOID_TURNS,
+        "coil_turn_offsets_mm": list(_ROTOR_CHASE_SOLENOID_TURN_OFFSETS_MM),
+        "magnet_only": False,
+        "bh_curve": None,
+        "mesh_density": mesh_density,
+        "nodes_mm": nodes_mm,
+        "triangles": triangles,
+        "regions": regions,
+        "az_nodal": az_nodal,
+        "az_min": min(az_nodal) if az_nodal else 0.0,
+        "az_max": max(az_nodal) if az_nodal else 0.0,
+        "element_bx_t": element_bx_t,
+        "element_by_t": element_by_t,
+        "element_b_mag_t": element_b_mag_t,
+        "contour_levels": [_contour_payload(c) for c in contours],
+        "metrics": {
+            "working_gap_mean_b_t": sum(working_gap_b) / len(working_gap_b) if working_gap_b else 0.0,
+            "outside_field_mean_b_t": sum(outside_b) / len(outside_b) if outside_b else 0.0,
+            "return_path_mean_b_t": None,
+            "peak_b_t": max(element_b_mag_t) if element_b_mag_t else 0.0,
+            "probe_tangential_b_t": None,
+            "iron_mean_b_t": sum(iron_b) / len(iron_b) if iron_b else 0.0,
+            "center_bx_t": center_bx,
+            "center_by_t": center_by,
+            "center_b_t": center_b,
+            "center_field_angle_deg": center_angle_deg,
+            "triangle_count": len(triangles),
+            "node_count": len(nodes_mm),
+            "solve_ms": solve_ms,
+        },
+    }
+
+
 def run_rotor_chase_fixture(
     *,
     field_source: Literal["stator", "rotor", "combined"] = "combined",
@@ -2660,6 +3402,15 @@ def run_rotor_chase_fixture(
         raise ValueError("pole_gap_mm must be between 2 and 16 mm")
 
     normalized_angle_deg = rotor_angle_deg % 360.0
+    if source_kind == "electromagnet":
+        return _run_rotor_chase_solenoid_field(
+            field_source=field_source,
+            normalized_angle_deg=normalized_angle_deg,
+            pole_gap_mm=pole_gap_mm,
+            source_current_a=source_current_a,
+            mesh_density=mesh_density,
+            runner=runner,
+        )
     executable = ensure_magneto2d_binary() if runner is subprocess.run else None
     request: dict[str, Any] = {
         "fixture": (
@@ -2891,71 +3642,160 @@ def run_rotating_field_sweep(
     }
 
 
-def run_rotating_field_motor_fixture(
+RotatingFieldMotorComponent = Literal["combined", "stator", "rotor", "phase_a", "phase_b"]
+
+
+def _classify_rotating_field_motor_regions(
+    nodes_mm: list[list[float]],
+    triangles: list[list[int]],
+) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
+    """Classify Lesson 6 four-pole back-iron motor triangles and precompute probe masks."""
+
+    coil_side = _ROTATING_FIELD_MOTOR_COIL_SIDE_MM
+    coil_defs: list[tuple[str, float, float]] = []
+    for r_mm in _ROTATING_FIELD_MOTOR_COIL_RADII_MM:
+        coil_defs.extend((
+            ("phase_a_left_top", -r_mm, coil_side),
+            ("phase_a_left_bottom", -r_mm, -coil_side),
+            ("phase_a_right_top", r_mm, coil_side),
+            ("phase_a_right_bottom", r_mm, -coil_side),
+            ("phase_b_top_left", -coil_side, r_mm),
+            ("phase_b_top_right", coil_side, r_mm),
+            ("phase_b_bottom_left", -coil_side, -r_mm),
+            ("phase_b_bottom_right", coil_side, -r_mm),
+        ))
+    r_coil2 = (_ROTATING_FIELD_MOTOR_COIL_RADIUS_MM + 1.0e-4) ** 2
+    rotor_r = _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM
+    core_inner = _ROTATING_FIELD_MOTOR_CORE_INNER_MM
+    yoke_inner = _ROTATING_FIELD_MOTOR_YOKE_INNER_MM
+    yoke_outer = _ROTATING_FIELD_MOTOR_YOKE_OUTER_MM
+    core_hw = _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM
+
+    regions: list[str] = []
+    center_weights = np.zeros(len(triangles), dtype=np.float64)
+    outside_mask = np.zeros(len(triangles), dtype=bool)
+    iron_mask = np.zeros(len(triangles), dtype=bool)
+    for idx, (a, b, c) in enumerate(triangles):
+        xa, ya = nodes_mm[a]
+        xb, yb = nodes_mm[b]
+        xc, yc = nodes_mm[c]
+        cx = (xa + xb + xc) / 3.0
+        cy = (ya + yb + yc) / 3.0
+        r = math.hypot(cx, cy)
+        area_m2 = 0.5 * abs((xb - xa) * (yc - ya) - (xc - xa) * (yb - ya)) * 1.0e-6
+        if r <= 6.0:
+            center_weights[idx] = area_m2
+        if r >= yoke_outer + 1.0:
+            outside_mask[idx] = True
+
+        if r <= rotor_r:
+            regions.append("motor_rotor_magnet")
+            continue
+
+        hit_coil: str | None = None
+        for name, wx, wy in coil_defs:
+            dx = cx - wx
+            dy = cy - wy
+            if dx * dx + dy * dy <= r_coil2:
+                hit_coil = name
+                break
+        if hit_coil is not None:
+            regions.append(hit_coil)
+        elif yoke_inner <= r <= yoke_outer:
+            regions.append("motor_stator_yoke")
+            iron_mask[idx] = True
+        elif (
+            (core_inner <= abs(cx) <= yoke_inner and abs(cy) <= core_hw)
+            or (core_inner <= abs(cy) <= yoke_inner and abs(cx) <= core_hw)
+        ):
+            regions.append("motor_stator_pole")
+            iron_mask[idx] = True
+        else:
+            regions.append("air")
+
+    return regions, center_weights, outside_mask, iron_mask
+
+
+def _solve_rotating_field_motor_basis_case(
     *,
-    electrical_angle_deg: float = 0.0,
-    rotor_angle_deg: float = -_ROTATING_FIELD_MOTOR_LAG_DEG,
-    peak_current_a: float = 8.0,
-    field_component: Literal["combined", "stator", "rotor"] = "combined",
-    mesh_density: Literal["coarse", "normal", "fine"] = "normal",
-    imported_mesh: dict[str, Any] | None = None,
-    solve: bool = True,
-    runner: Any = subprocess.run,
-) -> dict[str, Any]:
-    """Build or solve one four-pole, two-phase stator frame with its PM rotor."""
+    mesh: dict[str, Any],
+    regions: list[str],
+    ia_a: float,
+    ib_a: float,
+    rotor_br_t: tuple[float, float],
+    executable: Any,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Solve one linear basis state of the four-pole back-iron motor via Magneto2D --mode field."""
 
-    if not 0.0 <= peak_current_a <= 20.0:
-        raise ValueError("peak_current_a must be between 0 and 20 A")
-    if field_component not in {"combined", "stator", "rotor"}:
-        raise ValueError("field_component must be combined, stator, or rotor")
-    if not math.isfinite(electrical_angle_deg) or not math.isfinite(rotor_angle_deg):
-        raise ValueError("electrical_angle_deg and rotor_angle_deg must be finite")
-
-    normalized_angle_deg = electrical_angle_deg % 360.0
-    normalized_rotor_angle_deg = rotor_angle_deg % 360.0
-    angle_rad = math.radians(normalized_angle_deg)
-    phase_a_current_a = peak_current_a * math.cos(angle_rad)
-    phase_b_current_a = peak_current_a * math.sin(angle_rad)
-    executable = ensure_magneto2d_binary() if runner is subprocess.run else None
-    solver_fixture = {
-        "combined": "rotating_field_motor",
-        "stator": "rotating_field_motor_stator",
-        "rotor": "rotating_field_motor_rotor",
-    }[field_component]
-    request: dict[str, Any] = {
-        "fixture": solver_fixture,
-        "steel_return": False,
-        "steel_shape": "bar",
-        "steel_center_x_mm": 0.0,
-        "steel_center_y_mm": 0.0,
-        "magnet_center_x_mm": 0.0,
-        "magnet_center_y_mm": 0.0,
-        # The PM orientation and electrical phase need independent angles.
-        "magnet_angle_deg": normalized_rotor_angle_deg,
-        "steel_angle_deg": normalized_angle_deg,
-        "wire_current_a": peak_current_a,
-        "mesh_density": mesh_density,
-        "solve": solve,
+    coil_area_m2 = (
+        len(_ROTATING_FIELD_MOTOR_COIL_RADII_MM)
+        * math.pi
+        * (_ROTATING_FIELD_MOTOR_COIL_RADIUS_MM * 1.0e-3) ** 2
+    )
+    turns = float(_ROTATING_FIELD_MOTOR_COIL_TURNS)
+    coil_j = {
+        "phase_a_left_top": ia_a * turns / coil_area_m2,
+        "phase_a_left_bottom": -ia_a * turns / coil_area_m2,
+        "phase_a_right_top": ia_a * turns / coil_area_m2,
+        "phase_a_right_bottom": -ia_a * turns / coil_area_m2,
+        "phase_b_top_left": ib_a * turns / coil_area_m2,
+        "phase_b_top_right": -ib_a * turns / coil_area_m2,
+        "phase_b_bottom_left": ib_a * turns / coil_area_m2,
+        "phase_b_bottom_right": -ib_a * turns / coil_area_m2,
     }
-    if imported_mesh is not None:
-        request["imported_mesh"] = imported_mesh
-    elif runner is subprocess.run:
-        request["imported_mesh"] = _build_rotating_field_motor_gmsh_mesh(
-            mesh_density=mesh_density
-        )
+    br_vec = [rotor_br_t[0], rotor_br_t[1]]
+    elements: list[dict[str, Any]] = []
+    for reg in regions:
+        if reg == "motor_rotor_magnet":
+            elements.append({
+                "material_id": 1,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": br_vec,
+            })
+        elif reg in coil_j:
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": coil_j[reg],
+                "remanence_t": [0.0, 0.0],
+            })
+        elif reg in ("motor_stator_pole", "motor_stator_yoke"):
+            elements.append({
+                "material_id": 2,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [0.0, 0.0],
+            })
+        else:
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [0.0, 0.0],
+            })
 
-    with tempfile.TemporaryDirectory(prefix="openem_rotating_field_motor_") as tmp_dir:
+    problem = {
+        "kind": "magnetostatic_problem",
+        "version": "1.0",
+        "units": {"length": "mm"},
+        "mesh": {"nodes": mesh["nodes_mm"], "triangles": mesh["triangles"]},
+        "materials": [
+            {"kind": "linear", "mu_r": 1.0},
+            {"kind": "linear", "mu_r": _ROTOR_CHASE_MAGNET_MU_R},
+            {"kind": "linear", "mu_r": _ROTOR_CHASE_STEEL_MU_R},
+        ],
+        "elements": elements,
+        "boundaries": {"dirichlet_az_zero_nodes": mesh["boundary_nodes"]},
+    }
+    with tempfile.TemporaryDirectory(prefix="openem_rotating_motor_basis_") as tmp_dir:
         tmp_path = Path(tmp_dir)
-        input_path = tmp_path / "request.json"
+        input_path = tmp_path / "problem.json"
         output_path = tmp_path / "report.json"
-        input_path.write_bytes(fast_json.dumps_bytes(request))
+        input_path.write_bytes(fast_json.dumps_bytes(problem))
         completed = _run_teaching_solver(
-            runner,
+            subprocess.run,
             [
                 str(executable or "magneto2d"),
                 str(input_path),
                 "--mode",
-                "teaching",
+                "field",
                 "-o",
                 str(output_path),
             ],
@@ -2963,17 +3803,339 @@ def run_rotating_field_motor_fixture(
         )
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "unknown solver failure").strip()
-            raise Magneto2DExecutionError(
-                f"Rotating-field motor fixture failed: {detail}"
-            )
+            raise Magneto2DExecutionError(f"Rotating-field motor solve failed: {detail}")
         if not output_path.exists():
-            raise Magneto2DExecutionError("Rotating-field motor fixture produced no report")
-        try:
-            payload: dict[str, Any] = fast_json.loads(output_path.read_bytes())
-        except json.JSONDecodeError as exc:
-            raise Magneto2DExecutionError(
-                "Rotating-field motor fixture returned invalid JSON"
-            ) from exc
+            raise Magneto2DExecutionError("Rotating-field motor solve produced no report")
+        report: dict[str, Any] = fast_json.loads(output_path.read_bytes())
+
+    solution = report["solution"]
+    az = np.asarray(solution["az_nodal"], dtype=np.float64)
+    fields = solution["element_fields"]
+    bx = np.fromiter((float(f["bx"]) for f in fields), dtype=np.float64, count=len(fields))
+    by = np.fromiter((float(f["by"]) for f in fields), dtype=np.float64, count=len(fields))
+    return az, bx, by
+
+
+def _get_rotating_field_motor_basis(
+    *,
+    mesh_density: Literal["coarse", "normal", "fine"],
+    imported_mesh: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return cached unit-1A linear Magneto2D basis fields (Phase A, Phase B, Rotor X, Rotor Y)."""
+
+    cache_key = mesh_density
+    if imported_mesh is None:
+        with _ROTATING_MOTOR_BASIS_LOCK:
+            cached = _ROTATING_MOTOR_BASIS_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+
+    t0 = time.perf_counter()
+    mesh = imported_mesh or _build_rotating_field_motor_gmsh_mesh(mesh_density=mesh_density)
+    nodes_mm = mesh["nodes_mm"]
+    triangles = mesh["triangles"]
+    regions, center_weights, outside_mask, iron_mask = _classify_rotating_field_motor_regions(
+        nodes_mm, triangles
+    )
+    executable = ensure_magneto2d_binary()
+
+    # Exact linear superposition: the circular rotor (isotropic mu_r = 1.05),
+    # stator poles + back-iron ring (isotropic linear M350-50A), and coils have
+    # an identical stiffness matrix at every angle and amplitude, so 4 unit
+    # basis solves (1 A per phase, Br per rotor axis) produce machine-precision
+    # FEA solutions for all angles, phase amplitudes, and source components.
+    basis_specs = (
+        ("phase_a", 1.0, 0.0, (0.0, 0.0)),
+        ("phase_b", 0.0, 1.0, (0.0, 0.0)),
+        ("rotor_x", 0.0, 0.0, (_ROTOR_CHASE_MAGNET_BR_T, 0.0)),
+        ("rotor_y", 0.0, 0.0, (0.0, _ROTOR_CHASE_MAGNET_BR_T)),
+    )
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        futures = {
+            name: executor.submit(
+                _solve_rotating_field_motor_basis_case,
+                mesh=mesh,
+                regions=regions,
+                ia_a=ia_a,
+                ib_a=ib_a,
+                rotor_br_t=br_t,
+                executable=executable,
+            )
+            for name, ia_a, ib_a, br_t in basis_specs
+        }
+        solved = {name: fut.result() for name, fut in futures.items()}
+
+    basis_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    bundle = {
+        "mesh": mesh,
+        "regions": regions,
+        "center_weights": center_weights,
+        "center_weight_sum": float(center_weights.sum()),
+        "outside_mask": outside_mask,
+        "iron_mask": iron_mask,
+        "basis": solved,
+        "basis_ms": basis_ms,
+    }
+    if imported_mesh is None:
+        with _ROTATING_MOTOR_BASIS_LOCK:
+            if len(_ROTATING_MOTOR_BASIS_CACHE) >= 6:
+                _ROTATING_MOTOR_BASIS_CACHE.pop(next(iter(_ROTATING_MOTOR_BASIS_CACHE)))
+            _ROTATING_MOTOR_BASIS_CACHE[cache_key] = bundle
+    return bundle
+
+
+def _compose_rotating_field_motor_frame(
+    *,
+    basis_bundle: dict[str, Any],
+    electrical_angle_deg: float,
+    rotor_angle_deg: float,
+    peak_current_a: float,
+    phase_a_peak_a: float | None = None,
+    phase_b_peak_a: float | None = None,
+    field_component: RotatingFieldMotorComponent,
+    mesh_density: Literal["coarse", "normal", "fine"],
+    solve: bool,
+) -> dict[str, Any]:
+    """Compose one exact FEA frame for the four-pole circular-back-iron motor."""
+
+    mesh = basis_bundle["mesh"]
+    nodes_mm = mesh["nodes_mm"]
+    triangles = mesh["triangles"]
+    regions = basis_bundle["regions"]
+
+    normalized_angle_deg = electrical_angle_deg % 360.0
+    normalized_rotor_angle_deg = rotor_angle_deg % 360.0
+    angle_rad = math.radians(normalized_angle_deg)
+    rotor_rad = math.radians(normalized_rotor_angle_deg)
+    cos_e = math.cos(angle_rad)
+    sin_e = math.sin(angle_rad)
+    cos_r = math.cos(rotor_rad)
+    sin_r = math.sin(rotor_rad)
+
+    ia_peak = float(peak_current_a if phase_a_peak_a is None else phase_a_peak_a)
+    ib_peak = float(peak_current_a if phase_b_peak_a is None else phase_b_peak_a)
+    phase_a_current_a = ia_peak * cos_e
+    phase_b_current_a = ib_peak * sin_e
+
+    w_a = phase_a_current_a if field_component in ("combined", "stator", "phase_a") else 0.0
+    w_b = phase_b_current_a if field_component in ("combined", "stator", "phase_b") else 0.0
+    w_r = 1.0 if field_component in ("combined", "rotor") else 0.0
+
+    if math.isclose(ia_peak, ib_peak, abs_tol=1e-9) and ia_peak > 0.0:
+        field_target_angle_deg = normalized_angle_deg
+    elif math.hypot(phase_a_current_a, phase_b_current_a) > 1e-9:
+        field_target_angle_deg = (
+            math.degrees(math.atan2(phase_b_current_a, phase_a_current_a)) + 360.0
+        ) % 360.0
+    else:
+        field_target_angle_deg = normalized_angle_deg
+
+    if solve:
+        az_a, bx_a, by_a = basis_bundle["basis"]["phase_a"]
+        az_b, bx_b, by_b = basis_bundle["basis"]["phase_b"]
+        az_rx, bx_rx, by_rx = basis_bundle["basis"]["rotor_x"]
+        az_ry, bx_ry, by_ry = basis_bundle["basis"]["rotor_y"]
+
+        az_arr = w_a * az_a + w_b * az_b + w_r * (cos_r * az_rx + sin_r * az_ry)
+        bx_arr = w_a * bx_a + w_b * bx_b + w_r * (cos_r * bx_rx + sin_r * bx_ry)
+        by_arr = w_a * by_a + w_b * by_b + w_r * (cos_r * by_rx + sin_r * by_ry)
+        bmag_arr = np.hypot(bx_arr, by_arr)
+
+        cw = basis_bundle["center_weights"]
+        cw_sum = basis_bundle["center_weight_sum"]
+        center_bx = float(np.dot(bx_arr, cw) / cw_sum) if cw_sum > 0.0 else 0.0
+        center_by = float(np.dot(by_arr, cw) / cw_sum) if cw_sum > 0.0 else 0.0
+        center_b = math.hypot(center_bx, center_by)
+        center_angle_deg = (math.degrees(math.atan2(center_by, center_bx)) + 360.0) % 360.0
+
+        az_nodal = az_arr.tolist()
+        element_bx_t = bx_arr.tolist()
+        element_by_t = by_arr.tolist()
+        element_b_mag_t = bmag_arr.tolist()
+
+        outside_mask = basis_bundle["outside_mask"]
+        iron_mask = basis_bundle["iron_mask"]
+        working_mask = cw > 0.0
+        levels = generate_contour_levels(az_nodal, nodes_mm=nodes_mm, triangles=triangles)
+        contours = generate_contour_segments(nodes_mm, triangles, az_nodal, levels)
+        contour_levels = [_contour_payload(c) for c in contours]
+        az_min = float(az_arr.min()) if az_arr.size else 0.0
+        az_max = float(az_arr.max()) if az_arr.size else 0.0
+        metrics: dict[str, Any] = {
+            "working_gap_mean_b_t": float(bmag_arr[working_mask].mean()) if np.any(working_mask) else 0.0,
+            "outside_field_mean_b_t": float(bmag_arr[outside_mask].mean()) if np.any(outside_mask) else 0.0,
+            "return_path_mean_b_t": float(bmag_arr[iron_mask].mean()) if np.any(iron_mask) else 0.0,
+            "peak_b_t": float(bmag_arr.max()) if bmag_arr.size else 0.0,
+            "probe_tangential_b_t": None,
+            "iron_mean_b_t": float(bmag_arr[iron_mask].mean()) if np.any(iron_mask) else 0.0,
+            "center_bx_t": center_bx,
+            "center_by_t": center_by,
+            "center_b_t": center_b,
+            "center_field_angle_deg": center_angle_deg,
+        }
+    else:
+        az_nodal = []
+        element_bx_t = []
+        element_by_t = []
+        element_b_mag_t = []
+        contour_levels = []
+        az_min = 0.0
+        az_max = 0.0
+        metrics = {}
+
+    return {
+        "schema_version": "openem.teaching_field.v1",
+        "fixture": "rotating_field_motor",
+        "field_component": field_component,
+        "electrical_angle_deg": normalized_angle_deg,
+        "field_target_angle_deg": field_target_angle_deg,
+        "rotor_angle_deg": normalized_rotor_angle_deg,
+        "torque_angle_deg": (
+            field_target_angle_deg - normalized_rotor_angle_deg + 180.0
+        ) % 360.0 - 180.0,
+        "peak_current_a": max(ia_peak, ib_peak),
+        "phase_a_peak_a": ia_peak,
+        "phase_b_peak_a": ib_peak,
+        "phase_a_current_a": phase_a_current_a,
+        "phase_b_current_a": phase_b_current_a,
+        "rotor_radius_mm": _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM,
+        "core_inner_mm": _ROTATING_FIELD_MOTOR_CORE_INNER_MM,
+        "core_outer_mm": _ROTATING_FIELD_MOTOR_CORE_OUTER_MM,
+        "yoke_inner_mm": _ROTATING_FIELD_MOTOR_YOKE_INNER_MM,
+        "yoke_outer_mm": _ROTATING_FIELD_MOTOR_YOKE_OUTER_MM,
+        "core_half_width_mm": _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM,
+        "coil_radius_mm": _ROTATING_FIELD_MOTOR_COIL_RADIUS_MM,
+        "coil_radii_mm": list(_ROTATING_FIELD_MOTOR_COIL_RADII_MM),
+        "coil_center_mm": _ROTATING_FIELD_MOTOR_COIL_CENTER_MM,
+        "coil_side_mm": _ROTATING_FIELD_MOTOR_COIL_SIDE_MM,
+        "coil_turns": _ROTATING_FIELD_MOTOR_COIL_TURNS,
+        "steel_return": True,
+        "steel_shape": "ring",
+        "steel_center_x_mm": 0.0,
+        "steel_center_y_mm": 0.0,
+        "magnet_center_x_mm": 0.0,
+        "magnet_center_y_mm": 0.0,
+        "magnet_angle_deg": normalized_rotor_angle_deg,
+        "steel_angle_deg": normalized_angle_deg,
+        "wire_current_a": peak_current_a,
+        "solved": solve,
+        "config_summary": {
+            "topology": "Four-pole M350-50A two-phase stator with circular back-iron and PM rotor",
+            "slots": 4,
+            "poles": 2,
+            "stator_od_mm": 2.0 * _ROTATING_FIELD_MOTOR_YOKE_OUTER_MM,
+            "rotor_od_mm": 2.0 * _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM,
+            "magnet_thickness_mm": 2.0 * _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM,
+            "stack_length_mm": _TEACHING_DEPTH_MM,
+        },
+        "mesh_info": {
+            "num_nodes": len(nodes_mm),
+            "num_triangles": len(triangles),
+            "pole_pitch_deg": 360.0,
+            "n_pole_pitches": 1,
+            "total_span_deg": 360.0,
+            "mesh_source_detail": mesh.get("source_detail", ""),
+            "mesh_source": "gmsh",
+            "corner_refinement": True,
+            "mesh_density": mesh_density,
+        },
+        "n_pole_pitches": 1,
+        "total_span_deg": 360.0,
+        "generation_time_ms": int(round(basis_bundle.get("basis_ms", 0.0))),
+        "bh_curve": None,
+        "nodes_mm": nodes_mm,
+        "triangles": triangles,
+        "regions": regions,
+        "az_nodal": az_nodal,
+        "az_min": az_min,
+        "az_max": az_max,
+        "element_bx_t": element_bx_t,
+        "element_by_t": element_by_t,
+        "element_b_mag_t": element_b_mag_t,
+        "contour_levels": contour_levels,
+        "metrics": metrics,
+    }
+
+
+def run_rotating_field_motor_fixture(
+    *,
+    electrical_angle_deg: float = 0.0,
+    rotor_angle_deg: float = -_ROTATING_FIELD_MOTOR_LAG_DEG,
+    peak_current_a: float = 8.0,
+    field_component: RotatingFieldMotorComponent = "combined",
+    mesh_density: Literal["coarse", "normal", "fine"] = "normal",
+    imported_mesh: dict[str, Any] | None = None,
+    solve: bool = True,
+    runner: Any = subprocess.run,
+) -> dict[str, Any]:
+    """Build or solve one four-pole, two-phase back-iron stator frame with its PM rotor."""
+
+    if not 0.0 <= peak_current_a <= 20.0:
+        raise ValueError("peak_current_a must be between 0 and 20 A")
+    if field_component not in {"combined", "stator", "rotor", "phase_a", "phase_b"}:
+        raise ValueError("field_component must be combined, stator, rotor, phase_a, or phase_b")
+    if not math.isfinite(electrical_angle_deg) or not math.isfinite(rotor_angle_deg):
+        raise ValueError("electrical_angle_deg and rotor_angle_deg must be finite")
+
+    if runner is subprocess.run:
+        if not solve:
+            mesh = imported_mesh or _build_rotating_field_motor_gmsh_mesh(mesh_density=mesh_density)
+            regions, center_weights, outside_mask, iron_mask = _classify_rotating_field_motor_regions(
+                mesh["nodes_mm"], mesh["triangles"]
+            )
+            geometry_bundle = {
+                "mesh": mesh,
+                "regions": regions,
+                "center_weights": center_weights,
+                "center_weight_sum": float(center_weights.sum()),
+                "outside_mask": outside_mask,
+                "iron_mask": iron_mask,
+                "basis": {},
+                "basis_ms": 0.0,
+            }
+            return _compose_rotating_field_motor_frame(
+                basis_bundle=geometry_bundle,
+                electrical_angle_deg=electrical_angle_deg,
+                rotor_angle_deg=rotor_angle_deg,
+                peak_current_a=peak_current_a,
+                field_component=field_component,
+                mesh_density=mesh_density,
+                solve=False,
+            )
+        basis_bundle = _get_rotating_field_motor_basis(
+            mesh_density=mesh_density,
+            imported_mesh=imported_mesh,
+        )
+        return _compose_rotating_field_motor_frame(
+            basis_bundle=basis_bundle,
+            electrical_angle_deg=electrical_angle_deg,
+            rotor_angle_deg=rotor_angle_deg,
+            peak_current_a=peak_current_a,
+            field_component=field_component,
+            mesh_density=mesh_density,
+            solve=True,
+        )
+
+    # Stand-in runner path used by unit tests (no solver/mesher invocation).
+    normalized_angle_deg = electrical_angle_deg % 360.0
+    normalized_rotor_angle_deg = rotor_angle_deg % 360.0
+    angle_rad = math.radians(normalized_angle_deg)
+    phase_a_current_a = peak_current_a * math.cos(angle_rad)
+    phase_b_current_a = peak_current_a * math.sin(angle_rad)
+    with tempfile.TemporaryDirectory(prefix="openem_rotating_field_motor_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        input_path = tmp_path / "request.json"
+        output_path = tmp_path / "report.json"
+        input_path.write_bytes(fast_json.dumps_bytes({"fixture": "rotating_field_motor"}))
+        completed = _run_teaching_solver(
+            runner,
+            ["magneto2d", str(input_path), "--mode", "teaching", "-o", str(output_path)],
+            cwd=tmp_path,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "unknown solver failure").strip()
+            raise Magneto2DExecutionError(f"Rotating-field motor fixture failed: {detail}")
+        payload: dict[str, Any] = fast_json.loads(output_path.read_bytes()) if output_path.exists() else {}
 
     payload["fixture"] = "rotating_field_motor"
     payload["field_component"] = field_component
@@ -2989,24 +4151,17 @@ def run_rotating_field_motor_fixture(
     payload["rotor_radius_mm"] = _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM
     payload["core_inner_mm"] = _ROTATING_FIELD_MOTOR_CORE_INNER_MM
     payload["core_outer_mm"] = _ROTATING_FIELD_MOTOR_CORE_OUTER_MM
+    payload["yoke_inner_mm"] = _ROTATING_FIELD_MOTOR_YOKE_INNER_MM
+    payload["yoke_outer_mm"] = _ROTATING_FIELD_MOTOR_YOKE_OUTER_MM
     payload["core_half_width_mm"] = _ROTATING_FIELD_MOTOR_CORE_HALF_WIDTH_MM
     payload["coil_radius_mm"] = _ROTATING_FIELD_MOTOR_COIL_RADIUS_MM
+    payload["coil_radii_mm"] = list(_ROTATING_FIELD_MOTOR_COIL_RADII_MM)
     payload["coil_center_mm"] = _ROTATING_FIELD_MOTOR_COIL_CENTER_MM
     payload["coil_side_mm"] = _ROTATING_FIELD_MOTOR_COIL_SIDE_MM
-    payload["coil_turns"] = _ROTOR_CHASE_COIL_TURNS
-    az_nodal = payload.get("az_nodal") or []
-    nodes_mm = payload.get("nodes_mm") or []
-    triangles = payload.get("triangles") or []
-    if az_nodal and nodes_mm and triangles:
-        levels = generate_contour_levels(az_nodal, nodes_mm=nodes_mm, triangles=triangles)
-        contours = generate_contour_segments(nodes_mm, triangles, az_nodal, levels)
-        payload["contour_levels"] = [_contour_payload(contour) for contour in contours]
-        payload["az_min"] = min(az_nodal)
-        payload["az_max"] = max(az_nodal)
-    else:
-        payload["contour_levels"] = []
-        payload["az_min"] = 0.0
-        payload["az_max"] = 0.0
+    payload["coil_turns"] = _ROTATING_FIELD_MOTOR_COIL_TURNS
+    payload.setdefault("contour_levels", [])
+    payload.setdefault("az_min", 0.0)
+    payload.setdefault("az_max", 0.0)
     return payload
 
 
@@ -3045,7 +4200,9 @@ def _label_sequence_frame(
 def run_rotating_field_motor_sweep(
     *,
     peak_current_a: float = 8.0,
-    field_component: Literal["combined", "stator", "rotor"] = "combined",
+    phase_a_peak_a: float | None = None,
+    phase_b_peak_a: float | None = None,
+    field_component: RotatingFieldMotorComponent = "combined",
     mesh_density: Literal["coarse", "normal", "fine"] = "normal",
     phase_sequence: PhaseSequence = "forward",
 ) -> dict[str, Any]:
@@ -3057,25 +4214,46 @@ def run_rotating_field_motor_sweep(
 
     if not 0.0 < peak_current_a <= 20.0:
         raise ValueError("peak_current_a must be greater than 0 and at most 20 A")
-    if field_component not in {"combined", "stator", "rotor"}:
-        raise ValueError("field_component must be combined, stator, or rotor")
+    ia_peak = float(peak_current_a if phase_a_peak_a is None else phase_a_peak_a)
+    ib_peak = float(peak_current_a if phase_b_peak_a is None else phase_b_peak_a)
+    if not (0.0 <= ia_peak <= 20.0 and 0.0 <= ib_peak <= 20.0):
+        raise ValueError("phase_a_peak_a and phase_b_peak_a must be between 0 and 20 A")
+    if field_component not in {"combined", "stator", "rotor", "phase_a", "phase_b"}:
+        raise ValueError("field_component must be combined, stator, rotor, phase_a, or phase_b")
     if phase_sequence not in {"forward", "reverse"}:
         raise ValueError("phase_sequence must be forward or reverse")
-    imported_mesh = _build_rotating_field_motor_gmsh_mesh(mesh_density=mesh_density)
-    jobs = [
-        float(angle_deg)
-        for angle_deg in _ROTATING_FIELD_ANGLES_DEG
-    ]
+    basis_bundle = _get_rotating_field_motor_basis(
+        mesh_density=mesh_density,
+    )
+    jobs = [float(angle_deg) for angle_deg in _ROTATING_FIELD_MOTOR_ANGLES_DEG]
+    equal_peaks = math.isclose(ia_peak, ib_peak, abs_tol=1e-9) and ia_peak > 0.0
 
     def solve_job(angle_deg: float) -> dict[str, Any]:
         solver_angle_deg, rotor_angle_deg = _sequence_solver_angles(angle_deg, phase_sequence)
-        frame = run_rotating_field_motor_fixture(
+        if not equal_peaks:
+            if ia_peak > 0.0 and ib_peak > 0.0:
+                rad = math.radians(solver_angle_deg)
+                target_deg = (
+                    math.degrees(math.atan2(ib_peak * math.sin(rad), ia_peak * math.cos(rad)))
+                    + 360.0
+                ) % 360.0
+                rotor_angle_deg = (
+                    target_deg + _ROTATING_FIELD_MOTOR_LAG_DEG
+                    if phase_sequence == "reverse"
+                    else target_deg - _ROTATING_FIELD_MOTOR_LAG_DEG
+                )
+            else:
+                rotor_angle_deg = 90.0 if (ib_peak > 0.0 and ia_peak == 0.0) else 0.0
+        frame = _compose_rotating_field_motor_frame(
+            basis_bundle=basis_bundle,
             electrical_angle_deg=solver_angle_deg,
             rotor_angle_deg=rotor_angle_deg,
-            peak_current_a=peak_current_a,
+            peak_current_a=max(ia_peak, ib_peak),
+            phase_a_peak_a=ia_peak,
+            phase_b_peak_a=ib_peak,
             field_component=field_component,
             mesh_density=mesh_density,
-            imported_mesh=imported_mesh,
+            solve=True,
         )
         return _label_sequence_frame(frame, angle_deg, phase_sequence)
 
@@ -3086,10 +4264,12 @@ def run_rotating_field_motor_sweep(
         "fixture": "rotating_field_motor",
         "field_component": field_component,
         "phase_sequence": phase_sequence,
-        "peak_current_a": peak_current_a,
+        "peak_current_a": max(ia_peak, ib_peak),
+        "phase_a_peak_a": ia_peak,
+        "phase_b_peak_a": ib_peak,
         "frame_count": len(frames),
-        "electrical_angles_deg": list(_ROTATING_FIELD_ANGLES_DEG),
-        "rotor_motion_default": True,
+        "electrical_angles_deg": list(_ROTATING_FIELD_MOTOR_ANGLES_DEG),
+        "rotor_motion_default": ia_peak > 0.0 and ib_peak > 0.0,
         "rotor_lag_deg": _ROTATING_FIELD_MOTOR_LAG_DEG,
         "frames": frames,
     }
@@ -3106,6 +4286,434 @@ ThreePhaseFieldComponent = Literal[
 ]
 
 
+def _classify_three_phase_motor_regions(
+    nodes_mm: list[list[float]],
+    triangles: list[list[int]],
+) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
+    """Classify Lesson 7 six-tooth back-iron motor triangles and precompute probe masks."""
+
+    coil_side = _THREE_PHASE_MOTOR_COIL_SIDE_MM
+    phase_axes = (
+        ("phase_a", 0.0),
+        ("phase_b", 120.0),
+        ("phase_c", 240.0),
+    )
+    axis_vectors = [
+        (name, math.cos(math.radians(deg)), math.sin(math.radians(deg)))
+        for name, deg in phase_axes
+    ]
+    coil_defs: list[tuple[str, float, float]] = []
+    for name, ux, uy in axis_vectors:
+        nx, ny = -uy, ux
+        for pole_sign in (-1.0, 1.0):
+            for r_mm in _THREE_PHASE_MOTOR_COIL_RADII_MM:
+                coil_defs.append((
+                    f"{name}_pos",
+                    pole_sign * r_mm * ux + coil_side * nx,
+                    pole_sign * r_mm * uy + coil_side * ny,
+                ))
+                coil_defs.append((
+                    f"{name}_neg",
+                    pole_sign * r_mm * ux - coil_side * nx,
+                    pole_sign * r_mm * uy - coil_side * ny,
+                ))
+
+    r_coil2 = (_THREE_PHASE_MOTOR_COIL_RADIUS_MM + 1.0e-4) ** 2
+    rotor_r = _THREE_PHASE_MOTOR_ROTOR_RADIUS_MM
+    core_inner = _THREE_PHASE_MOTOR_CORE_INNER_MM
+    yoke_inner = _THREE_PHASE_MOTOR_YOKE_INNER_MM
+    yoke_outer = _THREE_PHASE_MOTOR_YOKE_OUTER_MM
+    core_hw = _THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM
+
+    regions: list[str] = []
+    center_weights = np.zeros(len(triangles), dtype=np.float64)
+    outside_mask = np.zeros(len(triangles), dtype=bool)
+    iron_mask = np.zeros(len(triangles), dtype=bool)
+    for idx, (a, b, c) in enumerate(triangles):
+        xa, ya = nodes_mm[a]
+        xb, yb = nodes_mm[b]
+        xc, yc = nodes_mm[c]
+        cx = (xa + xb + xc) / 3.0
+        cy = (ya + yb + yc) / 3.0
+        r = math.hypot(cx, cy)
+        area_m2 = 0.5 * abs((xb - xa) * (yc - ya) - (xc - xa) * (yb - ya)) * 1.0e-6
+        if r <= 6.0:
+            center_weights[idx] = area_m2
+        if r >= yoke_outer + 1.0:
+            outside_mask[idx] = True
+
+        if r <= rotor_r:
+            regions.append("three_phase_rotor_magnet")
+            continue
+
+        hit_coil: str | None = None
+        for name, wx, wy in coil_defs:
+            dx = cx - wx
+            dy = cy - wy
+            if dx * dx + dy * dy <= r_coil2:
+                hit_coil = name
+                break
+        if hit_coil is not None:
+            regions.append(hit_coil)
+        elif yoke_inner <= r <= yoke_outer:
+            regions.append("three_phase_stator_yoke")
+            iron_mask[idx] = True
+        else:
+            in_tooth = False
+            for _name, ux, uy in axis_vectors:
+                proj_u = abs(cx * ux + cy * uy)
+                proj_n = abs(-cx * uy + cy * ux)
+                if core_inner <= proj_u <= yoke_inner and proj_n <= core_hw:
+                    in_tooth = True
+                    break
+            if in_tooth:
+                regions.append("three_phase_stator_pole")
+                iron_mask[idx] = True
+            else:
+                regions.append("air")
+
+    return regions, center_weights, outside_mask, iron_mask
+
+
+def _solve_three_phase_motor_basis_case(
+    *,
+    mesh: dict[str, Any],
+    regions: list[str],
+    ia_a: float,
+    ib_a: float,
+    ic_a: float,
+    rotor_br_t: tuple[float, float],
+    executable: Any,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Solve one linear basis state of the six-tooth circular-back-iron motor via Magneto2D --mode field."""
+
+    coil_area_m2 = (
+        len(_THREE_PHASE_MOTOR_COIL_RADII_MM)
+        * math.pi
+        * (_THREE_PHASE_MOTOR_COIL_RADIUS_MM * 1.0e-3) ** 2
+    )
+    turns = float(_THREE_PHASE_MOTOR_COIL_TURNS)
+    coil_j = {
+        "phase_a_pos": ia_a * turns / coil_area_m2,
+        "phase_a_neg": -ia_a * turns / coil_area_m2,
+        "phase_b_pos": ib_a * turns / coil_area_m2,
+        "phase_b_neg": -ib_a * turns / coil_area_m2,
+        "phase_c_pos": ic_a * turns / coil_area_m2,
+        "phase_c_neg": -ic_a * turns / coil_area_m2,
+    }
+    br_vec = [rotor_br_t[0], rotor_br_t[1]]
+    elements: list[dict[str, Any]] = []
+    for reg in regions:
+        if reg == "three_phase_rotor_magnet":
+            elements.append({
+                "material_id": 1,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": br_vec,
+            })
+        elif reg in coil_j:
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": coil_j[reg],
+                "remanence_t": [0.0, 0.0],
+            })
+        elif reg in ("three_phase_stator_pole", "three_phase_stator_yoke"):
+            elements.append({
+                "material_id": 2,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [0.0, 0.0],
+            })
+        else:
+            elements.append({
+                "material_id": 0,
+                "current_density_z_a_per_m2": 0.0,
+                "remanence_t": [0.0, 0.0],
+            })
+
+    problem = {
+        "kind": "magnetostatic_problem",
+        "version": "1.0",
+        "units": {"length": "mm"},
+        "mesh": {"nodes": mesh["nodes_mm"], "triangles": mesh["triangles"]},
+        "materials": [
+            {"kind": "linear", "mu_r": 1.0},
+            {"kind": "linear", "mu_r": _ROTOR_CHASE_MAGNET_MU_R},
+            {"kind": "linear", "mu_r": _ROTOR_CHASE_STEEL_MU_R},
+        ],
+        "elements": elements,
+        "boundaries": {"dirichlet_az_zero_nodes": mesh["boundary_nodes"]},
+    }
+    with tempfile.TemporaryDirectory(prefix="openem_three_phase_motor_basis_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        mesh_path = tmp_path / "problem.json"
+        output_path = tmp_path / "report.json"
+        mesh_path.write_bytes(fast_json.dumps_bytes(problem))
+        completed = _run_teaching_solver(
+            subprocess.run,
+            [str(executable), str(mesh_path), "--mode", "field", "-o", str(output_path)],
+            cwd=tmp_path,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "unknown solver failure").strip()
+            raise Magneto2DExecutionError(f"Three-phase motor solve failed: {detail}")
+        if not output_path.exists():
+            raise Magneto2DExecutionError("Three-phase motor solve produced no report")
+        report: dict[str, Any] = fast_json.loads(output_path.read_bytes())
+
+    solution = report["solution"]
+    az = np.asarray(solution["az_nodal"], dtype=np.float64)
+    fields = solution["element_fields"]
+    bx = np.fromiter((float(f["bx"]) for f in fields), dtype=np.float64, count=len(fields))
+    by = np.fromiter((float(f["by"]) for f in fields), dtype=np.float64, count=len(fields))
+    return az, bx, by
+
+
+def _get_three_phase_motor_basis(
+    *,
+    mesh_density: Literal["coarse", "normal", "fine"],
+    imported_mesh: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return cached unit-1A linear Magneto2D basis fields (Phase A, B, C, Rotor X, Rotor Y)."""
+
+    cache_key = mesh_density
+    if imported_mesh is None:
+        with _THREE_PHASE_MOTOR_BASIS_LOCK:
+            cached = _THREE_PHASE_MOTOR_BASIS_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+
+    t0 = time.perf_counter()
+    mesh = imported_mesh or _build_three_phase_motor_gmsh_mesh(mesh_density=mesh_density)
+    nodes_mm = mesh["nodes_mm"]
+    triangles = mesh["triangles"]
+    regions, center_weights, outside_mask, iron_mask = _classify_three_phase_motor_regions(
+        nodes_mm, triangles
+    )
+    executable = ensure_magneto2d_binary()
+
+    # Exact linear superposition over 5 unit states: 1 A per phase (A, B, C)
+    # plus N42 remanence along +X and +Y for any circular PM rotor orientation.
+    basis_specs = (
+        ("phase_a", 1.0, 0.0, 0.0, (0.0, 0.0)),
+        ("phase_b", 0.0, 1.0, 0.0, (0.0, 0.0)),
+        ("phase_c", 0.0, 0.0, 1.0, (0.0, 0.0)),
+        ("rotor_x", 0.0, 0.0, 0.0, (_ROTOR_CHASE_MAGNET_BR_T, 0.0)),
+        ("rotor_y", 0.0, 0.0, 0.0, (0.0, _ROTOR_CHASE_MAGNET_BR_T)),
+    )
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        futures = {
+            name: executor.submit(
+                _solve_three_phase_motor_basis_case,
+                mesh=mesh,
+                regions=regions,
+                ia_a=ia_a,
+                ib_a=ib_a,
+                ic_a=ic_a,
+                rotor_br_t=br_t,
+                executable=executable,
+            )
+            for name, ia_a, ib_a, ic_a, br_t in basis_specs
+        }
+        solved = {name: fut.result() for name, fut in futures.items()}
+
+    basis_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    bundle = {
+        "mesh": mesh,
+        "regions": regions,
+        "center_weights": center_weights,
+        "center_weight_sum": float(center_weights.sum()),
+        "outside_mask": outside_mask,
+        "iron_mask": iron_mask,
+        "basis": solved,
+        "basis_ms": basis_ms,
+    }
+    if imported_mesh is None:
+        with _THREE_PHASE_MOTOR_BASIS_LOCK:
+            if len(_THREE_PHASE_MOTOR_BASIS_CACHE) >= 6:
+                _THREE_PHASE_MOTOR_BASIS_CACHE.pop(next(iter(_THREE_PHASE_MOTOR_BASIS_CACHE)))
+            _THREE_PHASE_MOTOR_BASIS_CACHE[cache_key] = bundle
+    return bundle
+
+
+def _compose_three_phase_motor_frame(
+    *,
+    basis_bundle: dict[str, Any],
+    electrical_angle_deg: float,
+    rotor_angle_deg: float,
+    peak_current_a: float,
+    field_component: ThreePhaseFieldComponent,
+    mesh_density: Literal["coarse", "normal", "fine"],
+    solve: bool,
+) -> dict[str, Any]:
+    """Compose one exact FEA frame for the six-tooth circular-back-iron three-phase motor."""
+
+    mesh = basis_bundle["mesh"]
+    nodes_mm = mesh["nodes_mm"]
+    triangles = mesh["triangles"]
+    regions = basis_bundle["regions"]
+
+    normalized_angle_deg = electrical_angle_deg % 360.0
+    normalized_rotor_angle_deg = rotor_angle_deg % 360.0
+    angle_rad = math.radians(normalized_angle_deg)
+    rotor_rad = math.radians(normalized_rotor_angle_deg)
+    cos_r = math.cos(rotor_rad)
+    sin_r = math.sin(rotor_rad)
+
+    phase_a_current_a = peak_current_a * math.cos(angle_rad)
+    phase_b_current_a = peak_current_a * math.cos(angle_rad - 2.0 * math.pi / 3.0)
+    phase_c_current_a = peak_current_a * math.cos(angle_rad + 2.0 * math.pi / 3.0)
+    if field_component == "open_c":
+        phase_b_current_a = -phase_a_current_a
+        phase_c_current_a = 0.0
+
+    w_a = phase_a_current_a if field_component in ("combined", "stator", "phase_a", "open_c") else 0.0
+    w_b = phase_b_current_a if field_component in ("combined", "stator", "phase_b", "open_c") else 0.0
+    w_c = phase_c_current_a if field_component in ("combined", "stator", "phase_c") else 0.0
+    w_r = 1.0 if field_component in ("combined", "rotor", "open_c") else 0.0
+
+    stator_vector_x = w_a + w_b * math.cos(2.0 * math.pi / 3.0) + w_c * math.cos(4.0 * math.pi / 3.0)
+    stator_vector_y = w_b * math.sin(2.0 * math.pi / 3.0) + w_c * math.sin(4.0 * math.pi / 3.0)
+    stator_vector_magnitude = math.hypot(stator_vector_x, stator_vector_y)
+    if field_component == "rotor":
+        field_target_angle_deg = normalized_rotor_angle_deg
+    elif stator_vector_magnitude > 1.0e-9:
+        field_target_angle_deg = math.degrees(
+            math.atan2(stator_vector_y, stator_vector_x)
+        ) % 360.0
+    else:
+        field_target_angle_deg = normalized_angle_deg
+
+    if solve:
+        az_a, bx_a, by_a = basis_bundle["basis"]["phase_a"]
+        az_b, bx_b, by_b = basis_bundle["basis"]["phase_b"]
+        az_c, bx_c, by_c = basis_bundle["basis"]["phase_c"]
+        az_rx, bx_rx, by_rx = basis_bundle["basis"]["rotor_x"]
+        az_ry, bx_ry, by_ry = basis_bundle["basis"]["rotor_y"]
+
+        az_arr = w_a * az_a + w_b * az_b + w_c * az_c + w_r * (cos_r * az_rx + sin_r * az_ry)
+        bx_arr = w_a * bx_a + w_b * bx_b + w_c * bx_c + w_r * (cos_r * bx_rx + sin_r * bx_ry)
+        by_arr = w_a * by_a + w_b * by_b + w_c * by_c + w_r * (cos_r * by_rx + sin_r * by_ry)
+        bmag_arr = np.hypot(bx_arr, by_arr)
+
+        cw = basis_bundle["center_weights"]
+        cw_sum = basis_bundle["center_weight_sum"]
+        center_bx = float(np.dot(bx_arr, cw) / cw_sum) if cw_sum > 0.0 else 0.0
+        center_by = float(np.dot(by_arr, cw) / cw_sum) if cw_sum > 0.0 else 0.0
+        center_b = math.hypot(center_bx, center_by)
+        center_angle_deg = (math.degrees(math.atan2(center_by, center_bx)) + 360.0) % 360.0
+
+        az_nodal = az_arr.tolist()
+        element_bx_t = bx_arr.tolist()
+        element_by_t = by_arr.tolist()
+        element_b_mag_t = bmag_arr.tolist()
+
+        outside_mask = basis_bundle["outside_mask"]
+        iron_mask = basis_bundle["iron_mask"]
+        working_mask = cw > 0.0
+        levels = generate_contour_levels(az_nodal, nodes_mm=nodes_mm, triangles=triangles)
+        contours = generate_contour_segments(nodes_mm, triangles, az_nodal, levels)
+        contour_levels = [_contour_payload(contour) for contour in contours]
+        az_min = float(az_arr.min()) if az_arr.size else 0.0
+        az_max = float(az_arr.max()) if az_arr.size else 0.0
+        metrics: dict[str, Any] = {
+            "working_gap_mean_b_t": float(bmag_arr[working_mask].mean()) if np.any(working_mask) else 0.0,
+            "outside_field_mean_b_t": float(bmag_arr[outside_mask].mean()) if np.any(outside_mask) else 0.0,
+            "return_path_mean_b_t": float(bmag_arr[iron_mask].mean()) if np.any(iron_mask) else 0.0,
+            "peak_b_t": float(bmag_arr.max()) if bmag_arr.size else 0.0,
+            "probe_tangential_b_t": None,
+            "iron_mean_b_t": float(bmag_arr[iron_mask].mean()) if np.any(iron_mask) else 0.0,
+            "center_bx_t": center_bx,
+            "center_by_t": center_by,
+            "center_b_t": center_b,
+            "center_field_angle_deg": center_angle_deg,
+        }
+    else:
+        az_nodal = []
+        element_bx_t = []
+        element_by_t = []
+        element_b_mag_t = []
+        contour_levels = []
+        az_min = 0.0
+        az_max = 0.0
+        metrics = {}
+
+    return {
+        "schema_version": "openem.teaching_field.v1",
+        "fixture": "three_phase_motor",
+        "field_component": field_component,
+        "electrical_angle_deg": normalized_angle_deg,
+        "field_target_angle_deg": field_target_angle_deg,
+        "rotor_angle_deg": normalized_rotor_angle_deg,
+        "torque_angle_deg": (
+            field_target_angle_deg - normalized_rotor_angle_deg + 180.0
+        ) % 360.0 - 180.0,
+        "peak_current_a": peak_current_a,
+        "phase_a_current_a": phase_a_current_a,
+        "phase_b_current_a": phase_b_current_a,
+        "phase_c_current_a": phase_c_current_a,
+        "phase_current_sum_a": phase_a_current_a + phase_b_current_a + phase_c_current_a,
+        "phase_c_open": field_component == "open_c",
+        "rotor_radius_mm": _THREE_PHASE_MOTOR_ROTOR_RADIUS_MM,
+        "core_inner_mm": _THREE_PHASE_MOTOR_CORE_INNER_MM,
+        "core_outer_mm": _THREE_PHASE_MOTOR_CORE_OUTER_MM,
+        "yoke_inner_mm": _THREE_PHASE_MOTOR_YOKE_INNER_MM,
+        "yoke_outer_mm": _THREE_PHASE_MOTOR_YOKE_OUTER_MM,
+        "core_half_width_mm": _THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM,
+        "coil_radius_mm": _THREE_PHASE_MOTOR_COIL_RADIUS_MM,
+        "coil_radii_mm": list(_THREE_PHASE_MOTOR_COIL_RADII_MM),
+        "coil_center_mm": _THREE_PHASE_MOTOR_COIL_CENTER_MM,
+        "coil_side_mm": _THREE_PHASE_MOTOR_COIL_SIDE_MM,
+        "coil_turns": _THREE_PHASE_MOTOR_COIL_TURNS,
+        "steel_return": True,
+        "steel_shape": "ring",
+        "steel_center_x_mm": 0.0,
+        "steel_center_y_mm": 0.0,
+        "magnet_center_x_mm": 0.0,
+        "magnet_center_y_mm": 0.0,
+        "magnet_angle_deg": normalized_rotor_angle_deg,
+        "steel_angle_deg": normalized_angle_deg,
+        "wire_current_a": peak_current_a,
+        "solved": solve,
+        "config_summary": {
+            "topology": "Six-tooth M350-50A three-phase stator with circular back-iron and PM rotor",
+            "slots": 6,
+            "poles": 2,
+            "stator_od_mm": 2.0 * _THREE_PHASE_MOTOR_YOKE_OUTER_MM,
+            "rotor_od_mm": 2.0 * _THREE_PHASE_MOTOR_ROTOR_RADIUS_MM,
+            "magnet_thickness_mm": 2.0 * _THREE_PHASE_MOTOR_ROTOR_RADIUS_MM,
+            "stack_length_mm": _TEACHING_DEPTH_MM,
+        },
+        "mesh_info": {
+            "num_nodes": len(nodes_mm),
+            "num_triangles": len(triangles),
+            "pole_pitch_deg": 360.0,
+            "n_pole_pitches": 1,
+            "total_span_deg": 360.0,
+            "mesh_source_detail": mesh.get("source_detail", ""),
+            "mesh_source": "gmsh",
+            "corner_refinement": True,
+            "mesh_density": mesh_density,
+        },
+        "n_pole_pitches": 1,
+        "total_span_deg": 360.0,
+        "nodes_mm": nodes_mm,
+        "triangles": triangles,
+        "regions": regions,
+        "az_nodal": az_nodal,
+        "element_bx_t": element_bx_t,
+        "element_by_t": element_by_t,
+        "element_b_mag_t": element_b_mag_t,
+        "contour_levels": contour_levels,
+        "az_min": az_min,
+        "az_max": az_max,
+        "metrics": metrics,
+        "solver": {
+            "engine": "magneto2d",
+            "mode": "field",
+            "basis_ms": basis_bundle.get("basis_ms", 0.0),
+        },
+    }
+
+
 def run_three_phase_motor_fixture(
     *,
     electrical_angle_deg: float = 0.0,
@@ -3117,7 +4725,7 @@ def run_three_phase_motor_fixture(
     solve: bool = True,
     runner: Any = subprocess.run,
 ) -> dict[str, Any]:
-    """Build or solve one six-tooth, three-phase teaching-motor frame."""
+    """Build or solve one six-tooth, three-phase circular-back-iron teaching-motor frame."""
 
     supported_components = {
         "combined",
@@ -3135,6 +4743,37 @@ def run_three_phase_motor_fixture(
     if not math.isfinite(electrical_angle_deg) or not math.isfinite(rotor_angle_deg):
         raise ValueError("electrical_angle_deg and rotor_angle_deg must be finite")
 
+    if runner is subprocess.run:
+        if not solve:
+            mesh = imported_mesh or _build_three_phase_motor_gmsh_mesh(mesh_density=mesh_density)
+            regions, cw, outside_mask, iron_mask = _classify_three_phase_motor_regions(
+                mesh["nodes_mm"], mesh["triangles"]
+            )
+            basis_bundle = {
+                "mesh": mesh,
+                "regions": regions,
+                "center_weights": cw,
+                "center_weight_sum": float(cw.sum()),
+                "outside_mask": outside_mask,
+                "iron_mask": iron_mask,
+                "basis": {},
+                "basis_ms": 0.0,
+            }
+        else:
+            basis_bundle = _get_three_phase_motor_basis(
+                mesh_density=mesh_density,
+                imported_mesh=imported_mesh,
+            )
+        return _compose_three_phase_motor_frame(
+            basis_bundle=basis_bundle,
+            electrical_angle_deg=electrical_angle_deg,
+            rotor_angle_deg=rotor_angle_deg,
+            peak_current_a=peak_current_a,
+            field_component=field_component,
+            mesh_density=mesh_density,
+            solve=solve,
+        )
+
     normalized_angle_deg = electrical_angle_deg % 360.0
     normalized_rotor_angle_deg = rotor_angle_deg % 360.0
     angle_rad = math.radians(normalized_angle_deg)
@@ -3144,82 +4783,29 @@ def run_three_phase_motor_fixture(
     if field_component == "open_c":
         phase_b_current_a = -phase_a_current_a
         phase_c_current_a = 0.0
-    executable = ensure_magneto2d_binary() if runner is subprocess.run else None
-    solver_fixture = {
-        "combined": "three_phase_motor",
-        "stator": "three_phase_motor_stator",
-        "rotor": "three_phase_motor_rotor",
-        "phase_a": "three_phase_motor_phase_a",
-        "phase_b": "three_phase_motor_phase_b",
-        "phase_c": "three_phase_motor_phase_c",
-        "open_c": "three_phase_motor_open_c",
-    }[field_component]
-    request: dict[str, Any] = {
-        "fixture": solver_fixture,
-        "steel_return": False,
-        "steel_shape": "bar",
-        "steel_center_x_mm": 0.0,
-        "steel_center_y_mm": 0.0,
-        "magnet_center_x_mm": 0.0,
-        "magnet_center_y_mm": 0.0,
-        "magnet_angle_deg": normalized_rotor_angle_deg,
-        "steel_angle_deg": normalized_angle_deg,
-        "wire_current_a": peak_current_a,
-        "mesh_density": mesh_density,
-        "solve": solve,
-    }
-    if imported_mesh is not None:
-        request["imported_mesh"] = imported_mesh
-    elif runner is subprocess.run:
-        request["imported_mesh"] = _build_three_phase_motor_gmsh_mesh(
-            mesh_density=mesh_density
-        )
-
     with tempfile.TemporaryDirectory(prefix="openem_three_phase_motor_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         input_path = tmp_path / "request.json"
         output_path = tmp_path / "report.json"
-        input_path.write_bytes(fast_json.dumps_bytes(request))
+        input_path.write_bytes(fast_json.dumps_bytes({"fixture": "three_phase_motor"}))
         completed = _run_teaching_solver(
             runner,
-            [
-                str(executable or "magneto2d"),
-                str(input_path),
-                "--mode",
-                "teaching",
-                "-o",
-                str(output_path),
-            ],
+            ["magneto2d", str(input_path), "--mode", "teaching", "-o", str(output_path)],
             cwd=tmp_path,
         )
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "unknown solver failure").strip()
-            raise Magneto2DExecutionError(
-                f"Three-phase motor fixture failed: {detail}"
-            )
-        if not output_path.exists():
-            raise Magneto2DExecutionError("Three-phase motor fixture produced no report")
-        try:
-            payload: dict[str, Any] = fast_json.loads(output_path.read_bytes())
-        except json.JSONDecodeError as exc:
-            raise Magneto2DExecutionError(
-                "Three-phase motor fixture returned invalid JSON"
-            ) from exc
+            raise Magneto2DExecutionError(f"Three-phase motor fixture failed: {detail}")
+        payload: dict[str, Any] = fast_json.loads(output_path.read_bytes()) if output_path.exists() else {}
 
     payload["fixture"] = "three_phase_motor"
     payload["field_component"] = field_component
     payload["electrical_angle_deg"] = normalized_angle_deg
     payload["rotor_angle_deg"] = normalized_rotor_angle_deg
     active_phase_currents = {
-        "phase_a": (
-            phase_a_current_a if field_component != "rotor" else 0.0
-        ),
-        "phase_b": (
-            phase_b_current_a if field_component != "rotor" else 0.0
-        ),
-        "phase_c": (
-            phase_c_current_a if field_component != "rotor" else 0.0
-        ),
+        "phase_a": phase_a_current_a if field_component != "rotor" else 0.0,
+        "phase_b": phase_b_current_a if field_component != "rotor" else 0.0,
+        "phase_c": phase_c_current_a if field_component != "rotor" else 0.0,
     }
     if field_component == "phase_a":
         active_phase_currents["phase_b"] = 0.0
@@ -3257,27 +4843,20 @@ def run_three_phase_motor_fixture(
         phase_a_current_a + phase_b_current_a + phase_c_current_a
     )
     payload["phase_c_open"] = field_component == "open_c"
-    payload["rotor_radius_mm"] = _ROTATING_FIELD_MOTOR_ROTOR_RADIUS_MM
+    payload["rotor_radius_mm"] = _THREE_PHASE_MOTOR_ROTOR_RADIUS_MM
     payload["core_inner_mm"] = _THREE_PHASE_MOTOR_CORE_INNER_MM
     payload["core_outer_mm"] = _THREE_PHASE_MOTOR_CORE_OUTER_MM
+    payload["yoke_inner_mm"] = _THREE_PHASE_MOTOR_YOKE_INNER_MM
+    payload["yoke_outer_mm"] = _THREE_PHASE_MOTOR_YOKE_OUTER_MM
     payload["core_half_width_mm"] = _THREE_PHASE_MOTOR_CORE_HALF_WIDTH_MM
     payload["coil_radius_mm"] = _THREE_PHASE_MOTOR_COIL_RADIUS_MM
+    payload["coil_radii_mm"] = list(_THREE_PHASE_MOTOR_COIL_RADII_MM)
     payload["coil_center_mm"] = _THREE_PHASE_MOTOR_COIL_CENTER_MM
     payload["coil_side_mm"] = _THREE_PHASE_MOTOR_COIL_SIDE_MM
-    payload["coil_turns"] = _ROTOR_CHASE_COIL_TURNS
-    az_nodal = payload.get("az_nodal") or []
-    nodes_mm = payload.get("nodes_mm") or []
-    triangles = payload.get("triangles") or []
-    if az_nodal and nodes_mm and triangles:
-        levels = generate_contour_levels(az_nodal, nodes_mm=nodes_mm, triangles=triangles)
-        contours = generate_contour_segments(nodes_mm, triangles, az_nodal, levels)
-        payload["contour_levels"] = [_contour_payload(contour) for contour in contours]
-        payload["az_min"] = min(az_nodal)
-        payload["az_max"] = max(az_nodal)
-    else:
-        payload["contour_levels"] = []
-        payload["az_min"] = 0.0
-        payload["az_max"] = 0.0
+    payload["coil_turns"] = _THREE_PHASE_MOTOR_COIL_TURNS
+    payload.setdefault("contour_levels", [])
+    payload.setdefault("az_min", 0.0)
+    payload.setdefault("az_max", 0.0)
     return payload
 
 
@@ -3288,7 +4867,7 @@ def run_three_phase_motor_sweep(
     mesh_density: Literal["coarse", "normal", "fine"] = "normal",
     phase_sequence: PhaseSequence = "forward",
 ) -> dict[str, Any]:
-    """Solve one Lesson 8 source view over a complete electrical revolution.
+    """Solve one Lesson 7 source view over a complete electrical revolution.
 
     ``phase_sequence="reverse"`` swaps the currents of Phases B and C
     (A-C-B), so the field target and the rotor turn clockwise. The open-phase
@@ -3301,12 +4880,14 @@ def run_three_phase_motor_sweep(
         raise ValueError("phase_sequence must be forward or reverse")
     if field_component == "open_c":
         phase_sequence = "forward"
-    imported_mesh = _build_three_phase_motor_gmsh_mesh(mesh_density=mesh_density)
-    angles_deg = [float(angle_deg) for angle_deg in _ROTATING_FIELD_ANGLES_DEG]
 
-    def solve_job(angle_deg: float) -> dict[str, Any]:
+    basis_bundle = _get_three_phase_motor_basis(mesh_density=mesh_density)
+    angles_deg = [float(angle_deg) for angle_deg in _THREE_PHASE_MOTOR_ANGLES_DEG]
+
+    def compose_job(angle_deg: float) -> dict[str, Any]:
         solver_angle_deg, rotor_angle_deg = _sequence_solver_angles(angle_deg, phase_sequence)
-        frame = run_three_phase_motor_fixture(
+        frame = _compose_three_phase_motor_frame(
+            basis_bundle=basis_bundle,
             electrical_angle_deg=solver_angle_deg,
             rotor_angle_deg=(
                 -_ROTATING_FIELD_MOTOR_LAG_DEG
@@ -3316,12 +4897,12 @@ def run_three_phase_motor_sweep(
             peak_current_a=peak_current_a,
             field_component=field_component,
             mesh_density=mesh_density,
-            imported_mesh=imported_mesh,
+            solve=True,
         )
         return _label_sequence_frame(frame, angle_deg, phase_sequence)
 
     with ThreadPoolExecutor(max_workers=6) as executor:
-        frames = list(executor.map(solve_job, angles_deg))
+        frames = list(executor.map(compose_job, angles_deg))
     return {
         "schema_version": "openem.three_phase_motor_sweep.v1",
         "fixture": "three_phase_motor",

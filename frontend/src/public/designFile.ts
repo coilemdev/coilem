@@ -31,7 +31,7 @@ export const DESIGN_FILE_EXTENSION = '.coilem';
 export const DESIGN_FILE_ACCEPT = `${DESIGN_FILE_EXTENSION},.openem,.json,application/json`;
 export const DESIGN_FILE_SCHEMA_VERSION = COILEM_SCHEMA_VERSION;
 /** Application version stamped into saved designs; tests/test_public_candidate.py keeps it in sync. */
-export const COILEM_APP_VERSION = '0.5.10';
+export const COILEM_APP_VERSION = '0.5.11';
 
 export interface ParsedDesignFile {
   name: string | null;
@@ -171,6 +171,8 @@ export function parseDesignFile(text: string): ParsedDesignFile {
   if (isRecord(source.winding) && typeof source.winding.coil_span === 'number' && Number.isInteger(source.winding.coil_span)) {
     config.winding.coil_span = source.winding.coil_span;
   }
+  // Absent means wye, the historical connection; only a delta is written down.
+  if (isRecord(source.winding) && source.winding.connection === 'delta') config.winding.connection = 'delta';
   if (source.geometry_reference !== undefined && source.geometry_reference !== null) {
     const reference = typeof source.geometry_reference === 'string' && Object.prototype.hasOwnProperty.call(PUBLISHED_REFERENCES, source.geometry_reference)
       ? PUBLISHED_REFERENCES[source.geometry_reference as PublishedReferenceId] : null;
@@ -229,7 +231,8 @@ export function parseDesignFile(text: string): ParsedDesignFile {
   if (!EXCITATION_MODES.has(solve.excitation_mode)) {
     solve.excitation_mode = defaults.solve_params.excitation_mode;
   }
-  if (solve.excitation_mode === 'ideal_six_step_120' && config.topology !== 'SPM') {
+  // Six-step drive supports SPM motors with wye windings only.
+  if (solve.excitation_mode === 'ideal_six_step_120' && (config.topology !== 'SPM' || config.winding.connection === 'delta')) {
     solve.excitation_mode = 'sinusoidal';
   }
   if (solve.excitation_mode === 'ideal_six_step_120') {

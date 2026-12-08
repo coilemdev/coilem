@@ -148,12 +148,45 @@ def test_invalid_thermal_setup_stops_before_solving(capsys, design, fake_solve, 
     assert not fake_solve
 
 
-def test_point_explains_reported_rotor_loss_scope():
+def _with_rotor_loss(watts: float | None, status: str = "experimental") -> dict:
     data = _solved()
-    data["summary"]["rotor_iron_loss"] = {"rotor_iron_loss_W": 2.5}
-    result = coilem.Result(data, request=PARITY["designs"]["high_speed_saved"])
-    estimate = coilem.thermal(result, inputs={"mechanical_split": SPLIT})
-    assert any("2.5 W of rotor iron loss" in note and "excludes" in note for note in estimate.data["notes"])
+    if watts is None:
+        record = {"status": status, "status_reason": "Rotor loss needs a full-motor solve.", "steel": "M350-50A"}
+    else:
+        record = {"status": status, "steel": "M350-50A", "coefficient_source": "Test coefficients",
+                  "coefficients": {"kh": 0.02, "kc": 5e-5, "alpha": 2.0, "density_kg_m3": 7650.0}, "stacking_factor": 0.95,
+                  "speed_rpm": 3000, "mechanical_frequency_Hz": 50, "samples_per_mechanical_turn": 384,
+                  "rotor_iron_loss_W": watts, "rotor_hysteresis_loss_W": 0.4 * watts, "rotor_lamination_eddy_loss_W": 0.6 * watts,
+                  "rotor_iron_mass_kg": 0.5, "endpoint_max_component_difference_T": 0.0,
+                  "endpoint_rms_component_difference_T": 0.0, "history_sha256": "a" * 64}
+    data["summary"]["rotor_iron_loss"] = record
+    return data
+
+
+def test_a_calculated_rotor_iron_loss_heats_the_rotor():
+    request = PARITY["designs"]["high_speed_saved"]
+    plain = coilem.thermal(coilem.Result(_solved(), request=request), inputs={"mechanical_split": SPLIT})
+    estimate = coilem.thermal(coilem.Result(_with_rotor_loss(2.5), request=request), inputs={"mechanical_split": SPLIT})
+    assert estimate.parts["rotor"]["heat_W"] == pytest.approx(2.5)
+    # The warmer motor also raises the winding resistance, so the total rises by a little more than the 2.5 W.
+    assert 2.5 < estimate.data["total_heat_W"] - plain.data["total_heat_W"] < 2.7
+    assert estimate.temperatures_C["rotor"] > plain.temperatures_C["rotor"]
+    assert estimate.temperatures_C["magnets"] > plain.temperatures_C["magnets"]
+    scope = estimate.data["rotor_heating"]
+    assert scope["basis"] == "heat_transfer_plus_rotor_iron_loss" and scope["rotor_iron_loss_W"] == 2.5
+    assert scope["internal_loss_status"] == "rotor_iron_only"
+    assert "Magnet eddy-current heat is not calculated" in estimate.parts["rotor"]["status_reason"]
+    assert any("2.5 W of rotor iron loss" in note and "included" in note for note in estimate.data["notes"])
+
+
+def test_an_unavailable_rotor_iron_loss_adds_no_heat():
+    request = PARITY["designs"]["high_speed_saved"]
+    plain = coilem.thermal(coilem.Result(_solved(), request=request), inputs={"mechanical_split": SPLIT})
+    estimate = coilem.thermal(coilem.Result(_with_rotor_loss(None, "unavailable"), request=request),
+                              inputs={"mechanical_split": SPLIT})
+    assert estimate.temperatures_C == plain.temperatures_C
+    assert estimate.data["rotor_heating"]["internal_loss_status"] == "not_modelled"
+    assert not any("rotor iron loss" in note for note in estimate.data["notes"])
 
 
 def test_a_result_without_losses_says_how_to_get_them(capsys, tmp_path) -> None:
@@ -275,3 +308,211 @@ def test_an_aluminium_winding_is_not_estimated_with_copper_conductivity() -> Non
     assert estimate.available and estimate.inputs["conductor_k_W_mK"] == ALUMINIUM_CONDUCTOR_K_W_MK
     copper_estimate = coilem.thermal(coilem.Result(_solved(), request=PARITY["designs"]["high_speed_saved"]), inputs={"mechanical_split": SPLIT})
     assert copper_estimate.inputs["conductor_k_W_mK"] == 385
+
+
+# -- 0.5.11: saved estimates, input names, units and the torque curve -------------------------
+
+
+def test_a_saved_estimate_loads_and_its_file_is_accepted_as_inputs(tmp_path, capsys, result_file) -> None:
+    estimate = coilem.thermal(result_file, ambient_C=40, inputs={"mechanical_split": SPLIT})
+    path = estimate.save(tmp_path / "estimate.json")
+    loaded = coilem.ThermalEstimate.load(path)
+    assert loaded.data == estimate.data and loaded.inputs == estimate.inputs
+    again = coilem.thermal(result_file, inputs=json.loads(path.read_text(encoding="utf-8")))
+    assert again.hottest_C == estimate.hottest_C
+    # The command's own document loads too.
+    code, _, _ = run(capsys, "thermal", str(result_file), *SPLIT_OPTION, "--out", str(tmp_path / "cli.json"), "--quiet")
+    assert code == 0 and coilem.ThermalEstimate.load(tmp_path / "cli.json").available
+    with pytest.raises(coilem.InputError, match="not a saved thermal estimate"):
+        coilem.ThermalEstimate.load(result_file)
+
+
+def test_a_misspelt_thermal_input_names_the_closest_one(capsys, result_file) -> None:
+    code, document, err = run(capsys, "thermal", str(result_file), "--thermal", "housing_h_Wm2K=60")
+    assert code == 3 and document["error"]["field"] == "thermal.housing_h_Wm2K"
+    assert "there is no thermal input with that name" in err
+    assert "Did you mean thermal.housing_h_W_m2K?" in document["error"]["suggestion"]
+    code, document, err = run(capsys, "thermal", str(result_file), "--thermal",
+                              'mechanical_split={"bearings": 0.5, "housing": 0.2, "rotor": 0.2}')
+    assert code == 3 and "Value error" not in err and "must sum to one" in err
+
+
+def test_the_mount_input_is_not_recorded_on_an_inner_rotor(capsys, result_file) -> None:
+    code, document, _ = run(capsys, "thermal", str(result_file), *SPLIT_OPTION, "--thermal", "mount_to_ambient_K_W=5")
+    assert code == 0 and document["thermal_inputs"]["mount_to_ambient_K_W"] is None
+
+
+def test_wrong_kinds_of_input_are_named(tmp_path, capsys, result_file) -> None:
+    estimate = tmp_path / "estimate.json"
+    assert run(capsys, "thermal", str(result_file), *SPLIT_OPTION, "--out", str(estimate), "--quiet")[0] == 0
+    code, document, err = run(capsys, "thermal", str(estimate))
+    assert code == 3 and "is a thermal estimate, not a design or a solved result" in err
+    with pytest.raises(coilem.InputError, match="starts from a solved result, not a dict"):
+        coilem.thermal({"stator": {}})
+    with pytest.raises(coilem.InputError, match="is a thermal estimate, not a solved result"):
+        coilem.thermal(estimate)
+
+
+def test_schema_gives_the_thermal_inputs_their_real_units(capsys) -> None:
+    code, document, _ = run(capsys, "schema")
+    units = {name: definition.get("x-unit") for name, definition in document["thermal"]["inputs"]["properties"].items()}
+    assert code == 0
+    assert units["contact_m2K_W"] == "m²·K/W"
+    assert units["bearing_to_housing_K_W"] == units["rotor_to_bearing_K_W"] == units["mount_to_ambient_K_W"] == "K/W"
+    assert units["housing_h_W_m2K"] == units["airgap_h_W_m2K"] == "W/(m²·K)"
+    assert units["steel_k_W_mK"] == "W/(m·K)"
+    assert units["hotspot_allowance_K"] == "K" and units["ambient_C"] == "degC" and units["extra_rotor_heat_W"] == "W"
+    assert document["documents"]["thermal-curve"] == "coilem.cli.thermal_curve/v1"
+
+
+def test_quiet_and_json_progress_keep_solver_notes_off_standard_error(capsys, design, monkeypatch) -> None:
+    import sys
+
+    def noisy(body, on_progress, *, fields=False):
+        print("magneto2d: slot-pitch solution reuse — skipping 24 congruent FEM solve(s)", file=sys.stderr, flush=True)
+        return _solved()
+
+    monkeypatch.setattr(_solve, "_solve_in_process", noisy)
+    code, _, err = run(capsys, "solve", str(design), "--quiet", "--compact")
+    assert code == 0 and err == ""
+    code, _, err = run(capsys, "thermal", str(design), *SPLIT_OPTION, "--progress", "json", "--compact")
+    lines = [json.loads(line) for line in err.splitlines()]
+    assert code == 0 and {"event": "note", "message": "slot-pitch solution reuse — skipping 24 congruent FEM solve(s)"} in lines
+    assert any(line["event"] == "message" and line["message"].startswith("thermal estimate") for line in lines)
+    code, _, err = run(capsys, "solve", str(design), "--progress", "none", "--compact")
+    assert "magneto2d: slot-pitch solution reuse" in err, "without --quiet the solver's notes are still shown"
+
+
+@pytest.fixture
+def fake_curve_solver(monkeypatch):
+    """The curve's maps and direct solves answered by the tests' temperature-aware fake solver."""
+
+    import backend.solver
+    from tests.test_temperature_maps import TemperatureSolver
+
+    solver = TemperatureSolver()
+
+    class Fake:
+        def __init__(self, **_):
+            self.solve = solver
+
+        def cancel_active_solve(self):
+            pass
+
+    monkeypatch.setattr(backend.solver, "Magneto2DSolver", Fake)
+    monkeypatch.setattr(_solve, "check_main_module", lambda: None)
+    return solver
+
+
+CURVE_OPTIONS = ("--speeds", "3", "--peak-current", "20", "--dc-bus", "24", "--max-speed", "2000",
+                 "--thermal", "housing_h_W_m2K=1000", "--thermal", "end_space_h_W_m2K=1000", "--thermal", "airgap_h_W_m2K=500")
+
+
+def test_thermal_curve_command_gives_every_speed_a_torque_or_a_reason(capsys, design, fake_curve_solver, tmp_path) -> None:
+    out = tmp_path / "curve.json"
+    code, _, err = run(capsys, "thermal-curve", str(design), *SPLIT_OPTION, *CURVE_OPTIONS, "--out", str(out), "--progress", "json")
+    assert code == 0, err
+    document = json.loads(out.read_text(encoding="utf-8"))
+    assert document["schema"] == "coilem.cli.thermal_curve/v1" and document["command"] == "thermal-curve"
+    assert document["options"]["cold_C"] == 20 and document["options"]["hot_C"] == 80, "N42: the hot map is the grade's 80 C"
+    assert document["limits"]["dc_bus_V"] == 24 and document["limits"]["peak_current_A"] == 20
+    assert [row["speed_rpm"] for row in document["rows"]] == [0, 1000, 2000]
+    for row in document["rows"]:
+        assert (row["torque_Nm"] is not None) if row["held"] else bool(row["reason"]), row
+    assert document["metrics"]["speeds"] == 3 and document["metrics"]["held_speeds"] == len([r for r in document["rows"] if r["held"]])
+    stages = {json.loads(line).get("stage") for line in err.splitlines() if '"progress"' in line}
+    assert "Solving the cold map" in stages and "Solving the hot map" in stages
+    # The Python client reads the command's document, and its own file, back.
+    curve = coilem.ThermalCurve.load(out)
+    assert curve.rows() == document["rows"]
+    assert coilem.ThermalCurve.load(curve.save(tmp_path / "saved.json")).data == curve.data
+    assert curve.to_csv(tmp_path / "curve.csv").read_text(encoding="utf-8").splitlines()[0].startswith("speed_rpm,held,torque_Nm")
+
+
+def test_thermal_curve_refuses_bad_inputs_before_any_solve(capsys, design, fake_curve_solver, result_file) -> None:
+    for options, field in ((("--hot", "15"), "cold_C"), (("--hot", "400"), "hot_C"), (("--speeds", "1"), "speeds"),
+                           (("--thermal", "bogus=1"), "thermal.bogus"), (("--peak-current", "-1"), "peak_current_A")):
+        code, document, _ = run(capsys, "thermal-curve", str(design), *SPLIT_OPTION, *options)
+        assert code == 3 and document["error"]["field"] == field, (options, document)
+    code, document, err = run(capsys, "thermal-curve", str(result_file))
+    assert code == 3 and "starts from a design" in err
+    assert fake_curve_solver.calls == [] if hasattr(fake_curve_solver, "calls") else True
+
+
+# -- 0.5.11 review fixes ----------------------------------------------------------------------
+
+
+def test_curve_limits_follow_the_designs_saved_torque_speed_limits() -> None:
+    from backend.client._solve import _request, prepared_config
+    from backend.client._thermal import curve_drive_limits
+
+    design = PARITY["designs"]["high_speed_saved"]
+    config = prepared_config(_request(design)[0])
+    saved = config.torque_speed_analysis.limits
+    limits = curve_drive_limits(config)
+    assert (limits.peak_current_A, limits.continuous_current_A, limits.max_speed_rpm) == (
+        saved.peak_current_A, saved.continuous_current_A, saved.max_speed_rpm)
+    # What is given still wins, and a lower peak brings the continuous limit down with it.
+    lower = curve_drive_limits(config, peak_current_A=saved.continuous_current_A / 2, max_speed_rpm=1000)
+    assert lower.max_speed_rpm == 1000 and lower.continuous_current_A == lower.peak_current_A == saved.continuous_current_A / 2
+    with pytest.raises(coilem.InputError, match="peak_current_A: expected a number"):
+        curve_drive_limits(config, peak_current_A="20")
+
+
+def test_curve_python_inputs_are_checked_and_callback_errors_are_the_callers(design, fake_curve_solver) -> None:
+    for options, field in (({"cold_C": None}, "cold_C"), ({"cold_C": True}, "cold_C"), ({"magnet_C": 120}, "magnet_C")):
+        with pytest.raises(coilem.InputError) as raised:
+            coilem.thermal_curve(design, inputs={"mechanical_split": SPLIT}, **options)
+        assert raised.value.field == field
+
+    def broken(done, total, stage):
+        raise RuntimeError("my callback")
+
+    with pytest.raises(RuntimeError, match="my callback"):
+        coilem.thermal_curve(design, inputs={"mechanical_split": SPLIT}, speeds=2, on_progress=broken)
+
+
+def test_curve_rows_carry_the_chosen_magnet_temperature_case(capsys, design, fake_curve_solver, tmp_path) -> None:
+    out = tmp_path / "curve.json"
+    code, _, err = run(capsys, "thermal-curve", str(design), *SPLIT_OPTION, *CURVE_OPTIONS, "--magnet", "60", "--out", str(out), "--quiet")
+    assert code == 0, err
+    rows = json.loads(out.read_text(encoding="utf-8"))["rows"]
+    held = [row for row in rows if row["held"]]
+    assert held and all(row["magnet_case_C"] == 60 for row in held)
+    assert all(row["magnet_case_torque_Nm"] is None for row in rows if not row["held"])
+
+
+def test_an_incomplete_rotor_loss_record_is_named_not_dropped() -> None:
+    data = _solved()
+    data["summary"]["rotor_iron_loss"] = {"rotor_iron_loss_W": 2.5}
+    estimate = coilem.thermal(coilem.Result(data, request=PARITY["designs"]["high_speed_saved"]), inputs={"mechanical_split": SPLIT})
+    assert estimate.parts["rotor"]["heat_W"] == 0
+    assert any("2.5 W of rotor iron loss" in note and "not included" in note for note in estimate.data["notes"])
+
+
+def test_json_progress_reports_the_error_as_json_and_every_command_names_a_thermal_document(tmp_path, capsys, design, result_file) -> None:
+    code, _, err = run(capsys, "thermal-curve", str(design), *SPLIT_OPTION, "--progress", "json", "--hot", "15")
+    events = [json.loads(line) for line in err.splitlines()]
+    assert code == 3 and events[-1]["event"] == "error" and events[-1]["field"] == "cold_C"
+    estimate = tmp_path / "estimate.json"
+    assert run(capsys, "thermal", str(result_file), *SPLIT_OPTION, "--out", str(estimate), "--quiet")[0] == 0
+    for command in ("check", "solve", "setups"):
+        code, _, err = run(capsys, command, str(estimate))
+        assert code == 3 and "is a thermal estimate, not a design" in err, command
+
+
+def test_solver_notes_filter_keeps_problems_and_takes_any_write() -> None:
+    import io
+
+    stream = io.StringIO()
+    quiet = _cli._SolverNotes(stream, "drop")
+    quiet.write(b"magneto2d: slot-pitch solution reuse\n")
+    quiet.writelines(["magneto2d: solution reuse synthesis failed at 12 deg\n", "a warning\n"])
+    quiet.write("no newline yet")
+    quiet.close_line()
+    assert stream.getvalue() == "magneto2d: solution reuse synthesis failed at 12 deg\na warning\nno newline yet\n"
+    stream = io.StringIO()
+    as_json = _cli._SolverNotes(stream, "json")
+    as_json.write('{"event": "progress"}\nUserWarning: something\nmagneto2d: mesh reuse\n\n')
+    assert [json.loads(line) for line in stream.getvalue().splitlines()] == [
+        {"event": "progress"}, {"event": "note", "message": "UserWarning: something"}, {"event": "note", "message": "mesh reuse"}]

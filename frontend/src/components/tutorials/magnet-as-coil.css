@@ -1,0 +1,74 @@
+/* Lesson 1's Source picture: a bar magnet and the coil that makes the same field.
+   Matches coilEM's charcoal CAD viewport + amber accent + motor material palette. */
+.magnet-as-coil {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px) 0 0 / 36px 36px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px) 0 0 / 36px 36px,
+    radial-gradient(circle at 50% 45%, #171a22, #0e1015 72%);
+}
+
+.magnet-as-coil-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.magnet-as-coil-legend {
+  position: absolute;
+  z-index: 2;
+  bottom: 14px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  max-width: calc(100% - 210px);
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 9px;
+  background: rgba(15, 17, 23, 0.86);
+  backdrop-filter: blur(10px);
+  color: var(--text-secondary);
+  font: 700 10px var(--font-mono);
+  pointer-events: none;
+}
+
+.magnet-as-coil-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.magnet-as-coil-legend span::before {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  content: '';
+}
+
+.magnet-as-coil-legend .is-magnet::before { background: linear-gradient(90deg, #3b82f6 50%, #ef4444 50%); }
+.magnet-as-coil-legend .is-copper::before { background: #c77b30; }
+.magnet-as-coil-legend .is-field::before { background: #ffffff; }
+
+.magnet-as-coil-hint {
+  position: absolute;
+  z-index: 2;
+  right: 16px;
+  bottom: 14px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: rgba(15, 17, 23, 0.8);
+  color: var(--text-muted);
+  font: 600 10px var(--font-mono);
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .magnet-as-coil-legend { right: 12px; left: 12px; max-width: none; }
+  .magnet-as-coil-hint { display: none; }
+}

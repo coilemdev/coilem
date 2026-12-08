@@ -149,7 +149,8 @@ test('rotor iron loss is offered for an outer-rotor motor on a sinusoidal drive'
   await expect(page.getByText(/not available for outer-rotor/)).toHaveCount(0);
   await rotor.check();
   await expect(rotor).toBeChecked();
-  await expect(page.getByText(/Supports full-motor SPM and flat-IPM models, inner or outer rotor/)).toBeVisible();
+  await expect(page.getByText('Adds 384 positions over a full mechanical turn plus a closure solve.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Supports full-motor SPM and flat-IPM models/)).toHaveCount(0);
   // A six-step drive is what the rotor stage does not cover yet, for any rotor.
   await (await operating(page)).getByRole('radio', { name: /^Ideal six-step/ }).click();
   if (await analysis.getAttribute('aria-expanded') !== 'true') await analysis.click();

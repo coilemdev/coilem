@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal, Sequence
 
 from backend.benchmark_suite.record import installed_physics_hashes
-from backend.iron_loss import LOSS_GRADES
+from backend.iron_loss import loss_grade
 from backend.models import MotorConfig, SolveOptionsConfig
 from backend.models.performance import FluxLinkageMap, FluxLinkageMapPoint, dq_currents
 from backend.solver_contract import SolveCancelledError
@@ -117,7 +117,7 @@ def map_computation_identity(config: MotorConfig) -> dict[str, Any]:
         raise ValueError("Cannot identify map physics: solver build identity is missing")
     root = Path(__file__).resolve().parent
     processing = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in _MAP_SOURCES}
-    grade = LOSS_GRADES.get(config.materials.stator_steel)
+    grade = loss_grade(config)
     return {
         "physics": physics,
         "solver": solver,

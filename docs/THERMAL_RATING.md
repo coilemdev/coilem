@@ -7,6 +7,23 @@ end-winding limits use the selected insulation-class limit less the explicit
 hotspot allowance. The magnet limit is the existing grade-table maximum;
 it is not a demagnetisation safety verdict.
 
+## Rotor heat
+
+A single-point estimate made from a run that calculated the rotor iron loss
+(**Losses & efficiency → Rotor iron loss**, or `--analyses rotor_loss`) puts
+that loss into the rotor steel as heat, and the result records it under
+`rotor_heating.rotor_iron_loss_W`. A run without it, or one whose rotor loss
+is unavailable, heats the rotor only by heat transfer and by any heat the user
+enters. Magnet eddy-current loss is not calculated in either case. The torque
+curve does not include rotor iron loss: its maps do not calculate one.
+
+## Hot map temperature
+
+The torque curve solves one cold and one hot map and interpolates between
+them. When no hot temperature is given, the hot map uses the magnet grade's
+highest operating temperature (80 C for a grade without one), so the curve can
+follow the magnets up to their own limit and no further.
+
 ## Coupling
 
 At each speed, peak current and current angle, start the winding at ambient

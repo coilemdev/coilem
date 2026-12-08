@@ -8,6 +8,7 @@ from backend.custom_materials import CustomSteel, is_custom_steel_id
 from backend.models.performance import DriveControl, DriveLimits
 
 RotorLayout = Literal["inner", "outer"]
+PhaseConnection = Literal["wye", "delta"]
 
 MIN_IPM_MAGNET_WIDTH_MM = 0.1
 MIN_SPM_MAGNET_WIDTH_MM = 5.0
@@ -174,7 +175,8 @@ class RotorConfig(BaseModel):
         ge=0,
         le=20,
         description=(
-            "Minimum tangential steel web between adjacent flat buried magnet pockets"
+            "Minimum steel web between the magnet pockets of adjacent poles, "
+            "for flat buried and V-shape IPM rotors"
         ),
     )
     pocket_clearance_mm: float = Field(
@@ -192,7 +194,7 @@ class RotorConfig(BaseModel):
     v_angle_deg: float = Field(
         default=60.0,
         ge=0,
-        le=120,
+        le=175,
         description="V-shape IPM included magnet angle in degrees",
     )
     v_depth_mm: float = Field(
@@ -340,6 +342,23 @@ class WindingConfig(BaseModel):
         default=None,
         description="Conductor of each turn. Omit to keep the derived wire size of older designs.",
     )
+    connection: PhaseConnection = Field(
+        default="wye",
+        description=(
+            "How the three phase windings connect to the drive. Currents and voltages "
+            "entered and solved are per winding; a delta's line current is √3 times its "
+            "winding current and its line voltage equals the winding voltage."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def omit_wye_connection(self, handler):
+        # Wye is the historical connection. Leaving it out keeps every existing
+        # config dump, cache key and run record byte-identical.
+        data = handler(self)
+        if data.get("connection") == "wye":
+            del data["connection"]
+        return data
 
 
 class MaterialsConfig(BaseModel):
@@ -475,7 +494,10 @@ class SolveParams(BaseModel):
     )
     phase_connection: Literal["wye"] = Field(
         default="wye",
-        description="Phase connection. BLDC MVP supports wye only.",
+        description=(
+            "Six-step terminal convention, wye only. The winding's own connection is "
+            "winding.connection; six-step drive accepts wye windings only."
+        ),
     )
     excitation_rotation_convention: Literal[
         "counterclockwise_positive_solver",
@@ -810,6 +832,14 @@ class MotorConfig(BaseModel):
             raise ValueError("Outer-rotor (outrunner) designs support SPM surface magnets only")
         return self
 
+    @model_validator(mode="after")
+    def drive_limits_follow_the_winding(self):
+        # The design's winding decides what each winding sees of the drive's line limits.
+        analysis = self.torque_speed_analysis
+        if analysis is not None:
+            analysis.limits = analysis.limits.for_connection(self.winding.connection)
+        return self
+
     @model_serializer(mode="wrap")
     def omit_inner_rotor_layout(self, handler):
         # Inner is the historical layout. Leaving it out keeps every existing
@@ -834,6 +864,13 @@ class MotorConfig(BaseModel):
                 raise ValueError(
                     "ideal_six_step_120 requires current_amplitude_convention='plateau'; "
                     "RMS and sine-peak inputs are not accepted"
+                )
+            if self.winding.connection == "delta":
+                # A delta's windings carry stepped (1/3, 2/3) currents under six-step
+                # commutation, which the six-step sources do not synthesize yet.
+                raise ValueError(
+                    "Six-step drive supports wye windings only. Choose Sinusoidal drive, "
+                    "or set Winding → Connection to Wye."
                 )
         elif sp.current_amplitude_convention == "plateau":
             raise ValueError(

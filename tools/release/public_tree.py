@@ -20,8 +20,8 @@ the caller's checkout, index and current branch are untouched. It:
    paths and regenerates ``snapshot-manifest.json`` for that tree: its file
    list, a ``public_patches`` entry against the base for each changed file,
    ``source_commit`` set to the private source commit and
-   ``history_transferred`` false; patch entries that name private paths are
-   dropped;
+   ``history_transferred`` false; patch entries that name private paths, or
+   a file the public repository never held, are dropped;
 3. refuses a tree in which any file quotes a measured claim declared in
    ``tools/release/disclosure_fingerprints.json`` (``tools/release/disclosures.py``):
    such claims stay in the private repository even when the file around them
@@ -106,7 +106,19 @@ def _refresh_manifest(tree: Path, base: str, source: str, reason: str) -> None:
     manifest, missing = refreshed(tree, json.loads(path.read_text(encoding="utf-8")), base, reason)
     if missing:  # refreshed() only leaves paths without a reason when none is given
         raise ExportError(f"changed files need a reason: {missing}")
-    manifest["public_patches"] = [entry for entry in manifest["public_patches"] if not private_evidence.is_private(entry["path"])]
+    # A patch entry records a change to a public file. One for a file that neither this tree nor the
+    # public base holds, and that the base's own manifest does not list, belongs to a file that was
+    # added and taken out again before it was ever published: its name and reason stay private too.
+    held = {name for name in _git(tree, "ls-files", "-z").split("\0") if name} | set(_tree_files(tree, base))
+    try:
+        published = {(entry["base_commit"], entry["path"])
+                     for entry in json.loads(_git(tree, "show", f"{base}:{MANIFEST}"))["public_patches"]}
+    except (ExportError, ValueError, KeyError, TypeError):
+        published = set()
+    manifest["public_patches"] = [
+        entry for entry in manifest["public_patches"]
+        if not private_evidence.is_private(entry["path"])
+        and (entry["path"] in held or (entry["base_commit"], entry["path"]) in published)]
     manifest["source_commit"] = source
     manifest["history_transferred"] = False
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

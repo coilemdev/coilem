@@ -59,6 +59,7 @@ from backend.models.performance import (
 from backend.reference_models import reference_model
 from backend.report_numbers import format_report_number
 from backend.thermal_reporting import thermal_csv_rows, thermal_story
+from backend.winding_connection import TERMINAL_VALUE_UNITS, line_current_per_winding, run_connection, terminal_values
 
 PUBLIC_REPORT_SCHEMA = "coilem.single_run_report.v1"
 PUBLIC_REPORT_LIMITATIONS = (
@@ -164,6 +165,12 @@ _SUMMARY_LABELS = {
 }
 _SUMMARY_ORDER = tuple(_SUMMARY_LABELS)
 _KT_RMS_FIELD, _KT_RMS_UNIT, _KT_LABEL = "Kt_Nm_per_A_rms", "N m/A rms", "Torque constant"
+# A delta's leads do not carry its winding current or show a line-to-neutral voltage, so its tiles say
+# what each headline is per. They fit one line of a tile: the first page has no room for another (#61).
+_DELTA_LABELS = {
+    "Kt_Nm_per_A": "Torque constant, per line ampere",
+    "back_emf_fundamental_V": "Back EMF fundamental, line to line",
+}
 
 
 def _kt_rms(summary: Mapping[str, Any]) -> float | None:
@@ -407,11 +414,18 @@ def build_public_run_csv(
 
     summary = _mapping(result.get("summary"))
     known = set(_SUMMARY_ORDER)
+    # The summary is per winding, as solved. For a wye that is also per line ampere; a delta's rows say so.
+    per_winding = " winding" if run_connection(result) == "delta" else ""
     for field in (*_SUMMARY_ORDER, *sorted(set(summary) - known)):
         if field in summary and field not in _SUMMARY_RECORD_SECTIONS:
-            row("summary", field, summary[field], _SUMMARY_UNITS.get(field, ""))
+            unit = _SUMMARY_UNITS.get(field, "")
+            row("summary", field, summary[field], unit + per_winding if field == "Kt_Nm_per_A" else unit)
             if field == "Kt_Nm_per_A" and _kt_rms(summary) is not None:
-                row("summary", _KT_RMS_FIELD, _kt_rms(summary), _KT_RMS_UNIT)
+                row("summary", _KT_RMS_FIELD, _kt_rms(summary), _KT_RMS_UNIT + per_winding)
+    # The same run at the motor's leads, as Results and a datasheet quote it (backend/winding_connection.py).
+    for field, value in terminal_values(result).items():
+        if value is not None:
+            row("terminal", field, value, TERMINAL_VALUE_UNITS[field])
     for field, section in _SUMMARY_RECORD_SECTIONS.items():
         record = _mapping(summary.get(field))
         if field == "dq_flux_linkage":
@@ -804,7 +818,7 @@ _IPM_ROTOR_SETTINGS = {
 _ROTOR_TYPE_SETTINGS = frozenset(
     {"ipm_topology", *(name for names in _IPM_ROTOR_SETTINGS.values() for name in names)}
 )
-_WINDING_SETTINGS = ("type", "layers", "turns_per_coil", "parallel_paths", "coil_span")
+_WINDING_SETTINGS = ("type", "connection", "layers", "turns_per_coil", "parallel_paths", "coil_span")
 _MATERIAL_SETTINGS = ("stator_steel", "rotor_steel", "magnet_grade", "conductor")
 _OPERATING_POINT_SETTINGS = (
     "excitation_mode",
@@ -1047,6 +1061,7 @@ def _metric_table(
     cells: list[list[Any]] = []
     metrics = [field for field in _SUMMARY_ORDER if field in summary]
     metadata = _mapping((result or {}).get("solve_metadata"))
+    connection = run_connection(result or {})
     if metadata.get("torque_sweep_computed") is False:
         metrics = [field for field in metrics if field not in {"avg_torque_Nm", "torque_ripple_pct", "Kt_Nm_per_A"}]
     if metadata.get("back_emf_computed") is False:
@@ -1064,10 +1079,19 @@ def _metric_table(
                 ])
             elif field == "Kt_Nm_per_A" and _kt_rms(summary) is not None:
                 # Per rms ampere first, as Results shows it, over the stored per-peak value (#153).
+                # Results quotes a delta per rms line ampere, which is √3 times the winding's.
+                delta = connection == "delta"
+                shown = _kt_rms(summary) / line_current_per_winding(connection)
                 tiles.append([
-                    _safe_paragraph(_KT_LABEL, styles["metric_label"]),
-                    _safe_paragraph(_metric_value(_kt_rms(summary), _KT_RMS_UNIT), styles["metric_value"]),
-                    _safe_paragraph(value, styles["metric_label"]),
+                    _safe_paragraph(_DELTA_LABELS[field] if delta else _KT_LABEL, styles["metric_label"]),
+                    _safe_paragraph(_metric_value(shown, _KT_RMS_UNIT), styles["metric_value"]),
+                    _safe_paragraph(f"{value} winding" if delta else value, styles["metric_label"]),
+                ])
+            elif field == "back_emf_fundamental_V" and connection == "delta":
+                # One winding's rms fundamental, which is what a delta shows between two leads.
+                tiles.append([
+                    _safe_paragraph(_DELTA_LABELS[field], styles["metric_label"]),
+                    _safe_paragraph(value, styles["metric_value"]),
                 ])
             else:
                 tiles.append([
@@ -1590,10 +1614,13 @@ def _torque_speed_story(result: Mapping[str, Any], styles: Mapping[str, Paragrap
         return []
     settings = _mapping(analysis.get("settings"))
     limits = _mapping(settings.get("limits"))
+    # A delta winding's drive limits are line currents; wye line and phase currents are the same.
+    current_name = "line current" if limits.get("phase_connection") == "delta" else "phase current"
     story: list[Any] = [_section("Torque-speed map", styles), _key_value_table([
         ("Map grid", settings.get("preset")), ("Drive control", settings.get("control")),
-        ("DC bus (V)", limits.get("dc_bus_V")), ("Peak phase current (A peak)", limits.get("peak_current_A")),
-        ("Continuous phase current (A peak)", limits.get("continuous_current_A")),
+        ("DC bus (V)", limits.get("dc_bus_V")),
+        (f"Peak {current_name} (A peak)", limits.get("peak_current_A")),
+        (f"Continuous {current_name} (A peak)", limits.get("continuous_current_A")),
         ("Top speed (rpm)", limits.get("max_speed_rpm")),
     ], styles)]
     story.extend(_status_paragraphs(result, ("torque_speed_map", "map_efficiency"), styles))
@@ -1995,6 +2022,15 @@ def build_public_run_pdf(
         field_current = solve_params.get("current_amplitude_A")
     provenance = _mapping(manifest.get("provenance"))
     six_step = solve_params.get("excitation_mode") == "ideal_six_step_120"
+    # The current solved is one winding's. A delta's leads carry √3 times it, so its report gives both:
+    # the line current shares the connection's cell, which keeps the first page the height it was (#61).
+    delta = run_connection(result) == "delta"
+    current_unit = f" A {_plain(solve_params.get('current_amplitude_convention'))}".rstrip()
+    connection_text = str(solve_params.get("phase_connection") or "Not recorded").capitalize()
+    if delta:
+        connection_text = "Delta"
+        if isinstance(field_current, (int, float)):
+            connection_text += f", line current {_pdf_text(field_current * line_current_per_winding('delta'))}{current_unit}"
     output_statuses = _output_statuses(result)
     magnet_status = next((status for key, _, status, _ in output_statuses if key == "magnet_temperature"), None)
     story.extend(
@@ -2004,9 +2040,8 @@ def build_public_run_pdf(
             _settings_grid(
                 [
                     (
-                        "Conducting phase current" if six_step else "Phase current",
-                        (f"{_pdf_text(field_current)} A "
-                         f"{_plain(solve_params.get('current_amplitude_convention'))}").strip(),
+                        "Conducting phase current" if six_step else "Winding current" if delta else "Phase current",
+                        f"{_pdf_text(field_current)}{current_unit}".strip(),
                     ),
                     (
                         "Commutation advance" if six_step else (
@@ -2015,8 +2050,9 @@ def build_public_run_pdf(
                         f"{_pdf_text(solve_params.get('commutation_advance_deg') if six_step else solve_params.get('current_angle_deg'))} deg",
                     ),
                     ("Excitation", "Ideal six-step (120 deg)" if six_step else "Sinusoidal"),
-                    # Line quantities assume the recorded connection whatever the drive (#348).
-                    ("Phase connection", str(solve_params.get("phase_connection") or "Not recorded").capitalize()),
+                    # Line quantities assume the recorded connection whatever the drive (#348). solve_params holds
+                    # the six-step terminal convention only; a delta winding is on the design and the result.
+                    ("Phase connection", connection_text),
                     ("Rated speed", f"{_pdf_text(solve_params.get('rated_speed_rpm'))} rpm"),
                     *(
                         [

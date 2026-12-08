@@ -72,10 +72,10 @@ def _attach_map_analysis(solver, config, result, on_progress, should_stop, start
     if should_stop():
         raise SolveCancelledError("Analysis cancelled.")
     store = MapStore(user_data_root() / "performance_maps", map_scope_key(config, settings.preset))
-    flux_map = store.covering_map(settings.limits.peak_current_A)
+    flux_map = store.covering_map(settings.limits.peak_winding_current_A)
 
     if flux_map is None:
-        total = map_solve_count(*map_grid(settings.limits.peak_current_A, settings.preset))
+        total = map_solve_count(*map_grid(settings.limits.peak_winding_current_A, settings.preset))
         if on_progress is not None:
             on_progress(0, total, None, "torque_speed_map", None, None, None, None, None, {"analysis_fraction": 0.05})
 
@@ -88,7 +88,7 @@ def _attach_map_analysis(solver, config, result, on_progress, should_stop, start
                 })
 
         flux_map = run_flux_linkage_map(
-            config, solve=solver.solve, peak_current_A=settings.limits.peak_current_A,
+            config, solve=solver.solve, peak_current_A=settings.limits.peak_winding_current_A,
             preset=settings.preset, store=store, progress=progress, should_stop=should_stop,
         )
     if should_stop():

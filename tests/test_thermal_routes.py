@@ -515,6 +515,10 @@ def test_unstable_feedback_is_saved_and_exported_without_temperatures(client):
     record = response.json()
     assert record["result"]["status"] == "unavailable"
     assert "No stable thermal equilibrium" in record["result"]["status_reason"]
+    # The saved reason says why and what to change, not only that it failed.
+    assert "W of copper loss heats the winding faster than" in record["result"]["status_reason"]
+    assert "lower the phase current" in record["result"]["status_reason"]
+    assert "thermal_guidance.py" in record["computation_identity"]["thermal_point_processing"]
     assert not record["result"]["nodes"]
     assert record["result"]["copper_feedback"] is None
     csv_text = client.get(f"/performance/thermal/report/{record['id']}/csv").text

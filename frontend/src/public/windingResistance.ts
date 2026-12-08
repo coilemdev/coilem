@@ -7,6 +7,7 @@
  * R(T) = R20 · (1 + coefficient · (T − 20)).
  */
 
+import { terminalResistanceOhm, type WindingConnection } from './windingConnection';
 import { PHASE_RESISTANCE_UNRECORDED_STATUS_REASON, STATUS_LABEL, recordStatus, type OutputStatus } from './outputStatus';
 import type { PerformanceOutputStatus } from './performance';
 
@@ -39,7 +40,7 @@ export interface WindingResistance {
 }
 
 export interface WindingReadoutRow {
-  key: 'fill' | 'resistance' | 'turn';
+  key: 'fill' | 'resistance' | 'terminal-resistance' | 'turn';
   label: string;
   /** The small tag beside the label, such as the temperature the value is at. */
   tag: string;
@@ -89,7 +90,7 @@ export function formatResistance(ohm: number): string {
 
 const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
 
-export function windingReadout(record: WindingResistance, temperatureC: number): WindingReadoutRow[] {
+export function windingReadout(record: WindingResistance, temperatureC: number, connection: WindingConnection = 'wye'): WindingReadoutRow[] {
   const atTemperature = resistanceAt(record, temperatureC);
   const showsHot = Math.abs(temperatureC - REFERENCE_TEMPERATURE_C) > 1e-9;
   const status = recordStatus(record, PHASE_RESISTANCE_UNRECORDED_STATUS_REASON);
@@ -101,8 +102,8 @@ export function windingReadout(record: WindingResistance, temperatureC: number):
       key: 'fill',
       label: 'Slot Fill',
       tag: 'calc',
-      text: `${percent(record.copper_fill)} Cu`,
-      hint: `Bare copper over the ${Math.round(record.slot_area_mm2)} mm² slot; limit ${percent(record.copper_fill_limit)}.`
+      text: `${percent(record.copper_fill)} ${record.conductor === 'aluminum' ? 'Al' : 'Cu'}`,
+      hint: `Bare ${record.conductor === 'aluminum' ? 'aluminium' : 'copper'} over the ${Math.round(record.slot_area_mm2)} mm² slot; limit ${percent(record.copper_fill_limit)}.`
         + (record.wire_fill != null ? ` Insulated wire ${percent(record.wire_fill)}.` : ''),
       warning: !record.fits,
     },
@@ -115,6 +116,16 @@ export function windingReadout(record: WindingResistance, temperatureC: number):
         + `${STATUS_LABEL[status.status]}: ${status.reason}`,
       warning: false,
       status,
+    },
+    {
+      key: 'terminal-resistance',
+      label: 'Line-to-line R',
+      tag: 'calc',
+      text: formatResistance(terminalResistanceOhm(showsHot ? atTemperature : record.phase_resistance_20C_ohm, connection)),
+      hint: connection === 'delta'
+        ? 'What a meter reads between two leads of a delta: one winding in parallel with the other two, 2/3 of Phase R.'
+        : 'What a meter reads between two leads of a wye: two windings in series, 2 × Phase R.',
+      warning: false,
     },
     {
       key: 'turn',

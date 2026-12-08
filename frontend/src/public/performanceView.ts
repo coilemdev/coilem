@@ -7,6 +7,7 @@
  * peak phase amperes, torque is electromagnetic, speed is shaft rpm.
  */
 
+import { lineCurrentPerWinding, lineVoltagePerWinding, type WindingConnection } from './windingConnection';
 import type { DqFluxLinkage, DriveLimits, EfficiencyMap, FluxLinkageMap, TorqueSpeedCurve, TorqueSpeedEnvelope } from './performance';
 import { rotorHistoryPositions } from './performance';
 import { rampColor } from './lossesView';
@@ -47,6 +48,8 @@ export interface DriveDefaultsInput {
   dcBusV?: number | null;
   /** Peak amperes per unit the inputs are shown in (√2 for rms), so defaults round in that unit. */
   shownUnitPeakA?: number;
+  /** The design's winding connection: limits are the drive's line currents and bus. */
+  connection?: WindingConnection;
 }
 
 /**
@@ -55,10 +58,11 @@ export interface DriveDefaultsInput {
  * over the back EMF, and three times the rated speed. Currents are returned in
  * peak amperes, rounded in the unit they are shown in.
  */
-export function defaultDriveLimits({ ratedSpeedRpm, phaseCurrentRmsA, backEmfRmsV, dcBusV, shownUnitPeakA = 1 }: DriveDefaultsInput): DriveLimits {
-  const solvedPeak = finite(phaseCurrentRmsA) && phaseCurrentRmsA > 0 ? phaseCurrentRmsA * Math.SQRT2 : 10;
+export function defaultDriveLimits({ ratedSpeedRpm, phaseCurrentRmsA, backEmfRmsV, dcBusV, shownUnitPeakA = 1, connection = 'wye' }: DriveDefaultsInput): DriveLimits {
+  // The drive's line current and line-to-line voltage, from the winding's own values.
+  const solvedPeak = finite(phaseCurrentRmsA) && phaseCurrentRmsA > 0 ? phaseCurrentRmsA * Math.SQRT2 * lineCurrentPerWinding(connection) : 10;
   const emfPeak = finite(backEmfRmsV) && backEmfRmsV > 0 ? backEmfRmsV * Math.SQRT2 : 10;
-  const bus = finite(dcBusV) && dcBusV > 0 ? dcBusV : roundUp(Math.sqrt(3) * emfPeak * 1.3, 10);
+  const bus = finite(dcBusV) && dcBusV > 0 ? dcBusV : roundUp(lineVoltagePerWinding(connection) * emfPeak * 1.3, 10);
   const continuousShown = roundUp(solvedPeak / shownUnitPeakA, 0.5);
   return {
     dc_bus_V: bus,
@@ -66,6 +70,7 @@ export function defaultDriveLimits({ ratedSpeedRpm, phaseCurrentRmsA, backEmfRms
     peak_current_A: 2 * continuousShown * shownUnitPeakA,
     continuous_current_A: continuousShown * shownUnitPeakA,
     max_speed_rpm: roundUp(3 * Math.max(ratedSpeedRpm, 100), 100),
+    ...(connection === 'delta' ? { phase_connection: 'delta' as const } : {}),
   };
 }
 
@@ -196,8 +201,10 @@ export function solvedPointOutsideMap({ envelope, polePairs, speedRpm, torqueNm,
   const omegaE = ((speedRpm * 2 * Math.PI) / 60) * polePairs;
   const resistance = finite(envelope.phase_resistance_ohm) ? envelope.phase_resistance_ohm : 0;
   const volts = Math.hypot(resistance * dq.i_d_A - omegaE * dq.lambda_q_Wb, resistance * dq.i_q_A + omegaE * dq.lambda_d_Wb);
-  const busNeededV = (2 * volts) / limits.modulation_index_max;
-  const current = Math.hypot(dq.i_d_A, dq.i_q_A);
+  // The map is per winding; the drive's bus and line current follow from the connection.
+  const connection: WindingConnection = limits.phase_connection === 'delta' ? 'delta' : 'wye';
+  const busNeededV = (2 * volts * (connection === 'delta' ? 1 / Math.sqrt(3) : 1)) / limits.modulation_index_max;
+  const current = Math.hypot(dq.i_d_A, dq.i_q_A) * lineCurrentPerWinding(connection);
   const currentAbovePeakA = current > limits.peak_current_A * (1 + 1e-6) ? current : null;
   if (!aboveTopSpeed && busNeededV <= limits.dc_bus_V && currentAbovePeakA === null) return null;
   return { speedRpm, torqueNm, limits, aboveTopSpeed, busNeededV, currentAbovePeakA };

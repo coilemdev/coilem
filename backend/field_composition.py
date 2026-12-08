@@ -243,6 +243,7 @@ def _slim_armature_frame(frame: Any) -> dict[str, Any]:
         "element_b_mag_t",
         "element_bx_t",
         "element_by_t",
+        "az_nodal",
         "noload_plot",
     ):
         payload.pop(key, None)

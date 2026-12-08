@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { importTypeScriptModule } from './import-typescript-module.mjs';
 
 const {
+  backEmfBasis,
   backEmfReadings,
   electricalFrequencyHz,
   formatVolts,
+  lineBackEmfWaveforms,
   waveformMeasure,
   electromagneticPower,
   formatFrequencyHz,
@@ -58,6 +60,28 @@ close(readings[1].peakV, 10 * Math.sqrt(3), 'line a − b: the third harmonic ca
 assert.deepEqual(Object.keys(readings[0]).sort(), ['label', 'peakV', 'rmsV'], 'no peak-to-peak: it is twice the peak');
 assert.equal(backEmfReadings({ ...emf, line_ab_V: emf.phase_a_V.map((value) => 2 * value) }, 1)[1].peakV, 22, 'a solver line waveform is used as given');
 assert.equal(backEmfReadings(emf, null), null);
+// A delta puts one winding between two leads, so the headline's voltage is line-to-line there.
+// The third harmonic is the same in all three windings: it circulates inside the closed delta,
+// and the leads show the 10 V fundamental's peak, not the winding's 11 V.
+const deltaReadings = backEmfReadings(emf, 10 / Math.SQRT2, 'delta');
+assert.deepEqual(deltaReadings.map((row) => row.label), ['Phase', 'Line (delta)']);
+close(deltaReadings[0].peakV, 11, 'a delta winding keeps its third harmonic');
+close(deltaReadings[1].rmsV, 10 / Math.SQRT2, 'a delta line rms is the winding rms');
+close(deltaReadings[1].peakV, 10, 'a delta line peak leaves the third harmonic out');
+assert.equal(backEmfReadings({ ...emf, phase_c_V: [] }, 5, 'delta')[1].peakV, null, 'no delta line peak without all three windings');
+// The Back EMF chart's line view draws the same waveforms: a − b for a wye, each winding less the
+// shared third harmonic for a delta, which is 10 sin θ again.
+const wyeLines = lineBackEmfWaveforms(emf);
+close(wyeLines.ab[12], emf.phase_a_V[12] - emf.phase_b_V[12], 'wye Vab is a − b');
+close(waveformMeasure(cycle, wyeLines.bc, 'rms'), Math.sqrt(3) * 10 / Math.SQRT2, 'each wye line is √3 × the winding');
+const deltaLines = lineBackEmfWaveforms(emf, 'delta');
+for (const [name, shiftDeg] of [['ab', 0], ['bc', 120], ['ca', 240]]) {
+  deltaLines[name].forEach((value, index) => close(value, 10 * Math.sin(((cycle[index] - shiftDeg) * Math.PI) / 180), `delta V${name} at ${cycle[index]}°`));
+}
+close(deltaLines.ab.reduce((sum, value, index) => sum + value + deltaLines.bc[index] + deltaLines.ca[index], 0), 0, 'the voltages around a delta sum to zero');
+assert.deepEqual(lineBackEmfWaveforms({ ...emf, line_ab_V: [1, 2], line_bc_V: [3, 4], line_ca_V: [5, 6] }).bc, [3, 4], 'recorded line waveforms are used as given');
+assert.equal(backEmfBasis('wye'), 'line-to-neutral');
+assert.equal(backEmfBasis('delta'), 'line-to-line');
 assert.deepEqual(backEmfReadings({ ...emf, electrical_angle_deg: cycle.map((angle) => angle / 8) }, 5).map((row) => row.peakV), [null, null]);
 assert.deepEqual([formatVolts(6.358), formatVolts(17.4), formatVolts(31.62), formatVolts(230.6), formatVolts(null)], ['6.36', '17.4', '31.6', '231', '—']);
 

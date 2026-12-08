@@ -25,7 +25,7 @@ interface DynamicSceneParts {
 const BACKGROUND = 0x080d16;
 const NORTH = 0xef4444;
 const SOUTH = 0x2563eb;
-const STEEL = 0x64748b;
+const STEEL = 0x6b778a;
 const COPPER = 0xd97706;
 
 function finiteOr(value: number | null | undefined, fallback: number) {
@@ -124,6 +124,7 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
   const dynamicRef = React.useRef<DynamicSceneParts | null>(null);
 
   const sourceKind = fieldData.source_kind;
+  const turnOffsetsKey = (fieldData.coil_turn_offsets_mm ?? []).join(',');
   const depthMm = Math.max(finiteOr(fieldData.teaching_depth_mm, 10), 2);
   const rotorLength = Math.max(finiteOr(fieldData.rotor_length_mm, 12), 8);
   const rotorThickness = Math.max(finiteOr(fieldData.rotor_thickness_mm, 4), 3);
@@ -225,7 +226,8 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
     } else {
       const coreWidth = outerX - innerX;
       [-1, 1].forEach((side) => {
-        const coreMaterial = material(STEEL, 0.6, 0.34);
+        const coreMaterial = material(STEEL, 0.72, 0.3);
+        coreMaterial.emissive.setHex(0x111827);
         sourceMaterials.push(coreMaterial);
         const core = new THREE.Mesh(
           new THREE.BoxGeometry(coreWidth, sourceHeight, depthMm),
@@ -235,16 +237,19 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
         core.castShadow = true;
         core.receiveShadow = true;
         model.add(core);
-        addEdges(model, core);
+        addEdges(model, core, 0x94a3b8);
 
         const copperMaterial = material(COPPER, 0.72, 0.24);
         coilMaterials.push(copperMaterial);
-        const coilCenterX = side * (innerX + coreWidth * 0.56);
-        [-2.4, -1.2, 0, 1.2, 2.4].forEach((offset) => {
+        const coilCenterX = side * (innerX + coreWidth * 0.5);
+        const turnOffsets = fieldData.coil_turn_offsets_mm?.length
+          ? fieldData.coil_turn_offsets_mm
+          : [-10, -6, -2, 2, 6, 10];
+        turnOffsets.forEach((offset) => {
           const turn = makeWindingTurn(
-            coilCenterX + side * offset,
-            sourceHeight / 2 + 2.2,
-            depthMm / 2 + 2.1,
+            coilCenterX + offset,
+            sourceHeight / 2 + 1.75,
+            depthMm / 2 + 1.85,
             copperMaterial,
           );
           turn.castShadow = true;
@@ -255,23 +260,11 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
 
     const rotor = new THREE.Group();
     model.add(rotor);
-    const hubMaterial = material(0x263244, 0.68, 0.3);
-    const hub = new THREE.Mesh(
-      new THREE.CylinderGeometry(
-        Math.max(rotorThickness * 1.1, 3.4),
-        Math.max(rotorThickness * 1.1, 3.4),
-        depthMm * 0.72,
-        48,
-      ),
-      hubMaterial,
-    );
-    hub.rotation.x = Math.PI / 2;
-    hub.castShadow = true;
-    rotor.add(hub);
+    const shaftRadius = Math.min(Math.max(rotorThickness * 0.24, 1.15), 1.5);
     const shaft = new THREE.Mesh(
       new THREE.CylinderGeometry(
-        Math.max(rotorThickness * 0.32, 1.25),
-        Math.max(rotorThickness * 0.32, 1.25),
+        shaftRadius,
+        shaftRadius,
         depthMm * 2.2,
         36,
       ),
@@ -288,7 +281,7 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
     const rotorHalfGeometry = new THREE.BoxGeometry(
       rotorLength / 2,
       rotorThickness,
-      depthMm * 1.12,
+      depthMm,
     );
     [-1, 1].forEach((side, index) => {
       const rotorHalf = new THREE.Mesh(rotorHalfGeometry.clone(), rotorMaterials[index]);
@@ -400,6 +393,7 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
     rotorThickness,
     sourceHeight,
     sourceKind,
+    turnOffsetsKey,
   ]);
 
   React.useEffect(() => {
@@ -419,16 +413,15 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
       rotorMaterial.emissiveIntensity = rotorActive ? 0.09 : 0.01;
     });
 
-    dynamic.sourceMaterials.forEach((sourceMaterial, index) => {
+    dynamic.sourceMaterials.forEach((sourceMaterial) => {
       if (sourceKind === 'electromagnet') {
-        const isLeft = index === 0;
-        const leftIsNorth = currentSign > 0;
-        const faceColor = (isLeft ? leftIsNorth : !leftIsNorth) ? NORTH : SOUTH;
-        sourceMaterial.color.setHex(sourceStrength > 0.01 ? faceColor : STEEL);
-        sourceMaterial.emissive.setHex(sourceStrength > 0.01 ? faceColor : 0x0f172a);
+        sourceMaterial.color.setHex(STEEL);
+        sourceMaterial.emissive.setHex(0x111827);
       }
       sourceMaterial.opacity = sourceActive ? 1 : 0.3;
-      sourceMaterial.emissiveIntensity = sourceActive ? 0.09 * sourceStrength : 0.01;
+      sourceMaterial.emissiveIntensity = sourceActive
+        ? (sourceKind === 'electromagnet' ? 0.04 + 0.06 * sourceStrength : 0.09 * sourceStrength)
+        : 0.01;
     });
     dynamic.coilMaterials.forEach((coilMaterial) => {
       coilMaterial.opacity = sourceActive ? 0.45 + sourceStrength * 0.55 : 0.24;
@@ -477,7 +470,7 @@ export const RotorChase3D: React.FC<RotorChase3DProps> = ({
         {fieldSource !== 'rotor' && (sourceKind === 'pm' || Math.abs(sourceCurrentA) > 0.01)
           ? <span className="is-target">B target {targetDirection}</span>
           : null}
-        <em>Illustrative extrusion · field values come from the 2D FEM frame</em>
+        <em>Illustrative extrusion · field values come from the 2D FEA frame</em>
       </div>
       <div className="rotor-chase-three-axis" aria-hidden="true">
         <span><b>Y</b> ↑</span>

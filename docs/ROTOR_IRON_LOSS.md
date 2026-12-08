@@ -1,6 +1,6 @@
 # Experimental rotor iron loss
 
-Rotor iron loss is an explicit option under **Losses & efficiency** in 0.5.9.
+Rotor iron loss is an explicit option under **Losses & efficiency**.
 It defaults off. The Python/CLI analysis name is `rotor_loss`; the solve-options field is
 `rotor_iron_loss`. Enabling it adds 384 full-turn poses and a fresh closure
 solve, so it can substantially increase run time. In the app the option is

@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 CORE_REASON = "Uncalibrated estimate under stated cooling assumptions; no bench qualification."
 ROTOR_REASON = ("Heat-transfer estimate including any supplied heat. Rotor/magnet eddy-current heat is not calculated; "
                 "its unknown contribution may raise temperatures. No bench qualification.")
+ROTOR_IRON_REASON = ("Heat-transfer estimate including the run's calculated rotor iron loss and any supplied heat. "
+                     "Magnet eddy-current heat is not calculated; its unknown contribution may raise temperatures. "
+                     "No bench qualification.")
 ThermalStatus = Literal["experimental", "unavailable"]
 
 
@@ -174,10 +177,13 @@ class CopperFeedback(ThermalModel):
 class RotorHeating(ThermalModel):
     """Recorded heat scope, never a claim that omitted losses are physically zero."""
 
-    basis: Literal["heat_transfer_only", "heat_transfer_plus_supplied_heat"]
+    basis: Literal["heat_transfer_only", "heat_transfer_plus_supplied_heat", "heat_transfer_plus_rotor_iron_loss"]
     additional_heat_W: float = Field(ge=0)
     mechanical_heat_to_rotor_W: float = Field(ge=0)
-    internal_loss_status: Literal["not_modelled"] = "not_modelled"
+    # The electromagnetic run's rotor iron loss, when it calculated one. It heats
+    # the rotor steel. Magnet eddy-current loss is never part of it.
+    rotor_iron_loss_W: float = Field(default=0, ge=0)
+    internal_loss_status: Literal["not_modelled", "rotor_iron_only"] = "not_modelled"
     status_reason: str = ROTOR_REASON
 
 

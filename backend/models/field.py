@@ -53,6 +53,10 @@ class FieldLinePlot(BaseModel):
         default_factory=list,
         description="Contour line segments grouped by A_z level",
     )
+    az_nodal: Optional[list[float]] = Field(
+        default=None,
+        description="Optional nodal A_z values for exact downstream field derivation",
+    )
     az_min: float = Field(..., description="Minimum nodal A_z value")
     az_max: float = Field(..., description="Maximum nodal A_z value")
     n_pole_pitches: int = Field(..., ge=1, description="Number of pole pitches shown")
@@ -236,6 +240,10 @@ class FieldLineFrameSnapshot(BaseModel):
     contour_levels: list[FieldLineContourLevel] = Field(
         default_factory=list,
         description="Contour line segments grouped by A_z level",
+    )
+    az_nodal: Optional[list[float]] = Field(
+        default=None,
+        description="Optional nodal A_z values for exact downstream field derivation",
     )
     az_min: Optional[float] = Field(default=None, description="Minimum nodal A_z value")
     az_max: Optional[float] = Field(default=None, description="Maximum nodal A_z value")

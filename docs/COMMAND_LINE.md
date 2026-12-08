@@ -41,6 +41,7 @@ folder is not on `PATH`. Bare `coilem`, its `--port`, `--no-browser` and
 | `coilem check DESIGN` | Chooses the run setup, builds the request and runs the app's pre-solve checks; reports the effective settings and warnings (winding feasibility, and a requested rotor iron loss the design cannot get) | None: no mesh, no solve |
 | `coilem solve DESIGN` | Solves the design and writes compact results | Yes |
 | `coilem thermal DESIGN` | Estimates the steady-state temperature of each part (experimental). A design file is solved first; a result file from `coilem solve` is used as it is | Only for a design file |
+| `coilem thermal-curve DESIGN` | Finds the torque the design can hold at each speed within its current, voltage and temperature limits (experimental) | Yes: two torque–speed maps and one direct solve per speed; minutes |
 | `coilem setups DESIGN` | Lists the design's saved run setups, which one is active, and whether each can be used | None |
 | `coilem schema` | Describes every design input with its unit, limits and allowed values, the run-setup format, the output documents, exit codes and error codes | None |
 | `coilem version` | The installed coilEM, its build, Python and platform | None |
@@ -48,7 +49,9 @@ folder is not on `PATH`. Bare `coilem`, its `--port`, `--no-browser` and
 `DESIGN` is a `.coilem` file saved by the app (schema 4) or a request JSON
 that the Python client reads.
 
-`check`, `solve` and `thermal` (for a design file) take the same settings:
+`check`, `solve` and `thermal` (for a design file) take the same settings.
+`thermal` also takes `--analyses` and `--timeout`; `thermal-curve` takes
+`--setup` and `--set` only, because it chooses its own solves:
 
 | Option | Meaning |
 |---|---|
@@ -65,11 +68,12 @@ that the Python client reads.
 | `--server URL` | Solve in a running app (for example `http://127.0.0.1:2645`); the run joins its history, labelled with the setup |
 | `--timeout SECONDS` | How long to wait for `--server` (default 3600) |
 | `--fields` | Also keep the field pictures for the app's viewers (several MB) |
-| `--progress MODE` | Progress on standard error: `text`, `json` (one JSON object per line), `none`, or `auto` (text on a terminal, none otherwise) |
+| `--progress MODE` | Progress on standard error: `text`, `json`, `none`, or `auto` (text on a terminal, none otherwise). With `json` every line on standard error is one JSON object with an `event`: `progress` (`done`, `total`, `stage`), `message` (the command's own lines), `note` (the solver's, and any library warning) or `error` (why the command failed) |
 
 Every command takes `--out PATH` (default: standard output), `--compact`
 (JSON on one line) and `--quiet` (no messages on standard error, except
-errors).
+errors; the solver's routine notes are dropped too, and a note that reports
+a failure is kept).
 
 ## Thermal estimate
 
@@ -124,12 +128,54 @@ illustrative, not measured, and the output records every input in
 
 The document has `metrics` (hottest part and its temperature, winding
 temperature, limit and margin, magnet temperature, total heat), `thermal`
-(every part with its temperature, limit, margin and heat) and `thermal_inputs`.
+(its `nodes` hold every part with its temperature, limit, margin and heat)
+and `thermal_inputs`.
 When no estimate can be given, for example for a motor that would settle far
 too hot for the entered cooling, the command still exits 0:
 `thermal.status` is `unavailable` and `thermal.status_reason` says why.
 
-The thermally limited torque curve is not a command yet; it is in the app.
+A misspelt input name is refused with the closest name as a suggestion.
+`mount_to_ambient_K_W` is used by outer-rotor motors only; on an inner rotor
+it is left out of the recorded inputs.
+
+When the solved result includes a rotor iron loss (`--analyses rotor_loss`),
+that loss heats the rotor in the estimate. See
+[thermal coupling](THERMAL_RATING.md#rotor-heat).
+
+## Thermal torque curve
+
+`coilem thermal-curve` finds the torque the design can hold at each speed
+without passing its current, voltage or temperature limits. It is the app's
+experimental thermally limited torque curve.
+
+```bash
+coilem thermal-curve motor.coilem --ambient 40 --out curve.json
+```
+
+It solves two torque–speed maps, one with cold magnets and one with hot
+magnets (58 solves when none is stored), then checks each speed's limiting
+point with a direct solve. Expect minutes. The maps are stored in the user
+data folder and reused by later curves and by the app. The command always
+solves in its own process; it has no `--server`.
+
+| Option | Meaning |
+|---|---|
+| `--cooling`, `--ambient`, `--insulation`, `--thermal`, `--thermal-inputs` | The thermal inputs, as for `coilem thermal` |
+| `--dc-bus V` | DC bus voltage. Default: the design's, or 48 V |
+| `--continuous-current A`, `--peak-current A` | Current limits in peak amperes. Default: the design's own current, and twice that |
+| `--max-speed RPM` | Highest speed. Default: three times the design's speed |
+| | A design saved with torque–speed limits uses those limits and its control instead of the three defaults above |
+| `--cold C`, `--hot C` | Magnet temperatures of the two maps. Default: 20, and the magnet grade's highest operating temperature |
+| `--magnet C` | Also report each held speed with the magnets held at this temperature, between `--cold` and `--hot` (`magnet_case_torque_Nm` in `rows`) |
+| `--control mtpa` or `least_loss` | How the current angle is chosen |
+| `--speeds N` | Number of speeds from zero to the highest (default 13) |
+| `--preset preview` or `standard` | Map grid |
+
+The document has `rows`, one per speed: `held` says whether the speed holds a
+torque. A held speed has `torque_Nm`, the current, the winding and magnet
+temperatures, `limited_by` and the `direct_solve` check; a speed without a
+torque has `reason`. `metrics` counts the held speeds, `limits` and `options`
+record what was used, and `curve` is the full record as the app saves it.
 
 ## Which settings are solved
 
@@ -155,6 +201,7 @@ Standard output (or `--out`) receives exactly one JSON document; progress and
 messages go to standard error. Every document has:
 
 - `schema`: `coilem.cli.check/v1`, `coilem.cli.solve/v1`,
+  `coilem.cli.thermal/v1`, `coilem.cli.thermal_curve/v1`,
   `coilem.cli.setups/v1`, `coilem.cli.schema/v1`, `coilem.cli.version/v1`, or
   `coilem.cli.error/v1` when the command failed;
 - `ok`, `command` and `coilem_version`.
@@ -170,6 +217,7 @@ A `solve` document holds:
   `torque_speed_analysis`;
 - `warnings`: the pre-solve warnings `check` reports;
 - `metrics`: the headline numbers;
+- `terminals`: the same run at the motor's leads (see below);
 - `request`: the exact request solved;
 - `result`: the app's result without the field pictures.
 
@@ -178,6 +226,29 @@ app's results. A quantity the run did not compute is `null`,
 never 0, and the result keeps each output's status and reason as the app
 reports them. Read the file back in Python with
 `coilem.Result.load("result.json")`.
+
+Currents and voltages in `metrics` and `result` are per winding, as they are
+entered and solved: `current_amplitude_A` is the current in each winding,
+`back_emf_fundamental_V` one winding's RMS fundamental and `Kt_Nm_per_A`
+torque per peak winding ampere. A wye and a delta design
+(`winding.connection`) solved at the same winding current give the same
+numbers there. `terminals` holds what the motor's three leads show, as the
+app's Results and a datasheet quote it:
+
+- `connection`: `wye` or `delta`;
+- `line_current_peak_A` and `line_current_rms_A`: the winding current for
+  wye, √3 times it for delta;
+- `back_emf_line_to_line_rms_V`: the fundamental between two leads, √3 times
+  the winding's for wye and the winding's own for delta;
+- `Kt_Nm_per_A_rms_line`: torque per RMS line ampere;
+- `Ke_V_per_krpm`: line-to-line RMS back-EMF per 1000 rpm, and
+  `Kv_rpm_per_V`: rpm per line-to-line peak volt;
+- `line_to_line_resistance_ohm` and `line_to_line_resistance_20C_ohm`: the
+  resistance between two leads, 2 R for wye and 2/3 R for delta, at the run's
+  winding temperature and at 20 °C.
+
+To solve a delta design at a given line current, divide it by √3 for
+`current_amplitude_A`.
 
 ## Errors and exit codes
 

@@ -1,4 +1,5 @@
 import { meshDensityLabel } from './meshLabels';
+import { runConnection } from './windingConnection';
 import { motorConstantsView } from './machineConstants';
 import { torqueRippleView } from './resultMetrics';
 import { COGGING_METHOD_LABELS } from './coggingView';
@@ -23,8 +24,8 @@ export const COMPARISON_METRICS: Array<{
   { label: 'Peak tooth B', unit: 'T', value: (run) => run.summary.peak_flux_density_teeth_T },
   { label: 'Peak yoke B', unit: 'T', value: (run) => run.summary.peak_flux_density_yoke_T },
   // Per rms ampere, as in Results: the summary stores Kt per peak ampere (#153).
-  { label: 'Torque constant', unit: 'N·m/A rms', value: (run) => motorConstantsView(run.summary).kt.value },
-  { label: 'Back EMF constant (Ke)', unit: 'V/krpm L-L rms', value: (run) => motorConstantsView(run.summary).ke.value },
+  { label: 'Torque constant', unit: 'N·m/A rms', value: (run) => motorConstantsView(run.summary, runConnection(run)).kt.value },
+  { label: 'Back EMF constant (Ke)', unit: 'V/krpm L-L rms', value: (run) => motorConstantsView(run.summary, runConnection(run)).ke.value },
   { label: 'Back EMF THD (headline)', unit: '%', deltaUnit: 'pp', value: (run) => run.summary.back_emf_thd_pct },
   // The cogging sweep (#185), for runs that solved one.
   { label: 'Cogging torque p-p', unit: 'N·m', torque: true, optional: true, value: (run) => run.summary.cogging?.peak_to_peak_Nm },

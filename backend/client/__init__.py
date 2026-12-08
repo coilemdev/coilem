@@ -13,8 +13,8 @@ sends them to a running app instead. On Windows, call ``solve`` from under
 """
 
 from backend.client._errors import CoilemError, InputError, MainModuleError, SolveError
-from backend.client._inputs import ANALYSES, Materials, Motor, OperatingPoint, Rotor, Stator, Winding, Wire
-from backend.client._results import Cogging, DqFluxLinkage, PhaseWaveforms, Result, Waveform
+from backend.client._inputs import ANALYSES, Materials, Motor, OperatingPoint, Rotor, Stator, Winding, Wire, custom_steel
+from backend.client._results import Cogging, DqFluxLinkage, PhaseWaveforms, Result, Terminals, Waveform
 from backend.client._setups import REFERENCE_SETUPS, RunSetup, SetupStatus, SetupUse
 from backend.client._solve import (
     MESH_DENSITIES,
@@ -30,7 +30,7 @@ from backend.client._solve import (
     solve,
     sweep,
 )
-from backend.client._thermal import ThermalEstimate, thermal, thermal_inputs
+from backend.client._thermal import ThermalCurve, ThermalEstimate, thermal, thermal_curve, thermal_inputs
 
 __all__ = [
     "ANALYSES",
@@ -56,6 +56,8 @@ __all__ = [
     "Stator",
     "Sweep",
     "SweepPoint",
+    "Terminals",
+    "ThermalCurve",
     "ThermalEstimate",
     "Waveform",
     "Winding",
@@ -63,10 +65,12 @@ __all__ = [
     "build_request",
     "check",
     "check_main_module",
+    "custom_steel",
     "prepare",
     "setups",
     "solve",
     "sweep",
     "thermal",
+    "thermal_curve",
     "thermal_inputs",
 ]

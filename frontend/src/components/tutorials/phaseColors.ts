@@ -1,5 +1,5 @@
 /**
- * Phase identity + waveform colours shared by the tutorial lessons and the
+ * Phase identity + waveform colors shared by the tutorial lessons and the
  * private workspace.
  *
  * `BackEmfPhaseId` used to be declared in utils/backEmfFluxLinkage.ts and

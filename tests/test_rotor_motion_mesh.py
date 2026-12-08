@@ -247,6 +247,29 @@ def test_magnetization_rotates_once_and_operating_current_can_be_rebaked():
     assert half_coil == pytest.approx(full_coil*0.5)
 
 
+def test_a_pose_never_changes_the_template_or_a_later_pose():
+    """Poses copy only what they change; the template and each pose stay independent."""
+    config, artifact = template()
+    artifact["physics_contract"]["regions"].append({"id": "magnet_0", "kind": "Magnet", "motion_group": "rotor",
+                                                 "magnetization_angle_deg": 25.})
+    artifact["element_region_ids"][0] = "magnet_0"
+    artifact["mesh"]["regions"][0] = "Magnet"
+    artifact["element_magnetization"][0] = 25.
+    motion = FixedMaterialRotorMesh(artifact, angular_divisions=128)
+    original = copy.deepcopy(motion.base)
+    first = motion.at_angle(config, -22.5)
+    assert motion.base == original
+    reference = copy.deepcopy(motion.at_angle(config, 3.7))
+    # A caller that edits a returned pose in place must not reach the template or another pose.
+    first["mesh"]["info"]["edited"] = True
+    first["mesh"]["nodes"][0][0] += 1
+    first["physics_contract"]["motion"]["edited"] = True
+    first["physics_contract"]["regions"][-1]["magnetization_angle_deg"] = 0.
+    first["physics_contract"]["provenance"]["edited"] = True
+    assert motion.base == original
+    assert motion.at_angle(config, 3.7) == reference
+
+
 @pytest.mark.parametrize("shift", [0, 0.0317, -0.17, math.pi])
 def test_annular_zipper_preserves_area_and_every_interface_edge(shift):
     a, b = 2*math.pi*np.arange(17)/17+shift, 2*math.pi*np.arange(29)/29

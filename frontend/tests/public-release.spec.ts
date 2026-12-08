@@ -463,9 +463,17 @@ test('image playback reloads an evicted raster even when its numerical frame was
     await expect(canvas).toHaveAttribute('data-render-mode', 'vector-detail');
   }
   expect(frameZeroLoads()).toBe(1);
+  // Playback keeps moving, so a poll of the status can miss the moment it reads 0.0° on a
+  // slow runner. Record every status the page shows instead.
+  await page.evaluate(() => {
+    const status = document.querySelector('.viewport-cad-status')!;
+    const seen: string[] = [];
+    (window as any).statusSeen = seen;
+    new MutationObserver(() => seen.push(status.textContent ?? '')).observe(status, { childList: true, characterData: true, subtree: true });
+  });
   await page.getByRole('button', { name: 'Play field clockwise' }).click();
   await expect.poll(frameZeroLoads).toBeGreaterThan(1);
-  await expect(page.locator('.viewport-cad-status')).toHaveText(/^0\.0° elec/);
+  await expect.poll(() => page.evaluate(() => ((window as any).statusSeen as string[]).some(text => /^0\.0° elec/.test(text)))).toBe(true);
   await expect(canvas).toHaveAttribute('data-render-mode', 'playback-raster');
   expect(values.filter(index => index === 0)).toHaveLength(1);
 });
@@ -1017,6 +1025,32 @@ test('ordinary example setup still opens the accuracy plan without a guide', asy
   await page.getByRole('button', { name: 'Continue to Solve', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Guided motor setup' })).toHaveCount(0);
   await expect(page.locator('[data-guide="solve-plan"]')).toHaveAttribute('data-guide-active', 'true');
+});
+
+test('the workflow steps sit over the centre of the motor panel in Design and Solve', async ({ page }) => {
+  await page.route('**/solver/mesh-preview', route => route.fulfill({ status: 400, json: { detail: 'No native meshing in this layout check.' } }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Use Example Motor', exact: true }).click();
+  const offCentre = () => page.evaluate(() => {
+    const steps = [...document.querySelectorAll('.workflow-stepper-inline .stepper-step')].map(step => step.getBoundingClientRect());
+    const panel = document.querySelector('.design-workspace-main .public-motor-viewport, .public-solve-workspace > .public-live-stage')!.getBoundingClientRect();
+    return Math.abs((steps[0].left + steps[steps.length - 1].right) / 2 - (panel.left + panel.width / 2));
+  });
+  await expect(page.locator('.design-workspace-main .public-motor-viewport')).toBeVisible();
+  await expect.poll(offCentre).toBeLessThan(0.5);
+  await page.getByRole('button', { name: 'Continue to Solve', exact: true }).click();
+  await expect(page.locator('.public-solve-workspace > .public-live-stage')).toBeVisible();
+  await expect.poll(offCentre).toBeLessThan(0.5);
+  // The steps follow the panel when the window changes size.
+  await page.setViewportSize({ width: 1700, height: 900 });
+  await expect.poll(offCentre).toBeLessThan(0.5);
+  // Too narrow to centre them: they stop beside the design menu instead of covering it.
+  await page.setViewportSize({ width: 960, height: 900 });
+  await expect.poll(() => page.evaluate(() => document.querySelector('.workflow-stepper-inline')!.getBoundingClientRect().left
+    - document.querySelector('.topbar-left')!.getBoundingClientRect().right)).toBeGreaterThan(15);
+  await page.getByRole('button', { name: 'Design file menu' }).click();
+  await expect(page.getByRole('menu', { name: 'Design file actions' })).toBeVisible();
 });
 
 test('Results reports recorded convergence, warnings and missing historical evidence', async ({ page }, info) => {
@@ -2415,125 +2449,27 @@ test('a lesson in progress survives a reload and a trip to the catalog (#259)', 
   test.setTimeout(180_000);
   await page.goto('/tutorials/lesson-2');
   await page.getByRole('radio', { name: /The two airgaps/ }).click();
-  await page.getByRole('button', { name: 'Reveal the airgap tax →', exact: true }).click();
-  await page.getByRole('button', { name: 'Solve wide-gap baseline', exact: true }).click();
-  const results = page.getByRole('region', { name: 'Solved gap comparison', exact: true });
-  await expect(results).toContainText('1 run');
+  // The lab solves the wide gap as it opens.
+  await page.getByRole('button', { name: 'Next: Airgap Lab →', exact: true }).click();
+  const plot = page.getByRole('region', { name: 'Flux vs Airgap FEA plot', exact: true });
+  await expect(plot).toContainText('1 solved');
   const expectResumed = async () => {
     // Back in the lab at the same step, with the prediction kept and the solved gap solved again.
-    await expect(page.locator('[aria-current="step"]')).toHaveText(/Airgap lab/);
-    await expect(results).toContainText('1 run');
-    await expect(results).toContainText('Now halve the gap.');
-    await expect(page.getByRole('button', { name: 'Halve the gap to 3.0 mm', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Step 2: Airgap Lab (current)', exact: true })).toBeVisible();
+    await expect(plot).toContainText('1 solved');
+    await expect(page.getByRole('button', { name: 'Try 3.0 mm Half →', exact: true })).toBeVisible();
   };
   await page.reload();
   await expectResumed();
   // The header's "Tutorials" crumb opens the catalog.
-  await page.getByRole('button', { name: /^Tutorials Lesson 2 of 10/ }).click();
+  await page.getByRole('button', { name: /^Tutorials Lesson 2 of \d+/ }).click();
   await expect(page).toHaveURL(/\/tutorials\/?$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/tutorials\/lesson-2$/);
   await expectResumed();
-  // The prediction step stays done (✓) and still holds the student's answer.
-  await page.getByRole('button', { name: '✓ Predict', exact: true }).click();
-  await expect(page.getByRole('radio', { name: /The two airgaps/ })).toHaveAttribute('aria-checked', 'true');
-});
-
-test('small release fixes: capstone requires a fresh qualifying solve and completed run', async ({ page }) => {
-  // Real app workflow: CI runners draw the UI in software, many times slower than a desktop.
-  test.setTimeout(180_000);
-  await page.addInitScript(() => sessionStorage.setItem('coilem.learning.session.v1.review-fields', JSON.stringify({
-    phase: 'strengthen', magnetOrientations: [1, -1, 1, -1], currentA: 10, currentSign: 1, gapMm: 2, windingSpacingMm: 18,
-  })));
-  let failNext = false;
-  let unsolvedNext = true;
-  await page.route('**/tutorials/chapter-1-capstone/solve?*', async route => {
-    if (failNext) {
-      failNext = false;
-      return route.fulfill({ status: 500, json: { detail: { message: 'Test solve failed' } } });
-    }
-    const query = new URL(route.request().url()).searchParams;
-    const solved = !unsolvedNext;
-    unsolvedNext = false;
-    const current = Number(query.get('current_a'));
-    const force = Math.abs(current) >= 8 ? 0.338 : 0.1;
-    return route.fulfill({ json: {
-      schema_version: '1.0', fixture: 'linear_motor_capstone', solved,
-      current_a: current, airgap_mm: Number(query.get('airgap_mm')),
-      magnet_orientations: [1, 2, 3, 4].map(i => Number(query.get(`magnet_${i}`))),
-      winding_spacing_mm: Number(query.get('winding_spacing_mm')), winding_signs: [1, -1, 1, -1],
-      winding_turns: 20, wire_radius_mm: 1, wire_center_y_mm: 5, teaching_depth_mm: 20,
-      net_force_x_n: force, net_force_y_n: 0, net_force_magnitude_n: force, force_method: 'volume_lorentz_j_cross_b',
-      config_summary: { topology: 'linear', slots: 4, poles: 4, stator_od_mm: 40, rotor_od_mm: 20, magnet_thickness_mm: 2, stack_length_mm: 20 },
-      mesh_info: { num_nodes: 4, num_triangles: 2, pole_pitch_deg: 90, n_pole_pitches: 4, total_span_deg: 360 },
-      nodes_mm: [[-20, -10], [20, -10], [20, 10], [-20, 10]], triangles: [[0, 1, 2], [0, 2, 3]], regions: ['air', 'air'],
-      n_pole_pitches: 4, total_span_deg: 360, contour_levels: [], az_min: 0, az_max: 1,
-      element_b_mag_t: [1, 1], generation_time_ms: 1,
-    } });
-  });
-  await page.goto('/tutorials/chapter-1-capstone');
-  const testPerformance = page.getByRole('button', { name: 'Test performance', exact: true });
-  const run = page.getByRole('button', { name: 'Run actuator', exact: true });
-  const finish = page.getByRole('button', { name: 'Finish chapter', exact: true });
-  const current = page.getByRole('slider', { name: 'Linear motor current', exact: true });
-  const completed = () => page.evaluate(() => JSON.parse(localStorage.getItem('coilem.learning.primer.v1') || '[]').includes('review-fields'));
-  await testPerformance.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'has not been solved' })).toBeVisible();
-  await expect(run).toHaveCount(0);
-  expect(await completed()).toBe(false);
-  await testPerformance.click();
-  await expect(run).toBeVisible();
-  // The qualifying solve reveals an animated 3D scene. Check that transition,
-  // then exercise stale-result/completion guards in 2D so software WebGL does
-  // not consume the rest of this test's time budget on CI.
-  const view = page.getByRole('group', { name: 'View', exact: true });
-  await expect(view.getByRole('button', { name: '3D', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await view.getByRole('button', { name: '2D', exact: true }).click();
-  // Editing on the reveal step must require another solve, not reuse the old success.
-  await current.focus();
-  await page.keyboard.press('ArrowLeft'); // 10 -> 8 A
-  await expect(run).toHaveCount(0);
-  await expect(finish).toHaveCount(0);
-  await testPerformance.click();
-  await run.click();
-  // Editing during motion must invalidate the timer as well as the solved field.
-  await current.focus();
-  await page.keyboard.press('ArrowLeft'); // 8 -> 6 A, below target
-  await page.waitForTimeout(2800);
-  await expect(finish).toHaveCount(0);
-  expect(await completed()).toBe(false);
-  await testPerformance.click();
-  await expect(testPerformance).toBeEnabled();
-  await expect(run).toHaveCount(0);
-  await expect(finish).toHaveCount(0);
-  failNext = true;
-  await testPerformance.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'Field solve unavailable' })).toBeVisible();
-  await expect(finish).toHaveCount(0);
-  expect(await completed()).toBe(false);
-  // Force alone is insufficient when the saturation limit is reached.
-  await current.focus();
-  await page.keyboard.press('End'); // 12 A reaches the saturation warning zone.
-  await testPerformance.click();
-  await expect(testPerformance).toBeEnabled();
-  await expect(run).toHaveCount(0);
-  await expect(finish).toHaveCount(0);
-  // A fresh qualifying result still needs a completed actuator run.
-  await current.focus();
-  await page.keyboard.press('ArrowLeft'); // 12 -> 10 A
-  await testPerformance.click();
-  await expect(run).toBeVisible();
-  await expect(finish).toHaveCount(0);
-  await run.click();
-  await expect(finish).toBeVisible();
-  await finish.click();
-  await expect(page.getByText('You made a motor move.', { exact: true })).toBeVisible();
-  await expect.poll(completed).toBe(true);
-  // Editing after completion must not keep displaying success for an unsolved machine.
-  await current.focus();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.getByText('You made a motor move.', { exact: true })).toHaveCount(0);
-  await expect(finish).toHaveCount(0);
+  // The prediction step stays done and still holds the student's answer.
+  await page.getByRole('button', { name: 'Step 1: Predict (completed)', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Predict: reluctance bottleneck — Right', exact: true })).toContainText('Two airgaps');
 });
 
 function comparisonMapFixture(index: number) {

@@ -1,0 +1,34 @@
+name: Rerun release jobs no runner picked up
+
+# When GitHub's hosted macOS arm64 pool is short, a release job can be
+# cancelled before any runner takes it, and the whole release run stops. This
+# reruns the failed jobs of such a run (at most twice); a run where a job
+# actually ran and failed is left for a person. See tools/release/rerun_starved.py.
+
+on:
+  workflow_run:
+    workflows: ["coilEM release wheels"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          sparse-checkout: tools/release/rerun_starved.py
+          sparse-checkout-cone-mode: false
+      - name: Rerun if every failed job never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          python3 tools/release/rerun_starved.py
+          "${{ github.repository }}"
+          "${{ github.event.workflow_run.id }}"
+          "${{ github.event.workflow_run.run_attempt }}"

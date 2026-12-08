@@ -85,8 +85,10 @@ def validate_conforming_disk(nodes, triangles, boundary_nodes, *, holes=0):
     area, quality = triangle_metrics(nodes, triangles)
     if not np.isfinite(area).all() or np.min(area) <= 0 or np.min(quality) < 0.01:
         raise ValueError("motion mesh has inverted, degenerate or poor-quality cells")
-    edges = np.sort(np.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, [2, 0]])), axis=1)
-    edges, counts = np.unique(edges, axis=0, return_counts=True)
+    edges = np.sort(np.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, [2, 0]])), axis=1).astype(np.int64)
+    # One integer key per edge: a 1-D unique is far faster than unique(axis=0) on pairs.
+    keys, counts = np.unique(edges[:, 0]*len(nodes)+edges[:, 1], return_counts=True)
+    edges = np.column_stack(np.divmod(keys, len(nodes)))
     if np.max(counts) > 2 or set(np.unique(edges[counts == 1])) != set(boundary_nodes):
         raise ValueError("motion mesh has a nonconforming edge or an internal crack")
     if len(nodes)-len(edges)+len(triangles) != 1-holes:
@@ -202,8 +204,17 @@ class FixedMaterialRotorMesh:
         band = np.concatenate([annular_strip(nodes, inner, outer) for inner, outer in zip(rings, rings[1:])])
         triangles = np.concatenate((self.triangles, band))
         qa = validate_conforming_disk(nodes, triangles, self.boundary_nodes, holes=self.holes)
-        result = copy.deepcopy(self.base)
-        mesh = result["mesh"]
+        # Copy only the containers this pose changes; the large lists are replaced below. The
+        # current rebake at the end returns an independent deep copy, so no caller ever shares
+        # the template. A full deep copy here took 1.5 s of every 1.8 s pose.
+        base, base_contract = self.base, self.base["physics_contract"]
+        result = dict(base)
+        mesh = result["mesh"] = dict(base["mesh"])
+        mesh["info"] = copy.deepcopy(base["mesh"]["info"])
+        contract = result["physics_contract"] = dict(base_contract)
+        contract["motion"] = dict(base_contract["motion"])
+        contract["regions"] = [dict(entry) for entry in base_contract["regions"]]
+        contract["provenance"] = dict(base_contract["provenance"])
         mesh.update(nodes=nodes.tolist(), triangles=triangles.tolist(), boundary_nodes=self.boundary_nodes.copy())
         mesh["regions"] = [mesh["regions"][i] for i in self.keep]+["Airgap"]*len(band)
         for name, fill in (("element_region_ids", self.gap_id), ("element_magnetization", None),
@@ -212,7 +223,6 @@ class FixedMaterialRotorMesh:
         result["element_magnetization"] = [None if a is None else (a+math.degrees(delta)) % 360
                                            for a in result["element_magnetization"]]
         result["rotor_angle_mech_deg"] = mechanical_angle_deg
-        contract = result["physics_contract"]
         contract["motion"]["rotor_angle_mech_deg"] = mechanical_angle_deg
         for entry in contract["regions"]:
             if entry.get("magnetization_angle_deg") is not None:

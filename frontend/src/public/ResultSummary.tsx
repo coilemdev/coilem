@@ -1,4 +1,5 @@
 import { meshDensityLabel } from './meshLabels';
+import { runConnection } from './windingConnection';
 import { ThermalSummaryCard } from './ThermalPanel';
 import { useThermalRun } from './ThermalRun';
 import { useId, type ReactNode } from 'react';
@@ -8,6 +9,7 @@ import { DqCard } from './DqCard';
 import { CoggingCard } from './CoggingCard';
 import type { MaterialCatalog, MotorConfig, SolveResult } from './model';
 import {
+  backEmfBasis,
   backEmfReadings,
   electricalFrequencyHz,
   electromagneticPower,
@@ -99,7 +101,8 @@ export function ResultSummary({
     EMF_SPARKLINE_HEIGHT,
   );
   // Phase and line-to-line, as rms and peak: the headline's convention and the one papers and datasheets often quote.
-  const emfReadings = hasBackEmf ? backEmfReadings(result.back_emf_waveform, summary.back_emf_fundamental_V) : null;
+  const connection = runConnection(result);
+  const emfReadings = hasBackEmf ? backEmfReadings(result.back_emf_waveform, summary.back_emf_fundamental_V, connection) : null;
   const power = electromagneticPower(summary.avg_torque_Nm, rpm);
   const scaleMaxT = loadingScaleMaxT([summary.peak_flux_density_teeth_T, summary.peak_flux_density_yoke_T]);
   const knee = saturationKneeRangeT(materials, config.materials.stator_steel);
@@ -195,7 +198,9 @@ export function ResultSummary({
               </svg>
             )}
           </div>
-          <p>Fundamental, rms line-to-neutral at {rpm.toLocaleString()} rpm</p>
+          <p title={connection === 'delta' ? 'Each delta winding sits between two leads, so its voltage is the line-to-line voltage.' : undefined}>
+            Fundamental, rms {backEmfBasis(connection)} at {rpm.toLocaleString()} rpm
+          </p>
           {emfReadings && (
             <table
               className="public-emf-readings"
@@ -224,7 +229,7 @@ export function ResultSummary({
         </article>}
       </div>
       <div className="public-result-detail">
-        <MotorConstants summary={summary} variant="report" />
+        <MotorConstants summary={summary} connection={connection} variant="report" />
         {magneticLoading}
         <DqCard
           dq={summary.dq_flux_linkage}

@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from 'react';
+import type { WindingConnection } from './windingConnection';
 import {
   CONSISTENCY_TOLERANCE_PCT,
   hasMotorConstants,
@@ -41,10 +42,10 @@ function Label({ symbol, name }: { symbol: string; name: string }) {
  * table whose numbers share one right-aligned column. Renders nothing for a
  * run that reported none of them.
  */
-export function MotorConstants({ summary, variant = 'panel' }: { summary: MotorConstantsSummary; variant?: 'panel' | 'report' }) {
+export function MotorConstants({ summary, connection = 'wye', variant = 'panel' }: { summary: MotorConstantsSummary; connection?: WindingConnection; variant?: 'panel' | 'report' }) {
   const headingId = useId();
   if (!hasMotorConstants(summary)) return null;
-  const view = motorConstantsView(summary);
+  const view = motorConstantsView(summary, connection);
   // On the Results page the d/q card carries this row with the rest of the d/q record.
   const dq = dqAgreement(summary.dq_flux_linkage);
   return (

@@ -370,9 +370,12 @@ assert.ok(resultSummarySource.indexOf('public-run-settings') < resultSummarySour
 assert.doesNotMatch(workspaceSource, /<div className="public-report-provenance">/);
 assert.match(workspaceSource, /\{ label: 'Requested linear solver', value: requestedLinearSolver \}/);
 assert.doesNotMatch(resultSummarySource, /rotor positions`,\s*`\$\{solverLabel\}/);
-assert.match(resultSummarySource, /Fundamental, rms line-to-neutral at/);
+// One winding's voltage: line-to-neutral in a wye, line-to-line in a delta, which has no neutral.
+assert.match(resultSummarySource, /Fundamental, rms \{backEmfBasis\(connection\)\} at/);
+assert.doesNotMatch(resultSummarySource, /rms line-to-neutral at/);
 // The Back EMF card also reads phase and line-to-line as rms and peak.
-assert.match(resultSummarySource, /backEmfReadings\(result\.back_emf_waveform, summary\.back_emf_fundamental_V\)/);
+assert.match(resultSummarySource, /const connection = runConnection\(result\);/);
+assert.match(resultSummarySource, /backEmfReadings\(result\.back_emf_waveform, summary\.back_emf_fundamental_V, connection\)/);
 assert.match(resultSummarySource, /<table\s+className="public-emf-readings"/);
 assert.match(resultSummarySource, /<th scope="col">rms<\/th><th scope="col">peak<\/th><\/tr>/);
 // The Back EMF chart's legend reads each trace as the chosen rms or peak.
@@ -382,7 +385,7 @@ assert.match(workspaceSource, /waveformMeasure\(result\.back_emf_waveform\.elect
 assert.match(workspaceSource, /series=\{backEmfSeries\(\[\{ label: 'Phase A'/);
 assert.match(workspaceSource, /series=\{backEmfSeries\(\[\{ label: 'Vab · line-line'/);
 assert.match(resultSummarySource, /Torque × speed, before losses/);
-assert.match(resultSummarySource, /<MotorConstants summary=\{summary\} variant="report" \/>/);
+assert.match(resultSummarySource, /<MotorConstants summary=\{summary\} connection=\{connection\} variant="report" \/>/);
 // Kt and Ke show once each in datasheet units, with the stored SI value as a hover hint.
 assert.doesNotMatch(motorConstantsComponentSource, /rowSpan=\{2\}/);
 assert.match(motorConstantsComponentSource, /<td className="motor-constants-value" title=\{item\.siHint\}>/);
@@ -635,7 +638,7 @@ assert.match(workspaceSource, /⊙ out · ⊗ in/);
 assert.match(workspaceSource, /const \[resumeDesignView\] = useState\(\(\) => designIntroEnabled && designViewMemory\.introPlayed\)/);
 assert.match(workspaceSource, /resumeDesignView \? designViewMemory\.view as PublicViewportMode : '3d'/);
 assert.match(workspaceSource, /resumeDesignView \? designViewMemory\.layer as PublicCanvasLayer : 'none'/);
-assert.equal((appSource.match(/^    resetDesignViewMemory\(\);$/gm) ?? []).length, 4);
+assert.equal((appSource.match(/^    resetDesignViewMemory\(\);$/gm) ?? []).length, 5);
 // Preparing a mesh no longer raises a notice; the mesh view itself shows it.
 assert.doesNotMatch(appSource, /mesh prepared\. Inspect it here|plan ready with a/);
 assert.doesNotMatch(workspaceSource, /setCanvasLayer\('dimensions'\)/);
@@ -766,7 +769,8 @@ assert.match(workspaceSource, /previewRpm=\{animationRpm\}/);
 const phaseDrivePanelSource = await readFile(path.join(frontendRoot, 'src/public/phaseDrivePanel.ts'), 'utf8');
 assert.match(phaseDrivePanelSource, /const frequencyHz = electricalFrequencyHz\(previewRpm, drive\.poleCount\);/);
 assert.match(phaseDrivePanelSource, /waveformTrace\(drive, index, rotorElecDeg, strip, windowElecDeg, undefined, sample\)/);
-assert.match(phaseDrivePanelSource, /context\.fillText\(formatHz\(frequencyHz\), right - STRIP_END, strip\.y \+ 4\);/);
+assert.match(phaseDrivePanelSource, /const hzLabel = formatHz\(frequencyHz\);/);
+assert.match(phaseDrivePanelSource, /context\.fillText\(hzLabel, hzRight - 1, strip\.y \+ 4\);/);
 assert.match(motorCanvasSource, /const spot = polygonLabelSpot\(label\.points, origin\);/);
 assert.doesNotMatch(workspaceSource, /public-field-playback-rpm|playback-rpm-progress/);
 assert.match(workspaceSource, /<div className="public-winding-key public-canvas-legend" aria-label="Winding phase and current direction legend">/);
@@ -1008,7 +1012,7 @@ assert.match(workspaceSource, /const dockHeight = dockUserHeight \?\? dockFitHei
 assert.match(workspaceSource, /fits\.heights\[viewportMode\] = clampDockHeight\(/);
 // Tutorial lessons share one shell (components/tutorials/lab): three docked
 // cards and a canvas dock, as in the motor workspace. A migrated lesson has no
-// drawers of its own. All ten lessons and the chapter capstone have moved.
+// drawers of its own. Every lesson and the chapter capstone uses it.
 for (const lessonFile of [
   'LearningLessonOneFollowFlux.tsx',
   'LessonTwoAirgapTax.tsx',
@@ -1021,6 +1025,18 @@ for (const lessonFile of [
   'LessonEightThreePhaseMotor.tsx',
   'LessonTwoMagneticCircuit.tsx',
   'LessonThreeBackEmf.tsx',
+  'LessonElevenMotorConstants.tsx',
+  'LessonTwelveRewinding.tsx',
+  'LessonThirteenMotorConstantKm.tsx',
+  'LessonFourteenMagnetsGapSteel.tsx',
+  'LessonFifteenPeakTorque.tsx',
+  'LessonSixteenHeatPath.tsx',
+  'LessonSeventeenSlotsPoles.tsx',
+  'LessonEighteenLayouts.tsx',
+  'LessonNineteenCogging.tsx',
+  'LessonTwentySpeedGear.tsx',
+  'LessonTwentyOneLosses.tsx',
+  'LessonTwentyTwoArmJoint.tsx',
 ]) {
   const lessonSource = await readFile(path.join(frontendRoot, 'src/components/tutorials', lessonFile), 'utf8');
   assert.match(lessonSource, /from '\.\/lab\/LessonLab'/, `${lessonFile} uses the shared lesson shell`);
@@ -1702,7 +1718,7 @@ assert.match(workspaceSource, /window\.addEventListener\('pointermove', handlePo
 assert.match(workspaceSource, /onKeyDown=\{handleRunPlanResizeKey\}/);
 // "Solver waveforms" heads the plots, after the metrics and Motor constants (#110).
 assert.match(workspaceSource, /<span className="public-section-kicker">Completed results<\/span>\s*<button/);
-assert.match(workspaceSource, /<MotorConstants summary=\{result\.summary\} \/>[\s\S]*?className="public-result-list-toggle"[\s\S]*?<strong className="public-completed-waveforms-heading">Solver waveforms<\/strong>\s*<div className="public-compact-result-tabs"/);
+assert.match(workspaceSource, /<MotorConstants summary=\{result\.summary\} connection=\{runConnection\(result\)\} \/>[\s\S]*?className="public-result-list-toggle"[\s\S]*?<strong className="public-completed-waveforms-heading">Solver waveforms<\/strong>\s*<div className="public-compact-result-tabs"/);
 // Completed results open on four key numbers (average torque, ripple, back EMF,
 // Kt); one toggle shows the full performance and motor-constant tables.
 assert.match(workspaceSource, /const \[showAllResults, setShowAllResults\] = useState\(false\);/);
@@ -2133,10 +2149,10 @@ assert.match(modelSource, /toothIndex\?: number/);
 // paths a divisor of the coils that remain.
 assert.match(workspaceSource, /label=\{layerWording\.label\}/);
 // #102: the control, summary and edit note are worded by layout, not as "layers".
-assert.match(workspaceSource, /windingLayerWording\(config\.stator\.slot_count, config\.rotor\.pole_count, config\.winding\.type\)/);
+assert.match(workspaceSource, /windingLayerWording\(config\.stator\.slot_count, config\.rotor\.pole_count, config\.winding\.type, config\.rotor_layout === 'outer'\)/);
 assert.match(workspaceSource, /label: layerWording\.choice\[layers\]/);
 assert.match(workspaceSource, /layerWording\.summary\[layerCount\]/);
-assert.match(appSource, /windingLayerWording\(previous\.stator\.slot_count, previous\.rotor\.pole_count, previous\.winding\.type\)/);
+assert.match(appSource, /windingLayerWording\(previous\.stator\.slot_count, previous\.rotor\.pole_count, previous\.winding\.type, previous\.rotor_layout === 'outer'\)/);
 assert.match(workspaceSource, /windingLayerOptions\(config\.stator\.slot_count, config\.rotor\.pole_count, config\.winding\.type\)/);
 assert.match(workspaceSource, /disabled: !available/);
 assert.match(workspaceSource, /Coils per Phase/);
@@ -2207,7 +2223,10 @@ assert.match(resultSummarySource, /<article className="public-result-emf">[\s\S]
 assert.match(resultSummarySource, /<details className="public-run-settings">[\s\S]*?<h4 id=\{assumptionsHeadingId\}>Model assumptions<\/h4>[\s\S]*?<\/details>/);
 assert.match(workspaceSource, /assumptions=\{\(\s*<>\s*<span>[\s\S]*?Review material provenance/);
 assert.doesNotMatch(workspaceSource, /className="public-report-assumptions"/);
-assert.match(workspaceSource, /sixStep \? 'Conducting phase current' : 'Phase current'/);
+assert.match(workspaceSource, /sixStep \? 'Conducting phase current' : deltaRun \? 'Winding current' : 'Phase current'/);
+// A delta run's Back EMF chart reads each winding and takes its line voltage from the delta, not from a − b.
+assert.match(workspaceSource, /lineBackEmfWaveforms\(result\.back_emf_waveform, deltaRun \? 'delta' : 'wye'\)/);
+assert.match(workspaceSource, /\{deltaRun \? 'Winding' : 'Phase-neutral'\}/);
 assert.match(workspaceSource, /\{ label: 'Rated speed', value:/);
 assert.match(workspaceSource, /Ideal six-step \(120°\)/);
 assert.match(workspaceSource, /Conducting phase current/);
@@ -2267,7 +2286,7 @@ assert.match(motorThreeSource, /shaftFrontOverhang/);
 
 
 // #153: Compare runs shows Kt per rms ampere, from the same view as Results.
-assert.match(comparisonMetricsSource, /\{ label: 'Torque constant', unit: 'N·m\/A rms', value: \(run\) => motorConstantsView\(run\.summary\)\.kt\.value \}/);
+assert.match(comparisonMetricsSource, /\{ label: 'Torque constant', unit: 'N·m\/A rms', value: \(run\) => motorConstantsView\(run\.summary, runConnection\(run\)\)\.kt\.value \}/);
 assert.doesNotMatch(comparisonMetricsSource, /run\.summary\.Kt_Nm_per_A/);
 // #154: Advanced Geometry rounds the stored widths for display only.
 assert.match(workspaceSource, /summary=\{advancedGeometrySummary\(config, statorWidths\)\}/);
@@ -2331,3 +2350,10 @@ assert.match(appSource.slice(appSource.indexOf('const refreshSolveValidation'), 
 assert.match(workspaceSource, /Counts are for the solved sector; the Mesh tab draws its \{qualityRepeats\} copies around the motor\./);
 assert.match(resultSummarySource, /`Rotor iron loss \$\{summary\.rotor_iron_loss\.samples_per_mechanical_turn \+ 1\}`/);
 console.log('public UI contract audit passed');
+
+// 0.5.11: the Winding section offers the conductor metal, and a running torque curve holds Run again.
+assert.match(workspaceSource, /label="Conductor"[\s\S]{0,200}materials\.conductors\.map/);
+assert.match(workspaceSource, /onChange=\{set\('materials', 'conductor', 'winding'\)\}/);
+assert.match(workspaceSource, /aluminum: 'Aluminium'/);
+assert.match(workspaceSource, /\(!runReady \|\| thermalCurveRunning\)/);
+assert.match(workspaceSource, /label="V Angle"[\s\S]{0,200}min=\{0\}\s+max=\{175\}/);
