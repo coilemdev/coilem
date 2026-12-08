@@ -20,9 +20,10 @@ export function LessonProgressStepper({ progress }: LessonProgressStepperProps) 
               className={`stepper-step${active ? ' active' : ''}${step.complete ? ' done' : ''}${disabled ? ' disabled' : ''}`}
               disabled={disabled}
               aria-current={active ? 'step' : undefined}
+              aria-label={`Step ${index + 1}: ${step.label}${step.complete ? ' (completed)' : active ? ' (current)' : ''}`}
               onClick={() => progress.onStepSelect?.(step.id)}
             >
-              <span className="stepper-step-num">{step.complete ? '✓' : index + 1}</span>
+              <span className="stepper-step-num" aria-hidden="true">{step.complete ? '✓' : index + 1}</span>
               <span className="lesson-progress-label">{step.label}</span>
             </button>
             {index < progress.steps.length - 1 ? (

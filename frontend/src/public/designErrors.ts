@@ -79,6 +79,14 @@ export function designErrorText(error: PublicApiError, config: MotorConfig): str
     if (/overlaps the shaft\/inner-rotor margin/.test(error.message)) {
       return 'The requested magnet pockets enter the shaft clearance. Reduce V Depth to move the V apex outward, or reduce Magnet Width.' + (correction ? ` ${correction}` : '');
     }
+    // The side bridge has no control here, so the text names the two that do.
+    const poleWeb = error.message.match(/neighbouring poles are only ([\d.]+)mm apart, below the requested side bridge ([\d.]+)mm/);
+    if (poleWeb) {
+      return `The magnet pockets of neighbouring poles are only ${poleWeb[1]} mm apart; at least ${poleWeb[2]} mm is needed. Reduce V Angle or Magnet Width.`;
+    }
+    if (/crosses into the adjacent pole pitch/.test(error.message)) {
+      return 'A magnet pocket extends past its own pole into the next one. Reduce V Angle or Magnet Width.';
+    }
   }
   return humanizeGeometryMessage([error.message, error.suggestion ?? ''].filter(Boolean).join(' '));
 }

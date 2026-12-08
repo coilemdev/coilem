@@ -13,6 +13,17 @@ specification, fixtures, FEMM requests, gates, protocol documents and
 transcribed published data) stay public. A measured claim quoted in a public
 file is refused separately, by ``tools/release/disclosures.py``.
 
+The ODrive N5065 hardware comparison (``docs/hardware-validation/odrive-n5065``)
+is private as a whole: its inputs, the measured targets, the comparisons and
+the scripts that write them.
+
+The proof records behind the geometry renewals of the public A-F cogging
+references (``benchmarks/geometry-renewal-proofs``) are private as well. A
+renewal in ``geometry-renewals.json`` names each of them by its SHA-256, and
+``tools/rotor_default_geometry_proof.py``, which writes them, is public. Public
+CI refuses any other new file beside the frozen A-F records, so a proof record
+never goes into a reference bundle's own folder.
+
 Every file under ``EVIDENCE_ROOTS`` must match exactly one of ``PRIVATE`` or
 ``PUBLIC``, so a new file there needs a decision before it can be exported.
 Nothing outside those roots is private: the A-F evidence on public ``main``
@@ -32,9 +43,10 @@ import re
 from collections.abc import Iterable
 from functools import lru_cache
 
-# Benchmarks registered after the public A-F record, and the private tests of their records.
-# Only files here can be private.
-EVIDENCE_ROOTS = ("benchmarks/g-v2.0", "benchmarks/h-v1.0", "benchmarks/thermal-v0.6", "tests/private_records")
+# Benchmarks registered after the public A-F record, the private tests of their records,
+# the N5065 hardware comparison and the geometry renewal proof records. Only files here can be private.
+EVIDENCE_ROOTS = ("benchmarks/g-v2.0", "benchmarks/h-v1.0", "benchmarks/thermal-v0.6", "tests/private_records",
+                  "docs/hardware-validation/odrive-n5065", "benchmarks/geometry-renewal-proofs")
 
 # Generated measurements. ``*`` matches within one path segment, ``**`` any depth.
 PRIVATE = (
@@ -68,6 +80,12 @@ PRIVATE = (
     # Tests that check the records above and state measured bounds, and the
     # plaintext list of measured claims behind tools/release/disclosure_fingerprints.json.
     "tests/private_records/**",
+    # ODrive N5065 (delta) hardware comparison: frozen inputs, measured targets,
+    # the comparisons and the scripts that write them.
+    "docs/hardware-validation/odrive-n5065/**",
+    # Before and after hash records of the config, geometry and mesh of the reviewed
+    # cogging cases, one folder per reference bundle, named by geometry-renewals.json.
+    "benchmarks/geometry-renewal-proofs/**",
 )
 
 # Definitions and inputs that any tool needs to run the benchmarks.

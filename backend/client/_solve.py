@@ -619,7 +619,7 @@ def _solve_over_http(server: str, body: dict[str, Any], timeout_s: float | None)
     except (urllib.error.URLError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
         raise SolveError(
-            f"Could not reach coilEM at {base} ({reason}). Start the app, or leave out server= to solve in this Python process.",
+            f"Could not reach coilEM at {base} ({reason}). Start the app, or leave out the server to solve in this process.",
             error_code="SERVER_UNREACHABLE",
         ) from exc
     if not isinstance(payload, dict) or not isinstance(payload.get("summary"), dict):

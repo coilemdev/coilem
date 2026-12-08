@@ -139,9 +139,9 @@ export const SaturationField: React.FC<SaturationFieldProps> = ({
 
         <div className="mesh-viewer-toolbar is-zoom-only tutorial-saturation-toolbar" aria-label="Saturation view controls">
           <div className="mesh-viewer-controls">
-            <button onClick={zoomIn} title="Zoom in" type="button">+</button>
-            <button onClick={zoomOut} title="Zoom out" type="button">−</button>
-            <button onClick={fitToView} title="Fit to view" type="button">Fit</button>
+            <button onClick={zoomIn} title="Zoom in" aria-label="Zoom in" type="button">+</button>
+            <button onClick={zoomOut} title="Zoom out" aria-label="Zoom out" type="button">−</button>
+            <button onClick={fitToView} title="Fit to view" aria-label="Fit to view" type="button">Fit</button>
           </div>
           <span className="mesh-viewer-toolbar-label">|B| saturation</span>
         </div>
@@ -157,7 +157,7 @@ export const SaturationField: React.FC<SaturationFieldProps> = ({
         </div>
         {!hasField || !hasRegions ? (
           <p className="tutorial-saturation-note">
-            Steel-region |B| is not available for this frame — showing muted geometry only.
+            Steel-region |B| is not available for this frame; showing muted geometry only.
           </p>
         ) : null}
       </figcaption>

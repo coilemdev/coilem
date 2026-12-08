@@ -184,6 +184,8 @@ export interface DriveLimits {
   peak_current_A: number;
   continuous_current_A?: number | null;
   max_speed_rpm: number;
+  /** The design's winding connection; absent means wye. Currents above are the drive's line currents. */
+  phase_connection?: 'wye' | 'delta';
 }
 
 export type TorqueSpeedRegion = 'mtpa' | 'field_weakening' | 'mtpv';

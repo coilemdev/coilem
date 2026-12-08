@@ -7,6 +7,7 @@ import { PUBLIC_PHASE_COLORS } from './motorPalette';
 import { addMotorStudioLighting, motorMagnetMaterial, motorSteelMaterial, phaseMaterial } from './motor3DStyle';
 import { MOTOR_3D_FOV, motor3DCameraOffset } from './motor3DCamera';
 import { extrudePreviewRegion } from './referenceMotorGeometry';
+import { buildCadCallouts, updateCadCallouts, type CadCalloutSpec } from './cadCallouts3D';
 
 type Part = 'stator' | 'windings' | 'rotor' | 'magnets' | 'airgap';
 const PARTS: Array<{ id: Part; label: string }> = [
@@ -29,6 +30,7 @@ export function ReferenceMotor3D(props: Props) {
   const { config, geometry, resetSignal } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const calloutSvgRef = useRef<SVGSVGElement>(null);
   const latest = useRef(props);
   latest.current = props;
   const renderRef = useRef<(() => void) | null>(null);
@@ -70,7 +72,8 @@ export function ReferenceMotor3D(props: Props) {
     controls.enablePan = true;
     controls.minDistance = radius * 1.2;
     controls.maxDistance = radius * 12;
-    const reset = () => { camera.position.copy(assembled); controls.target.set(0, 0, 0); controls.update(); };
+    let prevExplodeEased = 0;
+    const reset = () => { prevExplodeEased = 0; camera.position.copy(assembled); controls.target.set(0, 0, 0); controls.update(); };
     reset();
     resetRef.current = reset;
     const disposeStudio = addMotorStudioLighting(renderer, scene, radius);
@@ -121,12 +124,74 @@ export function ReferenceMotor3D(props: Props) {
       });
       setError('');
     } catch (e) { setError((e as Error).message); }
+    const rotorOuterRadius = config.rotor.OD_mm / 2;
+    const statorBoreRadius = (config.stator.ID_mm || rotorOuterRadius * 2 + 2) / 2;
+    const windingOuterRadius = (radius + statorBoreRadius) * 0.52;
+    const airgapRadius = (rotorOuterRadius + statorBoreRadius) * 0.5;
+    const cadCalloutSpecs: CadCalloutSpec[] = [
+      {
+        text: 'Stator',
+        lane: 'top',
+        tone: 'amber',
+        getAnchor: (out) => {
+          if (!groups.stator.visible) return false;
+          out.set(0, radius, groups.stator.position.z);
+          return true;
+        },
+      },
+      {
+        text: 'Windings',
+        lane: 'bottom',
+        tone: 'amber',
+        getAnchor: (out) => {
+          if (!groups.windings.visible) return false;
+          out.set(0, -windingOuterRadius, groups.windings.position.z);
+          return true;
+        },
+      },
+      {
+        text: 'Air gap',
+        lane: 'top',
+        tone: 'cyan',
+        getAnchor: (out) => {
+          if (!groups.airgap.visible) return false;
+          out.set(0, airgapRadius, groups.airgap.position.z);
+          return true;
+        },
+      },
+      {
+        text: 'Magnets',
+        lane: 'bottom',
+        tone: 'amber',
+        getAnchor: (out) => {
+          if (!groups.magnets.visible) return false;
+          out.set(0, -rotorOuterRadius * 0.9, groups.magnets.position.z);
+          return true;
+        },
+      },
+      {
+        text: 'Rotor core',
+        lane: 'top',
+        tone: 'amber',
+        getAnchor: (out) => {
+          if (!groups.rotor.visible) return false;
+          out.set(0, rotorOuterRadius, groups.rotor.position.z);
+          return true;
+        },
+      },
+    ];
+    const cadCalloutNodes = calloutSvgRef.current
+      ? buildCadCallouts(calloutSvgRef.current, cadCalloutSpecs)
+      : [];
+    const inWorkspaceViewport = host.closest('.public-motor-viewport') !== null;
+
     let frame = 0;
     const render = () => {
       frame = 0;
       const state = latest.current;
       rotor.rotation.z = -state.rotorAngleDeg * Math.PI / 180;
       const explode = THREE.MathUtils.clamp(state.explodedAmount, 0, 1);
+      const eased = explode * explode * (3 - 2 * explode);
       groups.stator.position.z = -depth * 1.25 * explode;
       groups.windings.position.z = -depth * .2 * explode;
       groups.magnets.position.z = depth * .85 * explode;
@@ -136,8 +201,34 @@ export function ReferenceMotor3D(props: Props) {
       if (intro != null) {
         camera.position.lerpVectors(assembled, new THREE.Vector3(0, 0, radius * 3.6), intro);
         camera.lookAt(0, 0, 0);
+      } else if (Math.abs(eased - prevExplodeEased) > 1e-4) {
+        const zoomGain = 0.85;
+        const prevMult = 1 + prevExplodeEased * zoomGain;
+        const nextMult = 1 + eased * zoomGain;
+        const offset = camera.position.clone().sub(controls.target);
+        if (offset.lengthSq() > 1) {
+          offset.multiplyScalar(nextMult / prevMult);
+          controls.target.z = depth * 0.32 * eased;
+          camera.position.copy(controls.target).add(offset);
+          controls.update();
+        }
+        prevExplodeEased = eased;
       }
       renderer.render(scene, camera);
+      updateCadCallouts(
+        calloutSvgRef.current,
+        host,
+        camera,
+        controls.target,
+        cadCalloutNodes,
+        intro == null ? explode : 0,
+        {
+          fadeStart: 0.22,
+          fadeEnd: 0.6,
+          topClearance: inWorkspaceViewport ? 62 : 52,
+          bottomClearance: 32,
+        },
+      );
     };
     const requestRender = () => { if (!frame) frame = requestAnimationFrame(render); };
     renderRef.current = requestRender;
@@ -165,6 +256,10 @@ export function ReferenceMotor3D(props: Props) {
       canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp); canvas.removeEventListener('wheel', onWheel);
       renderRef.current = null; resetRef.current = null;
       geometries.forEach((item) => item.dispose()); materials.forEach((item) => item.dispose()); disposeStudio(); renderer.dispose();
+      if (calloutSvgRef.current) {
+        calloutSvgRef.current.replaceChildren();
+        calloutSvgRef.current.style.opacity = '0';
+      }
     };
   }, [preview, config]);
 
@@ -172,6 +267,7 @@ export function ReferenceMotor3D(props: Props) {
   useEffect(() => { if (resetSignal > 0) { resetRef.current?.(); renderRef.current?.(); } }, [resetSignal]);
   return <div className="public-motor-3d-stage" ref={hostRef} aria-label="Interactive 3D motor view">
     <canvas ref={canvasRef} />
+    <svg className="cad-callouts" ref={calloutSvgRef} aria-hidden="true" />
     {props.introProgress == null && <div className="public-3d-part-toggles" role="group" aria-label="Show or hide motor parts">
       {PARTS.map(({ id, label }) => <button key={id} type="button"
         className={`public-3d-part-toggle${hidden.has(id) ? ' is-off' : ''}`} aria-pressed={!hidden.has(id)}

@@ -58,8 +58,10 @@ def repo(tmp_path: Path) -> dict:
     write(repo, "docs/guide.md", "public main\n")
     write(repo, "benchmarks/af-v1.10/benchmark_spec.json", '{"suite": "A-F"}\n')
     write(repo, "benchmarks/qualification-5e6fab283d16/macos-arm64/report/benchmark_results.csv", "case,status\n")
+    # Public main's own manifest already lists a change to a file that has since been deleted.
+    published = {"base_commit": "d" * 40, "path": "docs/old.md", "source_sha256": "1" * 64, "reason": "kept"}
     write(repo, public_tree.MANIFEST, json.dumps({"schema_version": 1, "source_commit": "c" * 40, "history_transferred": False,
-                                                  "files": [], "public_patches": []}, indent=2) + "\n")
+                                                  "files": [], "public_patches": [published]}, indent=2) + "\n")
     base = commit(repo, "public main")
     git(repo, "switch", "-q", "-c", "release/v0.5.10")
     write(repo, "docs/guide.md", "release\n")
@@ -103,8 +105,9 @@ def test_the_export_is_one_commit_on_public_main_without_the_private_evidence(re
     manifest = json.loads(git(root, "show", f"{result.commit}:{public_tree.MANIFEST}"))
     assert manifest["source_commit"] == repo["source"] and manifest["history_transferred"] is False
     assert {entry["path"] for entry in manifest["files"]} == files - {public_tree.MANIFEST}
-    assert [(entry["base_commit"], entry["path"]) for entry in manifest["public_patches"]] == [(repo["base"], "docs/guide.md")]
-    assert repo["source"] in manifest["public_patches"][0]["reason"]
+    assert [(entry["base_commit"], entry["path"]) for entry in manifest["public_patches"]] == [
+        ("d" * 40, "docs/old.md"), (repo["base"], "docs/guide.md")]
+    assert repo["source"] in manifest["public_patches"][1]["reason"]
 
     # The caller's checkout, branch and worktrees are untouched.
     assert git(root, "branch", "--show-current") == "release/v0.5.10"
@@ -117,13 +120,37 @@ def test_patch_entries_naming_private_evidence_are_dropped(repo: dict) -> None:
     manifest = json.loads((root / public_tree.MANIFEST).read_text())
     manifest["public_patches"] = [
         {"base_commit": repo["history"][0], "path": "benchmarks/h-v1.0/results/coilem.json", "source_sha256": "0" * 64, "reason": "r"},
-        {"base_commit": "d" * 40, "path": "docs/old.md", "source_sha256": "1" * 64, "reason": "kept"},
+        *manifest["public_patches"],
     ]
     write(root, public_tree.MANIFEST, json.dumps(manifest, indent=2) + "\n")
     commit(root, "Manifest with history")
     result = public_tree.export(root, "HEAD", "main", "public/test", verify=no_verify)
     exported = json.loads(git(root, "show", f"{result.commit}:{public_tree.MANIFEST}"))
     assert [entry["path"] for entry in exported["public_patches"]] == ["docs/old.md", "docs/guide.md"]
+
+
+def test_patch_entries_for_a_file_the_public_repository_never_held_are_dropped(repo: dict) -> None:
+    root = repo["repo"]
+    # A script written, changed and then moved into private evidence within one release: public main
+    # never had it and the export does not hold it, so neither its name nor its reason is published.
+    write(root, "tools/private_script.py", "first\n")
+    added = commit(root, "Add a script")
+    git(root, "rm", "-q", "tools/private_script.py")
+    write(root, "docs/guide.md", "release, edited again\n")
+    manifest = json.loads((root / public_tree.MANIFEST).read_text())
+    manifest["public_patches"] += [
+        {"base_commit": added, "path": "tools/private_script.py", "source_sha256": "2" * 64, "reason": "names a private model"},
+        # A file public main holds and this release deletes keeps its entry.
+        {"base_commit": added, "path": "benchmarks/af-v1.10/benchmark_spec.json", "source_sha256": "3" * 64, "reason": "deleted"},
+    ]
+    git(root, "rm", "-q", "benchmarks/af-v1.10/benchmark_spec.json")
+    write(root, public_tree.MANIFEST, json.dumps(manifest, indent=2) + "\n")
+    commit(root, "Move the script out; delete a public file")
+    result = public_tree.export(root, "HEAD", "main", "public/test", verify=no_verify)
+    exported = json.loads(git(root, "show", f"{result.commit}:{public_tree.MANIFEST}"))
+    assert [entry["path"] for entry in exported["public_patches"]] == [
+        "docs/old.md", "benchmarks/af-v1.10/benchmark_spec.json", "docs/guide.md"]
+    assert "private_script" not in json.dumps(exported)
 
 
 def test_a_refused_export_creates_nothing(repo: dict) -> None:

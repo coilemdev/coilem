@@ -271,7 +271,7 @@ def performance_data(
         efficiency=efficiency,
         agreement_pct=[value for value in map_agreement_pct(flux_map) if value is not None and math.isfinite(value)],
         inductance=_inductance(flux_map),
-        mtpa=_mtpa(model, min(limits.peak_current_A, float(model.currents_A[-1]))),
+        mtpa=_mtpa(model, min(limits.peak_winding_current_A, float(model.currents_A[-1]))),
         idiq=_idiq(model),
     )
 
@@ -379,7 +379,13 @@ def build_performance_csv(data: PerformanceData, context: ReportContext) -> byte
     row("input", "dc_bus", limits.dc_bus_V, "V")
     row("input", "dc_bus_source", context.dc_bus_source)
     row("input", "modulation_index_max", limits.modulation_index_max)
-    row("input", "phase_voltage_limit_peak", limits.modulation_index_max * limits.dc_bus_V / 2, "V")
+    row("input", "phase_voltage_limit_peak", limits.winding_voltage_limit_peak_V, "V")
+    if limits.phase_connection == "delta":
+        # The current rows above are the drive's line currents; each delta winding carries 1/√3 of them.
+        row("input", "winding_connection", "delta")
+        row("input", "winding_peak_current_peak", limits.peak_winding_current_A, "A")
+        if limits.continuous_winding_current_A is not None:
+            row("input", "winding_continuous_current_peak", limits.continuous_winding_current_A, "A")
     row("input", "max_speed", limits.max_speed_rpm, "rpm")
     row("input", "control", data.control)
     row("input", "phase_resistance", data.phase_resistance_ohm, "ohm")
@@ -917,12 +923,19 @@ def build_performance_pdf(data: PerformanceData, context: ReportContext) -> byte
         _section("Drive inputs", styles),
         _key_value_table(
             [
-                ("Peak current", _current_text(limits.peak_current_A, context)),
-                ("Continuous current", _current_text(continuous, context) if continuous is not None else "Not set"),
+                *(
+                    [("Winding connection", "Delta: each winding carries 1/√3 of the line current "
+                      "and sees the full line-to-line voltage")]
+                    if limits.phase_connection == "delta" else []
+                ),
+                ("Peak line current" if limits.phase_connection == "delta" else "Peak current",
+                 _current_text(limits.peak_current_A, context)),
+                ("Continuous line current" if limits.phase_connection == "delta" else "Continuous current",
+                 _current_text(continuous, context) if continuous is not None else "Not set"),
                 ("DC bus", f"{_g(limits.dc_bus_V)} V, {_BUS_SOURCE[context.dc_bus_source]}"),
                 (
-                    "Phase voltage limit",
-                    f"{_g(limits.modulation_index_max * limits.dc_bus_V / 2)} V peak (modulation index {_g(limits.modulation_index_max)})",
+                    "Winding voltage limit" if limits.phase_connection == "delta" else "Phase voltage limit",
+                    f"{_g(limits.winding_voltage_limit_peak_V)} V peak (modulation index {_g(limits.modulation_index_max)})",
                 ),
                 ("Top speed", f"{_g(limits.max_speed_rpm)} rpm"),
                 ("Drive control", _CONTROL_LABEL[data.control]),

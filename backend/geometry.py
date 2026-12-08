@@ -848,23 +848,50 @@ def validate_geometry(config: MotorConfig) -> list[ErrorResponse]:
                 )
             )
 
-        pole_pitch_rad = 2 * 3.14159 / rotor.pole_count
-        for mag in magnets:
-            pole_center = (
-                mag.pole_index * pole_pitch_rad
-                + math.radians(getattr(rotor, "magnet_angle_deg", 0.0) or 0.0)
-            )
-            delta = abs(_normalize_signed_angle(mag.center_angle_rad - pole_center))
-            if delta + mag.half_width_rad >= pole_pitch_rad / 2:
-                errors.append(
-                    ErrorResponse(
-                        error_code="INVALID_GEOMETRY",
-                        message="V-shape IPM magnet pocket crosses into the adjacent pole pitch",
-                        field="rotor.v_angle_deg",
-                        suggestion="Reduce v_angle_deg or magnet_width_mm.",
-                    )
+        # Each pocket must lie inside the angular wedge of its own pole. A wide
+        # inner web can start a pocket beyond the pole boundary, where it never
+        # meets the neighbouring pole's pocket, so the distance between pockets
+        # cannot stand in for this. Pockets that do stay in their own pole can
+        # still leave almost no steel between poles at a wide V, below the
+        # outer bridge; keep the minimum web a flat-buried rotor keeps there.
+        pole_web_mm = _v_shape_minimum_pole_web_mm(magnets, rotor.pole_count)
+        if not _v_shape_pockets_stay_in_their_pole(
+            magnets,
+            rotor.pole_count,
+            math.radians(getattr(rotor, "magnet_angle_deg", 0.0) or 0.0),
+        ):
+            errors.append(
+                ErrorResponse(
+                    error_code="INVALID_GEOMETRY",
+                    message="V-shape IPM magnet pocket crosses into the adjacent pole pitch",
+                    field="rotor.v_angle_deg",
+                    suggestion=(
+                        "Reduce v_angle_deg, magnet_width_mm "
+                        "or inner_web_thickness_mm."
+                    ),
                 )
-                break
+            )
+        elif (
+            pole_web_mm is not None
+            and pole_web_mm + GEOMETRY_FIT_TOLERANCE_MM
+            < rotor.side_bridge_thickness_mm
+        ):
+            errors.append(
+                ErrorResponse(
+                    error_code="INVALID_GEOMETRY",
+                    message=(
+                        "V-shape IPM magnet pockets of neighbouring poles are only "
+                        f"{pole_web_mm:.2f}mm apart, "
+                        "below the requested side bridge "
+                        f"{rotor.side_bridge_thickness_mm:.2f}mm"
+                    ),
+                    field="rotor.v_angle_deg",
+                    suggestion=(
+                        "Reduce v_angle_deg or magnet_width_mm, "
+                        "or lower side_bridge_thickness_mm."
+                    ),
+                )
+            )
         paired_overlap_reported = False
         for pole_idx in range(rotor.pole_count):
             pole_magnets = [mag for mag in magnets if mag.pole_index == pole_idx]
@@ -1088,12 +1115,41 @@ def winding_feasibility_warnings(config: MotorConfig) -> list[str]:
     return warnings
 
 
-def _normalize_signed_angle(theta: float) -> float:
-    while theta > 3.14159:
-        theta -= 2 * 3.14159
-    while theta <= -3.14159:
-        theta += 2 * 3.14159
-    return theta
+def _v_shape_pockets_stay_in_their_pole(
+    magnets, pole_count: int, angle_offset_rad: float
+) -> bool:
+    """True when every V-shape pocket lies inside its own pole's angular wedge.
+
+    A pocket is convex and so is the wedge, so the pocket is inside exactly
+    when its corners are. Pockets held to their own wedge cannot overlap the
+    pockets of any other pole.
+    """
+
+    half_pitch_rad = math.pi / pole_count
+    for mag in magnets:
+        pole_centre_rad = mag.pole_index * 2 * half_pitch_rad + angle_offset_rad
+        for x, y in mag.pocket_corners_mm or mag.corners_mm or ():
+            offset_rad = math.remainder(math.atan2(y, x) - pole_centre_rad, math.tau)
+            if abs(offset_rad) >= half_pitch_rad:
+                return False
+    return True
+
+
+def _v_shape_minimum_pole_web_mm(magnets, pole_count: int) -> float | None:
+    """Thinnest steel between the pockets of two neighbouring V-shape poles."""
+
+    pockets_by_pole: dict[int, list[tuple[tuple[float, float], ...]]] = {}
+    for mag in magnets:
+        pocket = mag.pocket_corners_mm or mag.corners_mm
+        if pocket is not None:
+            pockets_by_pole.setdefault(mag.pole_index, []).append(pocket)
+    minimum: float | None = None
+    for pole_idx in range(pole_count):
+        for pocket in pockets_by_pole.get(pole_idx, ()):
+            for adjacent in pockets_by_pole.get((pole_idx + 1) % pole_count, ()):
+                distance = _polygons_minimum_distance_mm(pocket, adjacent)
+                minimum = distance if minimum is None else min(minimum, distance)
+    return minimum
 
 
 def _polygons_overlap(

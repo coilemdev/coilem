@@ -19,6 +19,7 @@ import { KnowledgeCheck } from './KnowledgeCheck';
 import type { KnowledgeCheckQuestion } from './magneticCircuit';
 import { RotorChase3D } from './RotorChase3D';
 import {
+  LessonAccordion,
   LessonChoices,
   LessonDock,
   LessonDockGroup,
@@ -31,7 +32,8 @@ import {
   LessonLabViewport,
   LessonLink,
   LessonNextStep,
-  LessonOutline,
+  LessonQuestion,
+  LessonRestartContext,
   LessonSegmented,
   LessonTerms,
   type LessonTerm,
@@ -56,28 +58,28 @@ const LESSON_SIX_GOALS: Record<
   { title: string; detail: string }
 > = {
   predict: {
-    title: 'Predict what a fixed field does',
-    detail: 'Decide whether one stationary field can keep a permanent-magnet rotor turning.',
+    title: 'Coil loop → magnet rotor',
+    detail: 'A free magnet starts 90° from a fixed field B.',
   },
   release: {
-    title: 'Release the rotor from 90°',
-    detail: 'Watch torque fall to zero as the rotor reaches the fixed magnetic target.',
+    title: 'Release from 90°',
+    detail: 'Watch torque fall to zero as the rotor aligns.',
   },
   chase: {
-    title: 'Try a different starting angle',
-    detail: 'Move only the rotor and verify that the destination does not move with it.',
+    title: 'Try a new starting angle',
+    detail: 'Move the rotor and see if the target changes.',
   },
   dc: {
     title: 'Reverse the wound-pole field',
-    detail: 'Compare +8 A and −8 A to see current swap the N/S faces and alignment target.',
+    detail: 'Swap +8 A and −8 A to flip the N/S target 180°.',
   },
   ac: {
-    title: 'Drive one fixed axis with AC',
-    detail: 'Play a full cycle and observe a target that reverses instead of rotating.',
+    title: 'Drive one axis with AC',
+    detail: 'Play one cycle and watch the target reverse.',
   },
   check: {
-    title: 'Explain what continuous rotation needs',
-    detail: 'Connect the solved alignment behavior to the need for an advancing field direction.',
+    title: 'What continuous spin needs',
+    detail: 'Connect fixed-axis alignment to a rotating field.',
   },
 };
 
@@ -88,7 +90,7 @@ const ROTOR_START_ANGLE_DEG = 90;
 const MANUAL_STEP_DEG = 15;
 const FIELD_VECTOR_LENGTH_MM = 17;
 const ELECTROMAGNET_PEAK_CURRENT_A = 8;
-const ELECTROMAGNET_TURNS = 1008;
+const ELECTROMAGNET_TURNS = 990;
 const AC_STEP_DEG = 11.25;
 const MU_ZERO_H_PER_M = 4 * Math.PI * 1e-7;
 const N42_REMANENCE_T = 1.30;
@@ -143,26 +145,38 @@ const FIELD_SOURCE_OPTIONS: ReadonlyArray<{ id: RotorChaseFieldSource; label: st
 
 // The lesson's vocabulary, shown beside whatever is being read or measured.
 const LESSON_SIX_TERMS: readonly LessonTerm[] = [
-  { term: <>Torque, &tau;</>, definition: 'The turning effect of a force about the shaft, in newton-metres (N·m). This small rotor is measured in mN·m, thousandths of a newton-metre.' },
+  { term: <>Magnetic dipole, m</>, definition: 'The N–S magnetic strength of a current loop (m = I·A) or permanent magnet, in A·m². Both feel the exact same turning torque τ = mB sin δ in a field B.' },
+  { term: <>Torque, &tau;</>, definition: 'The turning effect of a force about the shaft, in newton-meters (N·m). This small rotor is measured in mN·m, thousandths of a newton-meter.' },
   { term: <>Torque angle, &delta;</>, definition: 'The angle between the field direction and the rotor’s N–S axis, in degrees. Torque is largest near 90° and zero at 0°.' },
   { term: 'Alignment target', definition: 'The direction the rotor’s N pole settles toward. Once the rotor points there, the torque is zero.' },
   { term: 'Force couple', definition: 'Two equal and opposite forces, in newtons (N), acting at the two ends of the rotor. They do not push it sideways; together they turn it.' },
   { term: '|B|', definition: 'Flux density: how strong the field is at one spot, in tesla (T). Here it is shown in millitesla (mT).' },
   { term: 'MMF, NI', definition: 'Magnetomotive force: the coil’s "push" on the field. It is the number of turns N times the current I, in ampere-turns (A-turn).' },
   { term: <>Electrical angle, &theta;</>, definition: 'How far the alternating current is through one cycle, in degrees: 0° to 360° is one full cycle.' },
-  { term: 'FEM', definition: 'Finite element method: the solver splits the space into small triangles (the mesh) and works out the field in each one.' },
+  { term: 'FEA', definition: 'Finite element analysis: the solver splits the space into small triangles (the mesh) and works out the field in each one.' },
 ];
 
 const QUIZ: KnowledgeCheckQuestion[] = [
   {
+    id: 'loop-magnet-equivalence',
+    prompt: 'Why does a permanent-magnet rotor obey the same τ = mB sin δ torque law as Lesson 4’s rectangular current loop?',
+    options: [
+      'A permanent magnet only produces torque when copper wires touch it',
+      'Both act as magnetic dipoles m (N–S axes) that feel an equal-and-opposite force couple in field B',
+      'Permanent magnets double the field strength so sin δ no longer applies',
+    ],
+    correctIndex: 1,
+    explanation: 'A current loop creates an N–S dipole m = I·A (and aligned atomic loops inside a permanent magnet act like bound ⊙/⊗ currents around its perimeter), so both produce the exact same τ = mB sin δ force couple and δ = 0° dead spot.',
+  },
+  {
     id: 'fixed-field-result',
     prompt: 'What can a fixed magnetic field do to a freely rotating permanent-magnet rotor?',
     options: [
-      'Turn it toward alignment once',
       'Keep it spinning forever at constant speed',
       'Apply no torque at any angle',
+      'Turn it toward alignment once',
     ],
-    correctIndex: 0,
+    correctIndex: 2,
     explanation: 'A fixed field supplies one alignment target. Once the rotor reaches it, the torque falls to zero.',
   },
   {
@@ -174,24 +188,24 @@ const QUIZ: KnowledgeCheckQuestion[] = [
       'The airgap becomes infinitely large',
     ],
     correctIndex: 0,
-    explanation: 'The teaching model uses torque proportional to sin(field angle - rotor angle). At alignment, sin(0) = 0.',
+    explanation: 'Just like Lesson 4’s motor loop, torque follows τ = mB sin(field − rotor). At alignment, δ = 0° and sin 0° = 0.',
   },
   {
     id: 'same-fixed-target',
     prompt: 'If you turn the rotor away from alignment and release it again, what does it chase?',
-    options: ['The same fixed field direction', 'A new field created by the rotor angle', 'No magnetic target'],
-    correctIndex: 0,
+    options: ['A new field created by the rotor angle', 'The same fixed field direction', 'No magnetic target'],
+    correctIndex: 1,
     explanation: 'The stator magnets never moved. Every release returns the rotor toward the same fixed alignment target.',
   },
   {
     id: 'reverse-dc',
     prompt: 'What happens when the DC current in both wound poles reverses?',
     options: [
-      'The pole faces swap N/S and the fixed field target flips 180 deg',
       'The field keeps the same direction but doubles',
       'The iron permanently becomes a new magnet',
+      'The pole faces swap N/S and the fixed field target flips 180 deg',
     ],
-    correctIndex: 0,
+    correctIndex: 2,
     explanation: 'Current direction sets electromagnet polarity. Reversing every turn reverses the field and swaps the pole faces.',
   },
   {
@@ -203,7 +217,7 @@ const QUIZ: KnowledgeCheckQuestion[] = [
       'No magnetic field because the average current is zero',
     ],
     correctIndex: 0,
-    explanation: 'One AC phase alternates on one axis. Lesson 7 adds a perpendicular phase, shifted by 90 deg, to make the resultant direction rotate.',
+    explanation: 'One AC phase alternates on one axis. The next lesson adds a perpendicular phase, shifted by 90 deg, to make the resultant direction rotate.',
   },
 ];
 
@@ -534,6 +548,247 @@ const PredictionDiagram: React.FC<{ rotorAngleDeg?: number; sourceAngleDeg?: num
   </svg>
 );
 
+type PredictBridgeMode = 'compare' | 'inside';
+
+const LoopToMagnetBridge: React.FC<{ mode: PredictBridgeMode }> = ({ mode }) => {
+  if (mode === 'inside') {
+    const loopCols = [94, 150, 206];
+    const loopRows = [122, 174, 226, 278];
+    return (
+      <svg
+        className="rotor-chase-bridge-svg"
+        viewBox="0 0 960 390"
+        role="img"
+        aria-label="Why a permanent magnet behaves like a rectangular current coil: aligned atomic loops cancel inside and leave net currents on the outer edges"
+      >
+        <defs>
+          <marker id="bridgeStepArrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto">
+            <path d="M0,1 L11,5 L0,9 Z" fill="#38bdf8" />
+          </marker>
+          <marker id="bridgeFieldCyan2" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto">
+            <path d="M0,1 L11,5 L0,9 Z" fill="#67e8f9" />
+          </marker>
+          <marker id="bridgeDipoleRed2" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto">
+            <path d="M0,1 L11,5 L0,9 Z" fill="#f87171" />
+          </marker>
+          <marker id="bridgeForceGreen2" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto">
+            <path d="M0,1 L11,5 L0,9 Z" fill="#4ade80" />
+          </marker>
+        </defs>
+
+        {/* Stage 1: Aligned atomic current loops inside magnet */}
+        <rect x="20" y="16" width="272" height="358" rx="14" className="rc-bridge-card" />
+        <text x="156" y="46" className="rc-bridge-kicker">1 · ATOMIC LOOPS</text>
+
+        <rect x="64" y="76" width="184" height="124" rx="10" fill="rgba(239,68,68,0.16)" stroke="#ef4444" strokeWidth="2" />
+        <rect x="64" y="200" width="184" height="124" rx="10" fill="rgba(37,99,235,0.16)" stroke="#3b82f6" strokeWidth="2" />
+        <text x="156" y="96" className="rc-bridge-pole-n">N</text>
+        <text x="156" y="316" className="rc-bridge-pole-s">S</text>
+
+        {loopRows.map((cy) =>
+          loopCols.map((cx) => (
+            <g key={`${cx}-${cy}`} transform={`translate(${cx}, ${cy})`}>
+              <ellipse cx="0" cy="0" rx="20" ry="11" fill="none" stroke="#fbbf24" strokeWidth="1.8" opacity="0.82" />
+              <circle cx="-18" cy="0" r="3" fill="#fef3c7" />
+              <path d="M15 -3 L21 3 M21 -3 L15 3" stroke="#fef3c7" strokeWidth="1.6" />
+            </g>
+          )),
+        )}
+        <text x="156" y="352" className="rc-bridge-card-foot">Aligned electron loops</text>
+
+        {/* Arrow 1 -> 2 */}
+        <line x1="298" y1="195" x2="336" y2="195" stroke="#38bdf8" strokeWidth="3" markerEnd="url(#bridgeStepArrow)" />
+
+        {/* Stage 2: Interior currents cancel */}
+        <rect x="344" y="16" width="272" height="358" rx="14" className="rc-bridge-card" />
+        <text x="480" y="46" className="rc-bridge-kicker">2 · INTERIOR CANCELS</text>
+
+        <rect x="394" y="76" width="172" height="124" rx="10" fill="rgba(239,68,68,0.14)" stroke="rgba(239,68,68,0.55)" strokeWidth="2" />
+        <rect x="394" y="200" width="172" height="124" rx="10" fill="rgba(37,99,235,0.14)" stroke="rgba(59,130,246,0.55)" strokeWidth="2" />
+        <text x="480" y="96" className="rc-bridge-pole-n">N</text>
+        <text x="480" y="316" className="rc-bridge-pole-s">S</text>
+
+        <rect x="424" y="112" width="112" height="176" rx="8" fill="rgba(15,23,42,0.68)" stroke="rgba(148,163,184,0.3)" strokeDasharray="5 4" />
+        <text x="480" y="196" className="rc-bridge-cancel-label">CANCELS</text>
+        <text x="480" y="218" className="rc-bridge-cancel-sub">⊙ + ⊗ = 0</text>
+
+        {[128, 176, 224, 272].map((cy) => (
+          <g key={`edge-${cy}`}>
+            <circle cx="394" cy={cy} r="10" fill="#92400e" stroke="#fbbf24" strokeWidth="2" />
+            <circle cx="394" cy={cy} r="3" fill="#fef3c7" />
+            <circle cx="566" cy={cy} r="10" fill="#92400e" stroke="#fbbf24" strokeWidth="2" />
+            <path d={`M562 ${cy - 4} L570 ${cy + 4} M570 ${cy - 4} L562 ${cy + 4}`} stroke="#fef3c7" strokeWidth="2" />
+          </g>
+        ))}
+        <text x="369" y="204" className="rc-bridge-current-tag">⊙</text>
+        <text x="591" y="204" className="rc-bridge-current-tag">⊗</text>
+
+        <text x="480" y="352" className="rc-bridge-card-foot">Net current only on edges</text>
+
+        {/* Arrow 2 -> 3 */}
+        <line x1="622" y1="195" x2="660" y2="195" stroke="#38bdf8" strokeWidth="3" markerEnd="url(#bridgeStepArrow)" />
+
+        {/* Stage 3: Identical to Lesson 4 rectangular coil */}
+        <rect x="668" y="16" width="272" height="358" rx="14" className="rc-bridge-card is-highlight" />
+        <text x="804" y="46" className="rc-bridge-kicker is-cyan">3 · SAME AS COIL LOOP</text>
+
+        <line x1="690" y1="198" x2="916" y2="198" stroke="#38bdf8" strokeWidth="3" opacity="0.52" markerEnd="url(#bridgeFieldCyan2)" />
+        <text x="706" y="186" className="rc-bridge-b-label">B</text>
+
+        <line x1="744" y1="198" x2="864" y2="198" stroke="#d97706" strokeWidth="6" strokeLinecap="round" />
+        <circle cx="804" cy="198" r="4.5" fill="#e2e8f0" />
+        <circle cx="744" cy="198" r="16" fill="#92400e" stroke="#fbbf24" strokeWidth="2.5" />
+        <circle cx="744" cy="198" r="4.5" fill="#fef3c7" />
+        <text x="744" y="233" className="rc-bridge-current-small">+I (⊙)</text>
+        <circle cx="864" cy="198" r="16" fill="#92400e" stroke="#fbbf24" strokeWidth="2.5" />
+        <path d="M858 192 L870 204 M870 192 L858 204" stroke="#fef3c7" strokeWidth="2.5" />
+        <text x="864" y="168" className="rc-bridge-current-small">−I (⊗)</text>
+
+        <line x1="804" y1="246" x2="804" y2="116" stroke="#f87171" strokeWidth="3" strokeDasharray="6 4" markerEnd="url(#bridgeDipoleRed2)" />
+        <text x="804" y="102" className="rc-bridge-pole-n">N</text>
+        <text x="804" y="266" className="rc-bridge-pole-s">S</text>
+
+        <line x1="744" y1="177" x2="744" y2="118" stroke="#4ade80" strokeWidth="3.5" markerEnd="url(#bridgeForceGreen2)" />
+        <text x="722" y="148" className="rc-bridge-force-label">F₁</text>
+        <line x1="864" y1="219" x2="864" y2="278" stroke="#4ade80" strokeWidth="3.5" markerEnd="url(#bridgeForceGreen2)" />
+        <text x="888" y="258" className="rc-bridge-force-label">F₂</text>
+
+        <rect x="706" y="316" width="196" height="40" rx="9" className="rc-bridge-formula-box is-cyan" />
+        <text x="804" y="341" className="rc-bridge-formula is-cyan">τ = m·B·sin δ</text>
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      className="rotor-chase-bridge-svg"
+      viewBox="0 0 960 390"
+      role="img"
+      aria-label="Side-by-side comparison of Lesson 4's rectangular current coil and Lesson 5's permanent-magnet rotor inside the same fixed magnetic field"
+    >
+      <defs>
+        <marker id="bridgeFieldCyan" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="10" refX="10" refY="5" orient="auto">
+          <path d="M0,1 L12,5 L0,9 Z" fill="#67e8f9" />
+        </marker>
+        <marker id="bridgeForceGreen" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto">
+          <path d="M0,1 L11,5 L0,9 Z" fill="#4ade80" />
+        </marker>
+        <marker id="bridgeDipoleRed" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto">
+          <path d="M0,1 L11,5 L0,9 Z" fill="#f87171" />
+        </marker>
+        <marker id="bridgeTorqueAmber" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="9" refY="4.5" orient="auto">
+          <path d="M0,0.8 L10,4.5 L0,8.2 Z" fill="#fbbf24" />
+        </marker>
+      </defs>
+
+      {/* ─── LEFT PANEL: LESSON 4 · COIL LOOP ─── */}
+      <rect x="14" y="16" width="426" height="358" rx="14" className="rc-bridge-card" />
+      <text x="227" y="46" className="rc-bridge-kicker">LESSON 4 · COIL LOOP</text>
+
+      {/* Fixed stator magnets (Left & Right) */}
+      <path d="M38 122 H68 V252 H38 Q32 252 32 246 V128 Q32 122 38 122 Z" className="rotor-chase-source-s" />
+      <path d="M68 122 H98 Q104 122 104 128 V246 Q104 252 98 252 H68 Z" className="rotor-chase-source-n" />
+      <rect x="32" y="122" width="72" height="130" rx="6" className="rc-bridge-stator-outline" />
+      <text x="50" y="194" className="rc-bridge-stator-lbl is-s">S</text>
+      <text x="86" y="194" className="rc-bridge-stator-lbl is-n">N</text>
+
+      <path d="M356 122 H386 V252 H356 Q350 252 350 246 V128 Q350 122 356 122 Z" className="rotor-chase-source-s" />
+      <path d="M386 122 H416 Q422 122 422 128 V246 Q422 252 416 252 H386 Z" className="rotor-chase-source-n" />
+      <rect x="350" y="122" width="72" height="130" rx="6" className="rc-bridge-stator-outline" />
+      <text x="368" y="194" className="rc-bridge-stator-lbl is-s">S</text>
+      <text x="404" y="194" className="rc-bridge-stator-lbl is-n">N</text>
+
+      {/* Stator field B */}
+      <line x1="110" y1="187" x2="342" y2="187" stroke="#38bdf8" strokeWidth="3.5" opacity="0.65" markerEnd="url(#bridgeFieldCyan)" />
+      <text x="128" y="174" className="rc-bridge-b-label">B</text>
+
+      {/* Rectangular loop cross-section: ⊙ left, ⊗ right */}
+      <line x1="179" y1="187" x2="275" y2="187" stroke="#d97706" strokeWidth="6" strokeLinecap="round" />
+      <circle cx="227" cy="187" r="4" fill="#e2e8f0" />
+
+      <circle cx="179" cy="187" r="15" fill="#92400e" stroke="#fbbf24" strokeWidth="2.5" />
+      <circle cx="179" cy="187" r="4.2" fill="#fef3c7" />
+      <text x="179" y="220" className="rc-bridge-current-small">+I (⊙)</text>
+
+      <circle cx="275" cy="187" r="15" fill="#92400e" stroke="#fbbf24" strokeWidth="2.5" />
+      <path d="M269 181 L281 193 M281 181 L269 193" stroke="#fef3c7" strokeWidth="2.5" />
+      <text x="317" y="206" className="rc-bridge-current-small">−I (⊗)</text>
+
+      {/* Force couple F1 / F2 */}
+      <line x1="179" y1="168" x2="179" y2="114" stroke="#4ade80" strokeWidth="3.5" markerEnd="url(#bridgeForceGreen)" />
+      <text x="157" y="138" className="rc-bridge-force-label">F₁</text>
+      <line x1="275" y1="206" x2="275" y2="260" stroke="#4ade80" strokeWidth="3.5" markerEnd="url(#bridgeForceGreen)" />
+      <text x="299" y="246" className="rc-bridge-force-label">F₂</text>
+
+      {/* Equivalent dipole m = I·A */}
+      <line x1="227" y1="234" x2="227" y2="118" stroke="#f87171" strokeWidth="3" strokeDasharray="6 4" markerEnd="url(#bridgeDipoleRed)" />
+      <text x="227" y="102" className="rc-bridge-pole-n">N</text>
+      <text x="227" y="254" className="rc-bridge-pole-s">S</text>
+      <text x="227" y="83" className="rc-bridge-dipole-tag">m = I·A</text>
+
+      {/* Clockwise torque arc */}
+      <path d="M244 110 A82 82 0 0 1 292 144" fill="none" stroke="#fbbf24" strokeWidth="3" strokeDasharray="6 5" markerEnd="url(#bridgeTorqueAmber)" />
+      <text x="288" y="118" className="rc-bridge-tau-label">τ</text>
+
+      {/* Compact single-line formula pill */}
+      <rect x="82" y="314" width="290" height="42" rx="9" className="rc-bridge-formula-box" />
+      <text x="227" y="340" className="rc-bridge-formula">τ = (I·A)·B·sin δ</text>
+
+      {/* ─── CENTER EQUIVALENCE CONNECTOR ─── */}
+      <line x1="480" y1="54" x2="480" y2="338" stroke="rgba(148,163,184,0.16)" strokeDasharray="5 6" />
+      <circle cx="480" cy="187" r="24" fill="#111a2c" stroke="#38bdf8" strokeWidth="2.2" />
+      <text x="480" y="196" className="rc-bridge-equiv-sym">≡</text>
+
+      {/* ─── RIGHT PANEL: LESSON 5 · MAGNET ROTOR ─── */}
+      <rect x="520" y="16" width="426" height="358" rx="14" className="rc-bridge-card is-highlight" />
+      <text x="733" y="46" className="rc-bridge-kicker is-cyan">LESSON 5 · MAGNET ROTOR</text>
+
+      {/* Fixed stator magnets (Left & Right) */}
+      <path d="M544 122 H574 V252 H544 Q538 252 538 246 V128 Q538 122 544 122 Z" className="rotor-chase-source-s" />
+      <path d="M574 122 H604 Q610 122 610 128 V246 Q610 252 604 252 H574 Z" className="rotor-chase-source-n" />
+      <rect x="538" y="122" width="72" height="130" rx="6" className="rc-bridge-stator-outline" />
+      <text x="556" y="194" className="rc-bridge-stator-lbl is-s">S</text>
+      <text x="592" y="194" className="rc-bridge-stator-lbl is-n">N</text>
+
+      <path d="M862 122 H892 V252 H862 Q856 252 856 246 V128 Q856 122 862 122 Z" className="rotor-chase-source-s" />
+      <path d="M892 122 H922 Q928 122 928 128 V246 Q928 252 922 252 H892 Z" className="rotor-chase-source-n" />
+      <rect x="856" y="122" width="72" height="130" rx="6" className="rc-bridge-stator-outline" />
+      <text x="874" y="194" className="rc-bridge-stator-lbl is-s">S</text>
+      <text x="910" y="194" className="rc-bridge-stator-lbl is-n">N</text>
+
+      {/* Stator field B */}
+      <line x1="616" y1="187" x2="848" y2="187" stroke="#38bdf8" strokeWidth="3.5" opacity="0.65" markerEnd="url(#bridgeFieldCyan)" />
+      <text x="642" y="174" className="rc-bridge-b-label">B</text>
+
+      {/* Central Permanent Magnet Rotor */}
+      <path d="M715 130 H751 Q757 130 757 136 V187 H709 V136 Q709 130 715 130 Z" className="rotor-chase-rotor-n" />
+      <path d="M709 187 H757 V238 Q757 244 751 244 H715 Q709 244 709 238 Z" className="rotor-chase-rotor-s" />
+      <rect x="709" y="130" width="48" height="114" rx="6" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="2" />
+      <text x="733" y="166" className="rc-bridge-rotor-lbl">N</text>
+      <text x="733" y="223" className="rc-bridge-rotor-lbl">S</text>
+      <circle cx="733" cy="187" r="3.8" fill="#e2e8f0" />
+
+      {/* Dipole axis m */}
+      <line x1="733" y1="128" x2="733" y2="100" stroke="#f87171" strokeWidth="3" markerEnd="url(#bridgeDipoleRed)" />
+      <text x="733" y="84" className="rc-bridge-dipole-tag">m (N–S)</text>
+
+      {/* Pole forces F_N / F_S */}
+      <line x1="760" y1="158" x2="824" y2="158" stroke="#4ade80" strokeWidth="3.5" markerEnd="url(#bridgeForceGreen)" />
+      <text x="802" y="176" className="rc-bridge-force-label">F_N</text>
+      <line x1="706" y1="220" x2="642" y2="220" stroke="#4ade80" strokeWidth="3.5" markerEnd="url(#bridgeForceGreen)" />
+      <text x="670" y="241" className="rc-bridge-force-label">F_S</text>
+
+      {/* Matching clockwise torque arc */}
+      <path d="M749 106 A78 78 0 0 1 792 134" fill="none" stroke="#fbbf24" strokeWidth="3" strokeDasharray="6 5" markerEnd="url(#bridgeTorqueAmber)" />
+      <text x="794" y="113" className="rc-bridge-tau-label">τ</text>
+
+      {/* Compact single-line formula pill */}
+      <rect x="588" y="314" width="290" height="42" rx="9" className="rc-bridge-formula-box is-cyan" />
+      <text x="733" y="340" className="rc-bridge-formula is-cyan">τ = m·B·sin δ</text>
+    </svg>
+  );
+};
+
 interface TorquePlotProps {
   misalignmentDeg: number;
   analyticPeakTorqueNm: number | null;
@@ -575,7 +830,7 @@ const TorquePlot: React.FC<TorquePlotProps> = ({
   const yTicks = [-maxTorqueNm, 0, maxTorqueNm];
 
   return (
-    <svg className="rotor-chase-torque-plot" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="FEM virtual-work and analytic alignment torque versus rotor-field misalignment">
+    <svg className="rotor-chase-torque-plot" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="FEA virtual-work and analytic alignment torque versus rotor-field misalignment">
       <line x1={margin.left} y1={yFor(0)} x2={width - margin.right} y2={yFor(0)} />
       {yTicks.map((torqueNm) => (
         <g key={torqueNm}>
@@ -611,7 +866,7 @@ const TorquePlot: React.FC<TorquePlotProps> = ({
       <text className="rotor-chase-axis-label" transform={`translate(11 ${margin.top + plotHeight / 2}) rotate(-90)`}>Torque (mN·m)</text>
       {/* The live torque values are in the readout under the plot. */}
       <text className="rotor-chase-plot-label is-analytic" x={margin.left} y={16}>analytic mB sin δ</text>
-      <text className="rotor-chase-plot-label is-fem" x={margin.left + 124} y={16}>FEM virtual work</text>
+      <text className="rotor-chase-plot-label is-fem" x={margin.left + 124} y={16}>FEA virtual work</text>
     </svg>
   );
 };
@@ -645,7 +900,7 @@ const TorquePlotPanel: React.FC<TorquePlotProps> = ({
           <strong>{formatTorqueMnM(analyticTorqueNm)}</strong>
         </div>
         <div className="is-fem">
-          <span>FEM VIRTUAL WORK</span>
+          <span>FEA VIRTUAL WORK</span>
           <b>&tau; &asymp; dW<sub>field</sub> / d&theta;</b>
           <strong>{formatTorqueMnM(femTorqueNm)}</strong>
         </div>
@@ -789,7 +1044,7 @@ const ForceCurrentPlot: React.FC<ForceCurrentPlotProps> = ({
     <section className="rotor-chase-force-current-panel">
       <header>
         <div>
-          <span>FEM-CALIBRATED FORCE SWEEP</span>
+          <span>FEA-CALIBRATED FORCE SWEEP</span>
           <h3>Two pole forces mirror each other as current reverses.</h3>
         </div>
         <strong>{plottedCurrentsA.length} plotted</strong>
@@ -909,19 +1164,19 @@ const ForceCurrentPlot: React.FC<ForceCurrentPlotProps> = ({
             </article>
           </div>
           <div className="rotor-chase-force-current-method">
-            <b>τ<sub>FEM @ 8 A</sub> = {formatTorqueMnM(peakTorqueNm)}</b>
+            <b>τ<sub>FEA @ 8 A</sub> = {formatTorqueMnM(peakTorqueNm)}</b>
             <span>→</span>
             <b>F = |τ| / (2r) = {peakForceN.toFixed(2)} N at 8 A</b>
           </div>
           <p>
             Rotor held at 90° · r = {leverArmMm.toFixed(1)} mm. The 8 A endpoint
-            comes from FEM virtual work; intermediate samples use F ∝ I. The
+            comes from FEA virtual work; intermediate samples use F ∝ I. The
             forces cancel linearly, but their opposite lever arms make torque add.
           </p>
         </>
       ) : (
         <div className="rotor-chase-force-current-loading">
-          <strong>Force calibration is waiting for the rotor-angle FEM frames.</strong>
+          <strong>Force calibration is waiting for the rotor-angle FEA frames.</strong>
           <p>The plot will use virtual-work torque from the solved +8 A sweep.</p>
         </div>
       )}
@@ -1001,6 +1256,7 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
   const [prediction, setPrediction] = useLessonSessionState<Prediction | null>(
     LESSON_ID, 'prediction', null, oneOf<Prediction>(['align-once', 'spin-forever', 'unaffected']),
   );
+  const [predictBridgeMode, setPredictBridgeMode] = React.useState<PredictBridgeMode>('compare');
   // The part of the lab the student was in. Kept apart from labPart, which
   // only moves on once the frames that part needs are solved again.
   const [storedLabPart, setStoredLabPart] = useLessonSessionState<LabPart>(
@@ -1034,15 +1290,17 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
   const [alignedOnce, setAlignedOnce] = useLessonSessionState(LESSON_ID, 'alignedOnce', false);
   const [secondAlignmentComplete, setSecondAlignmentComplete] = useLessonSessionState(LESSON_ID, 'secondAlignmentComplete', false);
   const [showFieldLines, setShowFieldLines] = React.useState(true);
-  const [showFluxDensity, setShowFluxDensity] = React.useState(false);
+  const [showFluxDensity, setShowFluxDensity] = React.useState(true);
   const [showMesh, setShowMesh] = React.useState(false);
   const [showThreeD, setShowThreeD] = React.useState(false);
+  // The solved field alone: no force arrows, torque ring, rotor drawing or labels over it.
+  const [feaOnly, setFeaOnly] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [quizOpen, setQuizOpen] = React.useState(false);
-  const [quizPassed, setQuizPassed] = React.useState(false);
   const { isLessonComplete, setLessonComplete } = useLearningProgress();
   const lessonComplete = isLessonComplete(LESSON_ID);
+  const [quizPassed, setQuizPassed] = React.useState(() => lessonComplete);
   const solveClient = useLessonSolveClient();
   // Set once enterAc exists; the step buttons defined above it call it.
   const enterAcRef = React.useRef<() => Promise<void>>(async () => undefined);
@@ -1311,41 +1569,6 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
       ? -checkpointAngleDeg
       : checkpointAngleDeg;
 
-  const intensityRange = React.useMemo(() => {
-    const selectedElectromagnetFrames = electromagnetFrames[fieldSource];
-    const dcReleaseValues = fieldSource === 'combined'
-      ? [
-        ...AC_ROTOR_ANGLES.flatMap(
-          (angleDeg) => dcReleaseFrames.positive?.[angleDeg]?.element_b_mag_t ?? [],
-        ),
-        ...AC_ROTOR_ANGLES.flatMap(
-          (angleDeg) => dcReleaseFrames.negative?.[angleDeg]?.element_b_mag_t ?? [],
-        ),
-      ]
-      : [];
-    const sourceValues = electromagnetActive
-      ? [
-        ...(selectedElectromagnetFrames?.positive?.element_b_mag_t ?? []),
-        ...(selectedElectromagnetFrames?.zero?.element_b_mag_t ?? []),
-        ...(selectedElectromagnetFrames?.negative?.element_b_mag_t ?? []),
-        ...dcReleaseValues,
-      ]
-      : (displayedData?.element_b_mag_t ?? []);
-    const values = sourceValues.filter((value) => Number.isFinite(value) && value >= 0);
-    if (!values.length) return undefined;
-    const sorted = [...values].sort((left, right) => left - right);
-    return {
-      low: sorted[Math.floor(sorted.length * 0.03)],
-      high: sorted[Math.floor(sorted.length * 0.98)],
-    };
-  }, [
-    dcReleaseFrames,
-    displayedData,
-    electromagnetActive,
-    electromagnetFrames,
-    fieldSource,
-  ]);
-
   const vectorAngleDeg = electromagnetActive && fieldSource === 'rotor'
     ? displayedRotorAngleDeg
     : electromagnetActive
@@ -1515,13 +1738,53 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
     : electromagnetCurrentSign > 0
       ? 'into screen (-Z)'
       : 'out of screen (+Z)';
-  const electromagnetLabels: MeshViewerPointLabel[] = React.useMemo(() => {
+  const electromagnetCoilMarkers: MeshViewerPointLabel[] = React.useMemo(() => {
     const frame = electromagnetData;
-    if (!frame) return [];
+    if (!frame || electromagnetCurrentSign === 0) return [];
     const statorInnerX = 0.5 * frame.rotor_length_mm + frame.pole_gap_mm;
-    const coilX = statorInnerX + 0.5 * frame.stator_magnet_width_mm;
+    const poleCenterX = statorInnerX + 0.5 * frame.stator_magnet_width_mm;
     const coilY = frame.coil_y_mm;
-    const faceLabels: MeshViewerPointLabel[] = electromagnetCurrentSign === 0 ? [] : [
+    const coilRadius = Math.max(0.9, frame.coil_radius_mm || 1.35);
+    const turnOffsets = frame.coil_turn_offsets_mm?.length ? frame.coil_turn_offsets_mm : [0];
+    const topSymbol: 'current-out' | 'current-in' = electromagnetCurrentSign > 0
+      ? 'current-out'
+      : 'current-in';
+    const bottomSymbol: 'current-out' | 'current-in' = electromagnetCurrentSign > 0
+      ? 'current-in'
+      : 'current-out';
+    return [-poleCenterX, poleCenterX].flatMap((centerX) =>
+      turnOffsets.flatMap((dx): MeshViewerPointLabel[] => [
+        {
+          xMm: centerX + dx,
+          yMm: coilY,
+          label: electromagnetTopCue,
+          tone: 'neutral',
+          showBadge: false,
+          symbol: topSymbol,
+          symbolRadiusMm: coilRadius,
+        },
+        {
+          xMm: centerX + dx,
+          yMm: -coilY,
+          label: electromagnetBottomCue,
+          tone: 'neutral',
+          showBadge: false,
+          symbol: bottomSymbol,
+          symbolRadiusMm: coilRadius,
+        },
+      ]),
+    );
+  }, [
+    electromagnetBottomCue,
+    electromagnetCurrentSign,
+    electromagnetData,
+    electromagnetTopCue,
+  ]);
+  const electromagnetFaceLabels: MeshViewerPointLabel[] = React.useMemo(() => {
+    const frame = electromagnetData;
+    if (!frame || electromagnetCurrentSign === 0) return [];
+    const statorInnerX = 0.5 * frame.rotor_length_mm + frame.pole_gap_mm;
+    return [
       {
         xMm: -statorInnerX,
         yMm: 0,
@@ -1537,19 +1800,14 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
         scale: 0.8,
       },
     ];
-    return [
-      ...faceLabels,
-      ...[-coilX, coilX].flatMap((xMm): MeshViewerPointLabel[] => [
-        { xMm, yMm: coilY, label: electromagnetTopCue, tone: 'neutral', scale: 0.68 },
-        { xMm, yMm: -coilY, label: electromagnetBottomCue, tone: 'neutral', scale: 0.68 },
-      ]),
-    ];
-  }, [
-    electromagnetBottomCue,
-    electromagnetCurrentSign,
-    electromagnetData,
-    electromagnetTopCue,
-  ]);
+  }, [electromagnetCurrentSign, electromagnetData]);
+  const electromagnetLabels: MeshViewerPointLabel[] = React.useMemo(
+    () => [...electromagnetFaceLabels, ...electromagnetCoilMarkers],
+    [electromagnetCoilMarkers, electromagnetFaceLabels],
+  );
+  const activeElectromagnetTurns = electromagnetData?.coil_turns
+    ?? electromagnetFrames.stator?.positive?.coil_turns
+    ?? ELECTROMAGNET_TURNS;
 
   const setStage = React.useCallback((next: 'design' | 'solve') => {
     setQuizOpen(false);
@@ -1742,8 +2000,9 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
     setReleasing(false);
     setRotorAngleDeg(ROTOR_START_ANGLE_DEG);
     setDcCurrentA(currentA);
-    if (currentA > 0) setSawPositiveDc(true);
-    if (currentA < 0) setSawNegativeDc(true);
+    // Only the full current counts: a nudge of the slider is not a reversal.
+    if (currentA >= ELECTROMAGNET_PEAK_CURRENT_A - 0.01) setSawPositiveDc(true);
+    if (currentA <= -ELECTROMAGNET_PEAK_CURRENT_A + 0.01) setSawNegativeDc(true);
   };
 
   const plotCurrentForcePair = () => {
@@ -1888,6 +2147,8 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
 
   const selectProgressStep = React.useCallback((stepId: string) => {
     const nextStep = stepId as LessonSixProgressStepId;
+    setPlayingAc(false);
+    setReleasing(false);
     if (nextStep === 'predict') {
       setStage('design');
       return;
@@ -1900,17 +2161,14 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
     if (nextStep === 'chase' && alignedDone) {
       setStage('solve');
       setLabPart('chase');
-      setReleasing(false);
       return;
     }
     if (nextStep === 'dc' && movingTargetDone) {
       setStage('solve');
-      setPlayingAc(false);
       setLabPart('dc');
       setDcCurrentA(ELECTROMAGNET_PEAK_CURRENT_A);
       setSawPositiveDc(true);
       setRotorAngleDeg(ROTOR_START_ANGLE_DEG);
-      setReleasing(false);
       return;
     }
     if (nextStep === 'ac' && dcDone) {
@@ -1922,8 +2180,6 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
         return;
       }
       setLabPart('ac');
-      setReleasing(false);
-      setPlayingAc(false);
       setAllowAcRotorMotion(false);
       setRotorAngleDeg(ROTOR_START_ANGLE_DEG);
       return;
@@ -1944,8 +2200,8 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
   ]);
 
   const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
-    lessonNumber: 6,
-    lessonCount: 10,
+    lessonNumber: 5,
+    lessonCount: 22,
     title: 'Give the Rotor Something to Chase',
     currentStepId: activeProgressStepId,
     steps: lessonProgressSteps,
@@ -1975,7 +2231,7 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
             : 'Change polarity, then release the rotor toward the new target.'
           : playedAc
             ? 'One AC phase flips the target; it never advances around the stator.'
-            : 'Play one cycle and watch the rotor reverse every half-cycle.';
+            : 'Play one cycle and watch the field target reverse every half-cycle. Switch on “Allow rotor motion” to see the rotor flip with it.';
   const dockPrimaryLabel = !hasSolvedField
     ? busy ? 'Solving fixed field…' : 'Solve fixed field'
     : labPart === 'release'
@@ -1994,7 +2250,7 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
                 : dcRotorAtTarget
                   ? 'Choose opposite current'
                   : 'Release rotor'
-          : playedAc ? 'Continue to Check' : playingAc ? 'Playing one cycle…' : 'Play one AC cycle';
+          : playedAc ? 'Next: Check' : playingAc ? 'Playing one cycle…' : 'Play one AC cycle';
   const dockPrimaryDisabled = busy
     || releasing
     || (labPart === 'chase' && secondAlignmentComplete && electromagnetBusy)
@@ -2066,34 +2322,37 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
   const viewportLabel = `${drawnSourceName} · ${electromagnetActive ? signedCurrentLabel : `rotor ${displayAngle(rotorAngleDeg)}`}`;
 
   // The canvas controls, in the same dock as the motor workspace. Until a
-  // field is solved the dock is shown greyed out, so the canvas keeps its size.
+  // field is solved the dock is shown grayed out, so the canvas keeps its size.
   const renderViewDock = (unsolved: boolean) => {
     // The 3D view is an illustrative extrusion: it has no field layers or mesh.
     const layersOff = unsolved || showThreeD;
     return (
       <LessonDock
         tabs={[
-          { id: '2d', label: '2D' },
+          { id: '2d', label: '2D', title: 'The solved field with the forces and torque drawn over it' },
           { id: '3d', label: '3D', disabled: unsolved, title: unsolved ? 'Solve the field first' : undefined },
         ]}
         tab={showThreeD && !unsolved ? '3d' : '2d'}
         onTab={(id) => setShowThreeD(id === '3d')}
+        feaOnly={{ on: feaOnly, onChange: setFeaOnly, twoDId: '2d', disabled: unsolved }}
+        strip={(
+          <LessonDockGroup label="Source">
+            <LessonSegmented
+              label="Magnetic field source selection"
+              value={unsolved ? null : fieldSource}
+              onChange={(source) => void selectFieldSource(source)}
+              options={FIELD_SOURCE_OPTIONS.map((option) => ({
+                id: option.id,
+                label: loadingSource === option.id ? 'Solving…' : option.label,
+                disabled: unsolved || loadingSource !== null,
+                title: option.title,
+              }))}
+            />
+          </LessonDockGroup>
+        )}
         // The 3D scene shows its own orbit hint, so its dock end stays empty.
         end={unsolved ? 'Solve to see the field' : showThreeD ? null : <span ref={setZoomSlot} />}
       >
-        <LessonDockGroup label="Source">
-          <LessonSegmented
-            label="Magnetic field source selection"
-            value={unsolved ? null : fieldSource}
-            onChange={(source) => void selectFieldSource(source)}
-            options={FIELD_SOURCE_OPTIONS.map((option) => ({
-              id: option.id,
-              label: loadingSource === option.id ? 'Solving…' : option.label,
-              disabled: unsolved || loadingSource !== null,
-              title: option.title,
-            }))}
-          />
-        </LessonDockGroup>
         <LessonDockGroup label="Show">
           <LessonDockToggle
             pressed={showFieldLines && !layersOff}
@@ -2107,7 +2366,7 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
             pressed={showFluxDensity && !layersOff}
             onChange={setShowFluxDensity}
             disabled={layersOff}
-            title="Colour by field strength, |B|"
+            title="Color by field strength, |B|"
           >
             Flux density
           </LessonDockToggle>
@@ -2143,27 +2402,31 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
             zoomControlsSlot={zoomSlot}
             showMeshEdges={showMesh}
             showFieldIntensity={showFluxDensity}
-            fieldIntensityRange={intensityRange}
             smoothFieldIntensity
             fieldLinesVisible={showFieldLines}
             animateFieldArrows={(releasing || playingAc) && showFieldLines}
             viewportPanEnabled={false}
+            // The rotor's release and the AC playback swap frames: the zoom the reader chose stays.
+            preserveViewportOnMeshChange
             splitForceMagnetPolarity={!electromagnetActive}
             forceMagnetPolarityAxisDeg={electromagnetActive ? undefined : sourceAngleDeg}
-            directionVectors={directionVectors}
-            forceVectors={forceVectors}
-            dipoleMarkers={dipoleMarkers}
-            pointLabels={torqueMechanismVisible
-              ? electromagnetActive
-                ? electromagnetLabels
-                : []
-              : electromagnetActive
-                ? fieldSource === 'stator'
+            directionVectors={feaOnly ? [] : directionVectors}
+            forceVectors={feaOnly ? [] : forceVectors}
+            // Over the flux-density colors the rotor is an outline, so its own field shows.
+            dipoleMarkers={feaOnly ? [] : showFluxDensity ? dipoleMarkers.map((marker) => ({ ...marker, outlineOnly: true })) : dipoleMarkers}
+            pointLabels={feaOnly
+              ? (electromagnetActive && fieldSource !== 'rotor' ? electromagnetCoilMarkers : [])
+              : torqueMechanismVisible
+                ? electromagnetActive
                   ? electromagnetLabels
-                  : fieldSource === 'rotor'
-                    ? rotorLabels
-                    : [...electromagnetLabels, ...rotorLabels]
-                : rotorLabels}
+                  : []
+                : electromagnetActive
+                  ? fieldSource === 'stator'
+                    ? electromagnetLabels
+                    : fieldSource === 'rotor'
+                      ? rotorLabels
+                      : [...electromagnetLabels, ...rotorLabels]
+                  : rotorLabels}
           />
         )}
       </LessonLabViewport>
@@ -2190,13 +2453,13 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
           </h2>
           <p>
             {electromagnetBusy
-              ? 'The lab is already on Part 3. Magneto2D is solving both current polarities and the rotor-angle checkpoints needed for release.'
+              ? 'The lab is already on Part 3. FEA is solving both current polarities and the rotor-angle checkpoints needed for release.'
               : 'The permanent-magnet work is preserved. Retry the wound-pole frames from the experiment panel.'}
           </p>
           <div
             className="rotor-chase-solve-progress"
             role="progressbar"
-            aria-label="Wound-pole FEM frame progress"
+            aria-label="Wound-pole FEA frame progress"
             aria-valuemin={0}
             aria-valuemax={ELECTROMAGNET_INITIAL_SOLVE_COUNT}
             aria-valuenow={electromagnetSolveProgress}
@@ -2210,7 +2473,7 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
             />
           </div>
           <strong>
-            {electromagnetSolveProgress} / {ELECTROMAGNET_INITIAL_SOLVE_COUNT} FEM frames ready
+            {electromagnetSolveProgress} / {ELECTROMAGNET_INITIAL_SOLVE_COUNT} FEA frames ready
           </strong>
         </div>
       </LessonLabViewport>
@@ -2227,121 +2490,110 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
       >
         <section className="rotor-chase-empty-stage">
           <PredictionDiagram />
-          <div><h2>Solve the fixed source field first.</h2><p>Gmsh builds a corner-refined normal mesh. Magneto2D solves the permanent-magnet field that the rotor will try to follow.</p></div>
+          <div><h2>Solve the fixed source field first.</h2><p>The mesher builds a corner-refined normal mesh. FEA solves the permanent-magnet field that the rotor will try to follow.</p></div>
         </section>
       </LessonLabViewport>
       {renderViewDock(true)}
     </LessonLabCanvas>
   );
 
+  const evidenceSummary = lessonStage === 'design'
+    ? 'A magnet rotor follows the same torque law as a coil loop.'
+    : labPart === 'release'
+      ? 'Torque peaks near 90° and drops to zero at alignment.'
+      : labPart === 'chase'
+        ? 'The stator field stayed fixed, so every start settles at 0°.'
+        : labPart === 'dc'
+          ? 'Reversing current swaps the pole faces and flips the target 180°.'
+          : 'One AC axis reverses every half-cycle instead of rotating.';
+
   const inspectPanel = (
     <LessonLabPanel
       side="inspect"
       kicker="Inspect"
-      title={lessonStage === 'design' ? 'Nothing solved yet' : evidenceTitle}
-      summary={lessonStage === 'design'
-        ? 'Make your prediction first. The solved field and its measurements appear here in the next step.'
-        : undefined}
+      title={lessonStage === 'design' ? 'Same torque law' : evidenceTitle}
+      summary={evidenceSummary}
       label="Lesson evidence and solved results"
       // New evidence appears at the top of the card: bring it back into view
       // when the step changes or a solve finishes.
       scrollTopKey={`${activeProgressStepId}:${hasSolvedField}:${hasElectromagnetField}`}
     >
       {lessonStage === 'design' ? (
-        <LessonOutline
-          steps={lessonProgressSteps.map((item) => ({
-            id: item.id,
-            label: item.label,
-            detail: LESSON_SIX_GOALS[item.id as LessonSixProgressStepId].detail,
-          }))}
-          currentId={activeProgressStepId}
-        />
+        prediction !== null ? (
+          <section className="rotor-chase-recap-card" aria-label="Key takeaway connecting coil loop and permanent magnet">
+            <span>KEY IDEA</span>
+            <ul className="rotor-chase-key-points">
+              <li><b>τ = m·B·sin δ</b>: peaks at 90°, drops to 0 at alignment.</li>
+              <li><b>No rotor wires</b>: move switchable coils to the stator (Steps 3–4).</li>
+            </ul>
+          </section>
+        ) : (
+          <section className="rotor-chase-recap-card" aria-label="Prediction prompt">
+            <span>PREDICT FIRST</span>
+            <p className="lesson-lab-note">Pick what you expect the magnet rotor to do inside a fixed stator field, then release it to test your answer in 2D FEA.</p>
+          </section>
+        )
       ) : !hasSolvedField ? (
         <section className="rotor-chase-status-empty">
           <p className="learning-kicker">Solved alignment response</p>
-          <h2>{busy ? 'Building eight FEM checkpoints' : 'Awaiting the source-field solve'}</h2>
-          <p>Torque, angle, and the analytic-versus-FEM comparison will appear here when the fixed-field frames are ready.</p>
+          <h2>{busy ? 'Building eight FEA checkpoints' : 'Awaiting the source-field solve'}</h2>
+          <p>Torque, angle, and the analytic-versus-FEA comparison will appear here when the fixed-field frames are ready.</p>
         </section>
       ) : electromagnetActive && !displayedData ? (
         <section className="rotor-chase-status-empty" aria-live="polite">
           <p className="learning-kicker">Wound-pole source</p>
           <h2>{electromagnetBusy ? 'Solving reversible-field frames' : 'Wound-pole frames need attention'}</h2>
-          <p>{electromagnetSolveProgress} of {ELECTROMAGNET_INITIAL_SOLVE_COUNT} frames are ready. The permanent-magnet alignment results remain preserved.</p>
+          <p>{electromagnetSolveProgress} of {ELECTROMAGNET_INITIAL_SOLVE_COUNT} frames are ready.</p>
         </section>
       ) : (
         <section className="rotor-chase-results">
           {labPart === 'release' || labPart === 'chase' ? (
             <>
-              <div className="rotor-chase-result-copy">
-                <p className="learning-kicker">
-                  {labPart === 'release' ? 'Part 1 · fixed target' : 'Part 2 · another starting angle'}
-                </p>
-                <h2>
-                  {labPart === 'release'
-                    ? 'The rotor turns only until it aligns.'
-                    : 'Different starts, same fixed destination.'}
-                </h2>
-                <p>
-                  {labPart === 'release'
-                    ? 'Torque peaks near a 90° error and falls to zero at alignment.'
-                    : 'Only the PM rotor moved. The stator field stayed fixed, so the destination did not follow the starting angle.'}
-                </p>
-              </div>
-              <ForceCoupleCard
-                fieldActive
-                fieldDirection={fieldDirectionLabel}
-                southForceDirection={southForceDirectionLabel}
-                torqueAngleDeg={misalignmentDeg}
-                torqueDirection={torqueDirectionLabel}
-              />
               <TorquePlotPanel
                 misalignmentDeg={misalignmentDeg}
                 analyticPeakTorqueNm={analyticPeakTorqueNm}
                 femSamples={femTorqueSamples}
               />
-              {/* The torque angle and both torque values are read once, in the
-                  readout under the plot; this card adds what the plot does not show. */}
               <section className="rotor-chase-readout-card">
                 <header><span>SOURCE FIELD</span><strong>{displayAngle(sourceAngleDeg)}</strong></header>
                 <div><span>Rotor N–S axis</span><b>{displayAngle(rotorAngleDeg)}</b></div>
-                <div><span>Displayed FEM frame</span><b>{checkpointAngleDeg}°</b></div>
-                <div className="rotor-chase-equation">τz = (m × B)z = mB sin(field − rotor)</div>
+                <div><span>Displayed FEA frame</span><b>{checkpointAngleDeg}°</b></div>
+                <div className="rotor-chase-equation">τ = m·B·sin(field − rotor)</div>
               </section>
-              <section className="rotor-chase-concept-card rotor-chase-torque-derivation">
-                <span>WHY THE CURVE IS A SINE</span>
-                <h3>Torque is the slope of magnetic energy.</h3>
-                <div><b>U(δ) = −mB cos δ</b><i>lowest energy at alignment</i></div>
-                <div><b>τ = −∂U/∂θᵣ = mB sin δ</b><i>turning component of m × B</i></div>
-                <p>The cyan curve is the ideal dipole law. Amber FEM points include finite magnet size and fringing.</p>
-              </section>
+              <details className="rotor-chase-details">
+                <summary>Force couple &amp; why the curve is a sine</summary>
+                <div className="rotor-chase-details-body">
+                  <ForceCoupleCard
+                    fieldActive
+                    fieldDirection={fieldDirectionLabel}
+                    southForceDirection={southForceDirectionLabel}
+                    torqueAngleDeg={misalignmentDeg}
+                    torqueDirection={torqueDirectionLabel}
+                  />
+                  <section className="rotor-chase-concept-card rotor-chase-torque-derivation">
+                    <span>DERIVATION</span>
+                    <div><b>U(δ) = −mB cos δ</b><i>lowest energy when m aligns with B</i></div>
+                    <div><b>τ = −∂U/∂θᵣ = mB sin δ</b><i>same couple as Lesson 4’s coil loop</i></div>
+                    <p>Cyan shows the ideal dipole law; amber FEA points include finite magnet size and fringing.</p>
+                  </section>
+                </div>
+              </details>
             </>
           ) : (
             <>
-              <div className="rotor-chase-result-copy">
-                <p className="learning-kicker">
-                  {labPart === 'dc' ? 'Part 3 · current sets polarity' : 'Part 4 · one sinusoidal phase'}
-                </p>
-                <h2>
-                  {labPart === 'dc'
-                    ? 'Reverse DC, reverse the magnetic target.'
-                    : 'The rotor flips back and forth; it does not spin.'}
-                </h2>
-                <p>
-                  {labPart === 'dc'
-                    ? 'The copper does not move. Reversing current swaps the wound-pole N/S faces and flips the fixed target by 180°.'
-                    : 'Each half-cycle selects the opposite direction on the same fixed axis, so the rotor reverses instead of accumulating rotation.'}
-                </p>
-              </div>
               {labPart === 'dc' ? (
                 <>
-                  <ForceCoupleCard
-                    fieldActive={dcTargetAngleDeg !== null}
-                    fieldDirection={fieldDirectionLabel}
-                    southForceDirection={southForceDirectionLabel}
-                    torqueAngleDeg={torqueErrorDeg}
-                    torqueDirection={torqueDirectionLabel}
-                    reverseDc
-                  />
+                  <div className="rotor-chase-dc-comparison">
+                    <article className={dcCurrentA > 0 ? 'is-active' : ''}>
+                      <span>+8 A</span><strong>Field right</strong><p>Left N · Right S</p>
+                    </article>
+                    <article className={Math.abs(dcCurrentA) < 0.01 ? 'is-active' : ''}>
+                      <span>0 A</span><strong>Coil off</strong><p>Rotor only</p>
+                    </article>
+                    <article className={dcCurrentA < 0 ? 'is-active' : ''}>
+                      <span>−8 A</span><strong>Field left</strong><p>Left S · Right N</p>
+                    </article>
+                  </div>
                   <ForceCurrentPlot
                     currentA={dcCurrentA}
                     peakForceN={dcPeakPoleForceN}
@@ -2349,17 +2601,6 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
                     leverArmMm={dcForceLeverArmMm}
                     plottedCurrentsA={plottedForceCurrentsA}
                   />
-                  <div className="rotor-chase-dc-comparison">
-                    <article className={dcCurrentA > 0 ? 'is-active' : ''}>
-                      <span>+8 A</span><strong>Field points right</strong><p>Left pole N · right pole S</p>
-                    </article>
-                    <article className={Math.abs(dcCurrentA) < 0.01 ? 'is-active' : ''}>
-                      <span>0 A</span><strong>Coil field switches off</strong><p>PM rotor field remains</p>
-                    </article>
-                    <article className={dcCurrentA < 0 ? 'is-active' : ''}>
-                      <span>−8 A</span><strong>Field points left</strong><p>Left pole S · right pole N</p>
-                    </article>
-                  </div>
                 </>
               ) : (
                 <OnePhaseWaveform angleDeg={acAngleDeg} currentA={acCurrentA} />
@@ -2369,65 +2610,72 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
                   <span>WOUND-POLE SOURCE</span>
                   <strong>{signedCurrentLabel}</strong>
                 </header>
-                <div><span>Coil MMF · NI</span><b>{(ELECTROMAGNET_TURNS * electromagnetCurrentA).toFixed(0)} A-turn</b></div>
+                <div><span>Coil MMF · NI</span><b>{(activeElectromagnetTurns * electromagnetCurrentA).toFixed(0)} A-turn</b></div>
                 <div><span>Inner pole faces</span><b>{electromagnetPoleFaces}</b></div>
                 <div><span>Field target</span><b>{electromagnetFieldDirection}</b></div>
                 <div><span>PM rotor N–S axis</span><b>{displayAngle(rotorAngleDeg)}</b></div>
-                {labPart === 'dc' ? (
-                  <>
-                    <div><span>Alignment target</span><b>{dcTargetAngleDeg === null ? 'Off at 0 A' : displayAngle(dcTargetAngleDeg)}</b></div>
-                    <div><span>Displayed FEM rotor frame</span><b>{displayAngle(displayedRotorAngleDeg)}</b></div>
-                  </>
-                ) : null}
-                <div>
-                  <span>Displayed field</span>
-                  <b>{fieldSource === 'combined' ? 'Wound poles + PM rotor' : fieldSource === 'stator' ? 'Wound poles only' : 'PM rotor only'}</b>
-                </div>
-                <div><span>Earlier PM source at center |B|</span><b>{sourceCenterFieldT === null ? '—' : `${(sourceCenterFieldT * 1e3).toFixed(2)} mT`}</b></div>
-                <div><span>Wound source at center |B|</span><b>{woundSourceCenterFieldT === null ? '—' : `${(woundSourceCenterFieldT * 1e3).toFixed(2)} mT`}</b></div>
-                <div>
-                  <span>Wound source vs earlier PM source</span>
-                  <b>{woundSourceMatchPercent === null ? '—' : `${woundSourceMatchPercent >= 0 ? '+' : ''}${woundSourceMatchPercent.toFixed(1)}%`}</b>
-                </div>
-                <div><span>Displayed selection at center |B|</span><b>{(electromagnetCenterFieldT * 1e3).toFixed(2)} mT</b></div>
-                <div className="rotor-chase-equation">magnetomotive force = N I</div>
-                <p className="rotor-chase-source-match-note">
-                  This equivalent {ELECTROMAGNET_TURNS.toLocaleString()}-turn teaching winding matches the earlier fixed-PM source near the center. Its large NI reflects the air-path tax, not a copper-loss or temperature design.
-                </p>
+                <div><span>Center |B|</span><b>{(electromagnetCenterFieldT * 1e3).toFixed(2)} mT</b></div>
               </section>
-              {/* What the colours and the current marks on the canvas mean. */}
-              <section className="lesson-lab-card rotor-chase-key-card" aria-label="Electromagnet cross-section key">
-                <h3>Electromagnet cross-section</h3>
-                <div className="rotor-chase-material-key">
-                  <span><i className="is-copper" />Copper winding</span>
-                  <span><i className="is-iron" />Electrical steel core</span>
+              <details className="rotor-chase-details">
+                <summary>{labPart === 'dc' ? 'Force couple & coil cross-section' : 'Coil cross-section & why 1 phase oscillates'}</summary>
+                <div className="rotor-chase-details-body">
+                  {labPart === 'dc' ? (
+                    <ForceCoupleCard
+                      fieldActive={dcTargetAngleDeg !== null}
+                      fieldDirection={fieldDirectionLabel}
+                      southForceDirection={southForceDirectionLabel}
+                      torqueAngleDeg={torqueErrorDeg}
+                      torqueDirection={torqueDirectionLabel}
+                      reverseDc
+                    />
+                  ) : null}
+                  <section className="lesson-lab-card rotor-chase-key-card" aria-label="Electromagnet cross-section key">
+                    <h3>Electromagnet cross-section</h3>
+                    <div className="rotor-chase-material-key">
+                      <span><i className="is-copper" />Distributed turns ({activeElectromagnetTurns.toLocaleString()})</span>
+                      <span><i className="is-iron" />M350-50A core</span>
+                    </div>
+                    <div className="rotor-chase-current-key">
+                      <span><i>{electromagnetTopCue}</i>Top: {electromagnetTopDirection}</span>
+                      <span><i>{electromagnetBottomCue}</i>Bottom: {electromagnetBottomDirection}</span>
+                    </div>
+                  </section>
+                  <section className="rotor-chase-readout-card">
+                    <div><span>Earlier PM source |B|</span><b>{sourceCenterFieldT === null ? '—' : `${(sourceCenterFieldT * 1e3).toFixed(2)} mT`}</b></div>
+                    <div><span>Wound source |B|</span><b>{woundSourceCenterFieldT === null ? '—' : `${(woundSourceCenterFieldT * 1e3).toFixed(2)} mT`}</b></div>
+                    <div><span>Match vs PM source</span><b>{woundSourceMatchPercent === null ? '—' : `${woundSourceMatchPercent >= 0 ? '+' : ''}${woundSourceMatchPercent.toFixed(1)}%`}</b></div>
+                    {labPart === 'dc' ? (
+                      <>
+                        <div><span>Alignment target</span><b>{dcTargetAngleDeg === null ? 'Off at 0 A' : displayAngle(dcTargetAngleDeg)}</b></div>
+                        <div><span>Displayed FEA frame</span><b>{displayAngle(displayedRotorAngleDeg)}</b></div>
+                      </>
+                    ) : null}
+                  </section>
+                  <section className="rotor-chase-concept-card">
+                    <span>{labPart === 'dc' ? 'SOLENOID ≡ BAR MAGNET' : 'WHY ONE PHASE IS NOT ENOUGH'}</span>
+                    <p>
+                      {labPart === 'dc'
+                        ? 'Top (⊙) and bottom (⊗) turns around each M350-50A core mirror a bar magnet’s bound edge current. Reversing current flips N and S.'
+                        : 'One AC phase flips between opposite directions on one axis. The next lesson adds a second perpendicular phase so the field rotates.'}
+                    </p>
+                  </section>
                 </div>
-                <div className="rotor-chase-current-key">
-                  <span><i>{electromagnetTopCue}</i>Top: {electromagnetTopDirection}</span>
-                  <span><i>{electromagnetBottomCue}</i>Bottom: {electromagnetBottomDirection}</span>
-                </div>
-              </section>
-              <section className="rotor-chase-concept-card">
-                <span>{labPart === 'dc' ? 'PERMANENT MAGNET → ELECTROMAGNET' : 'WHY ONE PHASE IS NOT ENOUGH'}</span>
-                <h3>
-                  {labPart === 'dc'
-                    ? 'The field can now be commanded electrically.'
-                    : 'One winding alternates; it does not create a rotating field.'}
-                </h3>
-                <p>
-                  {labPart === 'dc'
-                    ? 'The electrical steel cores (grade M350-50A) guide the coil field around the N42 rotor. Reversing current swaps both current directions and the inner pole faces.'
-                    : 'Positive and negative current select opposite directions on the same axis. Lesson 7 adds a second spatially shifted phase so the resultant direction can advance.'}
-                </p>
-              </section>
+              </details>
             </>
           )}
         </section>
       )}
 
-      <LessonTerms terms={LESSON_SIX_TERMS} />
+      <details className="rotor-chase-details">
+        <summary>Reference · Terms ({LESSON_SIX_TERMS.length})</summary>
+        <div className="rotor-chase-details-body">
+          <LessonTerms terms={LESSON_SIX_TERMS} />
+        </div>
+      </details>
     </LessonLabPanel>
   );
+
+  const onRestart = React.useContext(LessonRestartContext);
 
   if (quizOpen) {
     return (
@@ -2439,27 +2687,41 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
           </LessonLabViewport>
         </LessonLabStage>
         <LessonLabPanel
+          goal={goalCard}
           side="do"
           kicker="Experiment · Check"
-          title="Why does a motor need a moving magnetic target?"
+          title="Knowledge check"
           label="Knowledge check"
           footer={(
-            <LessonNextStep hint={quizPassed
-              ? 'Lesson complete. The missing ingredient is a field that keeps advancing.'
-              : 'Explain why one fixed axis cannot sustain rotation.'}
-            >
+            <LessonNextStep restart={false}>
               {quizPassed || lessonComplete ? (
-                <a className="learning-primary-button" href="/tutorials/lesson-7">Next lesson</a>
-              ) : null}
+                <a className="learning-primary-button" href="/tutorials/rotating-field">Next: Make the Field Rotate →</a>
+              ) : (
+                <button type="button" className="learning-primary-button" disabled>Complete check →</button>
+              )}
               <div className="lesson-lab-next-row">
-                <LessonLink onClick={() => { setQuizOpen(false); setLabPart('ac'); }}>← Review experiment</LessonLink>
+                <LessonLink variant="back" onClick={() => selectProgressStep('ac')}>← One-phase AC</LessonLink>
                 <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+                {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
               </div>
             </LessonNextStep>
           )}
         >
-          {goalCard}
-          <p className="lesson-lab-note">Separate the solver-backed magnetic checkpoints from the teaching motion model and identify where the energy comes from.</p>
+          <LessonAccordion
+            resetKey="check"
+            recommendedId="check"
+            items={[
+              {
+                id: 'check',
+                label: 'Why a moving target is needed',
+                status: quizPassed || lessonComplete ? 'done' : 'active',
+                summary: quizPassed || lessonComplete ? 'Passed ✓' : `${QUIZ.length} questions`,
+                content: (
+                  <p className="lesson-lab-note">Use the fixed-field, reversed-DC, and one-phase results to answer all {QUIZ.length} questions on the stage.</p>
+                ),
+              },
+            ]}
+          />
         </LessonLabPanel>
       </LessonLab>
     );
@@ -2470,51 +2732,93 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
       <LessonLab className="rotor-chase-lab">
         {inspectPanel}
         <LessonLabStage>
-          <LessonLabViewport label="Permanent magnets · no coils yet" className="is-centered">
-            <div className="rotor-chase-predict-picture"><PredictionDiagram /></div>
+          <LessonLabViewport
+            label={predictBridgeMode === 'compare' ? 'Coil loop ≡ magnet rotor' : 'Inside a permanent magnet'}
+            className="is-centered"
+          >
+            <div className="rotor-chase-bridge-stage">
+              <div className="rotor-chase-bridge-switch">
+                <LessonSegmented
+                  label="Recap diagram view"
+                  value={predictBridgeMode}
+                  onChange={setPredictBridgeMode}
+                  options={[
+                    { id: 'compare', label: 'Coil ≡ Magnet', title: 'Compare Lesson 4’s rectangular current coil side by side with Lesson 5’s permanent-magnet rotor' },
+                    { id: 'inside', label: 'Inside a magnet', title: 'See how aligned atomic loops cancel inside a magnet and leave net edge currents' },
+                  ]}
+                />
+              </div>
+              <LoopToMagnetBridge mode={predictBridgeMode} />
+            </div>
           </LessonLabViewport>
         </LessonLabStage>
         <LessonLabPanel
+          goal={goalCard}
           side="do"
           kicker="Experiment · Predict"
-          title="What does a fixed field actually do?"
-          summary="A permanent-magnet rotor begins 90° away. Decide what happens after release."
+          title="Fixed-field prediction"
           label="Fixed-field rotor prediction"
           footer={(
-            <LessonNextStep
-              tone={prediction ? (predictionCorrect ? 'good' : 'warn') : undefined}
-              hint={prediction
-                ? predictionCorrect
-                  ? 'Exactly. A fixed field creates one stable destination, not continuous rotation.'
-                  : 'Watch the torque angle: what remains after the two magnetic axes line up?'
-                : 'Make a prediction. The solver will reveal the torque path next.'}
-            >
+            <LessonNextStep restart={false}>
               <button
                 type="button"
                 className="learning-primary-button"
                 disabled={!predictionCorrect}
                 onClick={() => setStage('solve')}
               >
-                Reveal the fixed field →
+                {predictionCorrect ? 'Reveal the fixed field →' : 'Pick correct prediction ↑'}
               </button>
               <div className="lesson-lab-next-row">
                 <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
-                <LessonLink onClick={onBackHome}>Design start</LessonLink>
+                {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
               </div>
             </LessonNextStep>
           )}
         >
-          {goalCard}
-          <p className="rotor-chase-predict-prompt">Once the rotor reaches the field direction, what happens next?</p>
-          <LessonChoices
-            label="Fixed field rotor prediction"
-            value={prediction}
-            onChange={setPrediction}
-            correctId="align-once"
-            options={[
-              { id: 'align-once', label: 'It aligns once', detail: 'Torque disappears when the axes line up.' },
-              { id: 'spin-forever', label: 'It spins forever', detail: 'A fixed field would somehow sustain rotation.' },
-              { id: 'unaffected', label: 'It is unaffected', detail: 'Permanent magnets would apply no alignment torque.' },
+          <LessonAccordion
+            resetKey="design"
+            recommendedId={predictionCorrect ? 'verdict' : 'predict'}
+            items={[
+              {
+                id: 'predict',
+                label: 'Predict: fixed-field alignment',
+                status: predictionCorrect ? 'done' : 'active',
+                summary: predictionCorrect ? 'Aligns once & stops ✓' : undefined,
+                content: (
+                  <>
+                    <LessonQuestion kicker="Predict">Once the magnet aligns with B (δ = 0°), what happens next?</LessonQuestion>
+                    <LessonChoices
+                      label="Fixed field rotor prediction"
+                      value={prediction}
+                      onChange={setPrediction}
+                      correctId={prediction !== null ? 'align-once' : undefined}
+                      options={[
+                        { id: 'spin-forever', label: 'It spins forever', detail: 'Keeps rotating 360° in the fixed field.' },
+                        { id: 'align-once', label: 'It aligns once and stops', detail: 'Settles along B where δ = 0°.' },
+                        { id: 'unaffected', label: 'It stays put', detail: 'Pole forces cancel without turning it.' },
+                      ]}
+                    />
+                    {prediction && !predictionCorrect ? (
+                      <div className="mx-verdict is-warn" role="status">
+                        <strong>Check τ = m·B·sin δ at δ = 0°</strong>
+                        <span>Once aligned, torque drops to zero. Pick the stable outcome above.</span>
+                      </div>
+                    ) : null}
+                  </>
+                ),
+              },
+              {
+                id: 'verdict',
+                label: 'Why a fixed field stalls',
+                status: predictionCorrect ? 'done' : 'locked',
+                summary: predictionCorrect ? 'One stable target at δ = 0°' : undefined,
+                content: (
+                  <div className="mx-verdict is-good" role="status">
+                    <strong>Right ✓: aligns once and stops</strong>
+                    <span>A fixed field gives one stable target, not continuous spin.</span>
+                  </div>
+                ),
+              },
             ]}
           />
         </LessonLabPanel>
@@ -2525,169 +2829,289 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
   // The left card holds controls only; what they produce is read on the right.
   const experimentControls = electromagnetActive ? (
     labPart === 'dc' && !hasElectromagnetField ? (
-      <p className="lesson-lab-note" role="status" aria-live="polite">
-        {electromagnetBusy
-          ? 'Controls will unlock as soon as the positive, zero, and negative-current FEM frames are ready.'
-          : 'Retry the solve to restore the reversible-electromagnet controls.'}
-      </p>
+      <LessonAccordion
+        resetKey="dc-loading"
+        recommendedId="dc-loading"
+        items={[
+          {
+            id: 'dc-loading',
+            label: 'Winding current & polarity',
+            status: 'active',
+            summary: electromagnetBusy ? 'Solving…' : 'Retry solve',
+            content: (
+              <p className="lesson-lab-note" role="status" aria-live="polite">
+                {electromagnetBusy
+                  ? 'Controls unlock as soon as positive, zero, and negative FEA frames finish.'
+                  : 'Retry the solve below to restore the reversible-electromagnet controls.'}
+              </p>
+            ),
+          },
+        ]}
+      />
     ) : labPart === 'dc' ? (
-      <section className="rotor-chase-control-card" aria-label="Winding current and rotor controls">
-        <label htmlFor="rotor-chase-dc-current">
-          <span>Winding current</span>
-          <strong>{dcCurrentA >= 0 ? '+' : '−'}{Math.abs(dcCurrentA).toFixed(1)} A</strong>
-        </label>
-        <div ref={dcCurrentChoiceRef}>
-          <LessonSegmented
-            stretch
-            label="Winding current presets"
-            value={[8, 0, -8].find((presetA) => Math.abs(dcCurrentA - presetA) < 0.01)?.toString() ?? null}
-            onChange={(value) => setDcTarget(Number(value))}
-            options={[
-              { id: String(ELECTROMAGNET_PEAK_CURRENT_A), label: '+8 A' },
-              { id: '0', label: '0 A' },
-              { id: String(-ELECTROMAGNET_PEAK_CURRENT_A), label: '-8 A' },
-            ]}
-          />
-        </div>
-        <input
-          id="rotor-chase-dc-current"
-          type="range"
-          min={-ELECTROMAGNET_PEAK_CURRENT_A}
-          max={ELECTROMAGNET_PEAK_CURRENT_A}
-          step={0.5}
-          value={dcCurrentA}
-          aria-label="Current for pole force sweep"
-          onChange={(event) => setDcTarget(Number(event.target.value))}
-        />
-        <div className="rotor-chase-control-scale" aria-hidden="true">
-          <span>−8 A</span>
-          <span>0</span>
-          <span>+8 A</span>
-        </div>
-        <button
-          type="button"
-          className="rotor-chase-control-button"
-          disabled={dcPeakPoleForceN === null || forceCurrentAlreadyPlotted}
-          title="Set winding current, then add the calculated left/right force pair to the plot."
-          onClick={plotCurrentForcePair}
-        >
-          {forceCurrentAlreadyPlotted
-            ? `Current plotted · ${plottedForceCurrentsA.length} point${plottedForceCurrentsA.length === 1 ? '' : 's'}`
-            : 'Plot left + right force'}
-        </button>
-        <div className="rotor-chase-control-row">
-          <button type="button" className="rotor-chase-control-button" onClick={resetRelease}>Reset rotor 90°</button>
-          {/* Until both polarities are seen, releasing is the primary button below. */}
-          {dcComplete ? (
-            <button
-              type="button"
-              className="rotor-chase-control-button"
-              disabled={releasing || dcTargetAngleDeg === null || dcRotorAtTarget}
-              onClick={releaseRotor}
-            >
-              {releasing ? 'Aligning...' : 'Release rotor'}
-            </button>
-          ) : null}
-        </div>
-        <p className="lesson-lab-note">Changing current resets the PM rotor to 90 deg. Release it to see the solved rotor-angle frames converge on the polarity-dependent target.</p>
-      </section>
+      <LessonAccordion
+        resetKey="dc"
+        recommendedId={dcComplete ? 'result' : 'dc'}
+        items={[
+          {
+            id: 'dc',
+            label: 'Reverse DC current & release',
+            status: dcComplete ? 'done' : 'active',
+            summary: `${dcCurrentA >= 0 ? '+' : '−'}${Math.abs(dcCurrentA).toFixed(1)} A · ${plottedForceCurrentsA.length} plotted`,
+            content: (
+              <section className="rotor-chase-control-card" aria-label="Winding current and rotor controls">
+                <label htmlFor="rotor-chase-dc-current">
+                  <span>Winding current</span>
+                  <strong>{dcCurrentA >= 0 ? '+' : '−'}{Math.abs(dcCurrentA).toFixed(1)} A</strong>
+                </label>
+                <div ref={dcCurrentChoiceRef}>
+                  <LessonSegmented
+                    stretch
+                    label="Winding current presets"
+                    value={[8, 0, -8].find((presetA) => Math.abs(dcCurrentA - presetA) < 0.01)?.toString() ?? null}
+                    onChange={(value) => setDcTarget(Number(value))}
+                    options={[
+                      { id: String(ELECTROMAGNET_PEAK_CURRENT_A), label: '+8 A' },
+                      { id: '0', label: '0 A' },
+                      { id: String(-ELECTROMAGNET_PEAK_CURRENT_A), label: '-8 A' },
+                    ]}
+                  />
+                </div>
+                <input
+                  id="rotor-chase-dc-current"
+                  type="range"
+                  min={-ELECTROMAGNET_PEAK_CURRENT_A}
+                  max={ELECTROMAGNET_PEAK_CURRENT_A}
+                  step={0.5}
+                  value={dcCurrentA}
+                  aria-label="Current for pole force sweep"
+                  onChange={(event) => setDcTarget(Number(event.target.value))}
+                />
+                <div className="rotor-chase-control-scale" aria-hidden="true">
+                  <span>−8 A</span>
+                  <span>0</span>
+                  <span>+8 A</span>
+                </div>
+                <button
+                  type="button"
+                  className="rotor-chase-control-button"
+                  disabled={dcPeakPoleForceN === null || forceCurrentAlreadyPlotted}
+                  title="Set winding current, then add the calculated left/right force pair to the plot."
+                  onClick={plotCurrentForcePair}
+                >
+                  {forceCurrentAlreadyPlotted
+                    ? `Current plotted · ${plottedForceCurrentsA.length} point${plottedForceCurrentsA.length === 1 ? '' : 's'}`
+                    : 'Plot left + right force'}
+                </button>
+                <div className="rotor-chase-control-row">
+                  <button type="button" className="rotor-chase-control-button" onClick={resetRelease}>Reset rotor 90°</button>
+                  {dcComplete ? (
+                    <button
+                      type="button"
+                      className="rotor-chase-control-button"
+                      disabled={releasing || dcTargetAngleDeg === null || dcRotorAtTarget}
+                      onClick={releaseRotor}
+                    >
+                      {releasing ? 'Aligning...' : 'Release rotor'}
+                    </button>
+                  ) : null}
+                </div>
+              </section>
+            ),
+          },
+          {
+            id: 'result',
+            label: 'Reversed DC flips target 180°',
+            status: dcComplete ? 'done' : 'locked',
+            summary: dcComplete ? '−I flips poles · still stops after 180°' : undefined,
+            content: (
+              <div className="mx-verdict is-good" role="status">
+                <strong>Reversed DC reversed the target ✓</strong>
+                <span>Next, try 1-phase AC to see if oscillating polarity spins the rotor continuously.</span>
+              </div>
+            ),
+          },
+        ]}
+      />
     ) : (
-      <section className="rotor-chase-control-card" aria-label="One-phase AC controls">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={allowAcRotorMotion}
-          className={`rotor-chase-motion-toggle${allowAcRotorMotion ? ' is-active' : ''}`}
-          disabled={acRotorMotionBusy}
-          onClick={() => void toggleAcRotorMotion()}
-        >
-          <i aria-hidden="true"><b /></i>
-          <span>
-            <strong>
-              {acRotorMotionBusy
-                ? 'Preparing solved rotor angles...'
-                : 'Allow rotor motion'}
-            </strong>
-            <small>
-              {allowAcRotorMotion
-                ? 'On · PM rotor is free to follow the active pole'
-                : 'Off · PM rotor stays fixed at 90°'}
-            </small>
-          </span>
-        </button>
-        <label htmlFor="rotor-chase-ac-angle">
-          <span>Electrical angle θ</span>
-          <strong>{acAngleDeg.toFixed(2)} deg</strong>
-        </label>
-        <input
-          id="rotor-chase-ac-angle"
-          type="range"
-          min="0"
-          max="360"
-          step={AC_STEP_DEG}
-          value={acAngleDeg}
-          onChange={(event) => {
-            setPlayingAc(false);
-            setAcAngleDeg(Number(event.currentTarget.value));
-          }}
-          aria-label="Single-phase AC electrical angle"
-        />
-        <div className="rotor-chase-control-row">
-          <button type="button" className="rotor-chase-control-button" onClick={() => stepAc(-1)}>-11.25 deg</button>
-          {/* Before the first full cycle, playing is the primary button below. */}
-          {playedAc ? (
-            <button type="button" className="rotor-chase-control-button" onClick={playAcCycle}>
-              {playingAc ? 'Playing...' : 'Play one cycle'}
-            </button>
-          ) : null}
-          <button type="button" className="rotor-chase-control-button" onClick={() => stepAc(1)}>+11.25 deg</button>
-        </div>
-        <p className="lesson-lab-note">
-          {allowAcRotorMotion
-            ? 'Motion follows the nearest solved 15° FEM checkpoint. This is a 180° flip: the rotor reverses direction each half-cycle instead of continuing to spin.'
-            : 'Step through one electrical cycle. The same fixed axis points right for positive current and left for negative current.'}
-        </p>
-      </section>
+      <LessonAccordion
+        resetKey="ac"
+        recommendedId={playedAc ? 'result' : 'ac'}
+        items={[
+          {
+            id: 'ac',
+            label: 'One-phase AC & rotor motion',
+            status: playedAc ? 'done' : 'active',
+            summary: `${acAngleDeg.toFixed(0)}° · ${allowAcRotorMotion ? 'Free' : 'Fixed'}`,
+            content: (
+              <section className="rotor-chase-control-card" aria-label="One-phase AC controls">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={allowAcRotorMotion}
+                  className={`rotor-chase-motion-toggle${allowAcRotorMotion ? ' is-active' : ''}`}
+                  disabled={acRotorMotionBusy}
+                  onClick={() => void toggleAcRotorMotion()}
+                >
+                  <i aria-hidden="true"><b /></i>
+                  <span>
+                    <strong>{acRotorMotionBusy ? 'Preparing angles…' : 'Allow rotor motion'}</strong>
+                    <small>{allowAcRotorMotion ? 'On · rotor follows active pole' : 'Off · rotor fixed at 90°'}</small>
+                  </span>
+                </button>
+                <label htmlFor="rotor-chase-ac-angle">
+                  <span>Electrical angle θ</span>
+                  <strong>{acAngleDeg.toFixed(2)} deg</strong>
+                </label>
+                <input
+                  id="rotor-chase-ac-angle"
+                  type="range"
+                  min="0"
+                  max="360"
+                  step={AC_STEP_DEG}
+                  value={acAngleDeg}
+                  onChange={(event) => {
+                    setPlayingAc(false);
+                    setAcAngleDeg(Number(event.currentTarget.value));
+                  }}
+                  aria-label="Single-phase AC electrical angle"
+                />
+                <div className="rotor-chase-control-row">
+                  <button type="button" className="rotor-chase-control-button" onClick={() => stepAc(-1)}>-11.25°</button>
+                  {playedAc ? (
+                    <button type="button" className="rotor-chase-control-button" onClick={playAcCycle}>
+                      {playingAc ? 'Playing…' : 'Play cycle'}
+                    </button>
+                  ) : null}
+                  <button type="button" className="rotor-chase-control-button" onClick={() => stepAc(1)}>+11.25°</button>
+                </div>
+              </section>
+            ),
+          },
+          {
+            id: 'result',
+            label: 'Why 1-phase AC only pulses',
+            status: playedAc ? 'done' : 'locked',
+            summary: playedAc ? 'Flips 180° along one axis · never rotates' : undefined,
+            content: (
+              <div className="mx-verdict is-good" role="status">
+                <strong>One AC phase only flips 180° ✓</strong>
+                <span>The target oscillates along one axis, never advancing around the stator. Lesson 6 adds a 2nd phase!</span>
+              </div>
+            ),
+          },
+        ]}
+      />
     )
   ) : !hasSolvedField ? (
-    <p className="lesson-lab-note">Magneto2D solves seven combined rotor-angle checkpoints plus one stator-only reference for the analytic torque estimate.</p>
+    <LessonAccordion
+      resetKey="solve-fixed"
+      recommendedId="solve-fixed"
+      items={[
+        {
+          id: 'solve-fixed',
+          label: 'Solve fixed-field checkpoints',
+          status: 'active',
+          summary: busy ? 'Solving…' : '7 angles',
+          content: (
+            <p className="lesson-lab-note">FEA solves seven combined rotor-angle checkpoints plus one stator-only reference for the torque curve.</p>
+          ),
+        },
+      ]}
+    />
   ) : labPart === 'release' ? (
-    <section className="rotor-chase-control-card" aria-label="Rotor release controls">
-      <div className="rotor-chase-control-row">
-        <button type="button" className="rotor-chase-control-button" onClick={resetRelease}>Reset 90 deg</button>
-        {/* Before the first alignment, releasing is the primary button below. */}
-        {alignedOnce ? (
-          <button type="button" className="rotor-chase-control-button" disabled={releasing} onClick={releaseRotor}>
-            {releasing ? 'Aligning...' : 'Release rotor'}
-          </button>
-        ) : null}
-      </div>
-      <p className="lesson-lab-note">Reset to a 90 deg error, release the rotor, and watch its torque indicator disappear at alignment.</p>
-    </section>
+    <LessonAccordion
+      resetKey="release"
+      recommendedId={alignedOnce ? 'result' : 'release'}
+      items={[
+        {
+          id: 'release',
+          label: 'Release rotor from 90°',
+          status: alignedOnce ? 'done' : 'active',
+          summary: `δ = ${signedRelativeRotorAngleDeg.toFixed(0)}°`,
+          content: (
+            <section className="rotor-chase-control-card" aria-label="Rotor release controls">
+              <div className="rotor-chase-control-row">
+                <button type="button" className="rotor-chase-control-button" onClick={resetRelease}>Reset rotor 90°</button>
+                {alignedOnce ? (
+                  <button type="button" className="rotor-chase-control-button" disabled={releasing} onClick={releaseRotor}>
+                    {releasing ? 'Aligning…' : 'Release rotor'}
+                  </button>
+                ) : null}
+              </div>
+              <p className="lesson-lab-note">{labInsight}</p>
+            </section>
+          ),
+        },
+        {
+          id: 'result',
+          label: 'Aligned at δ = 0° (torque = 0)',
+          status: alignedOnce ? 'done' : 'locked',
+          summary: alignedOnce ? 'Stopped at field direction' : undefined,
+          content: (
+            <div className="mx-verdict is-good" role="status">
+              <strong>Aligned once: torque fell to zero ✓</strong>
+              <span>Try a new start angle next to verify it always settles at the same target.</span>
+            </div>
+          ),
+        },
+      ]}
+    />
   ) : (
-    <section className="rotor-chase-control-card" aria-label="Rotor start angle controls">
-      <label htmlFor="rotor-chase-start-angle">
-        <span>Rotor start angle</span>
-        <strong>{signedRelativeRotorAngleDeg.toFixed(0)} deg</strong>
-      </label>
-      <input
-        id="rotor-chase-start-angle"
-        type="range"
-        min="-90"
-        max="90"
-        step={MANUAL_STEP_DEG}
-        value={signedRelativeRotorAngleDeg}
-        onChange={(event) => {
-          setRotorOffset(Number(event.currentTarget.value));
-        }}
-        aria-label="Central permanent-magnet rotor angle"
-      />
-      <div className="rotor-chase-control-row">
-        <button type="button" className="rotor-chase-control-button" onClick={() => stepRotor(-1)}>-15 deg</button>
-        <button type="button" className="rotor-chase-control-button" onClick={() => stepRotor(1)}>+15 deg</button>
-      </div>
-      <p className="lesson-lab-note">The stator magnets and source field remain fixed at 0 deg. Set another rotor angle, then release it.</p>
-    </section>
+    <LessonAccordion
+      resetKey="chase"
+      recommendedId={secondAlignmentComplete ? 'result' : 'chase'}
+      items={[
+        {
+          id: 'chase',
+          label: 'Pick new start angle & release',
+          status: secondAlignmentComplete ? 'done' : 'active',
+          summary: `${signedRelativeRotorAngleDeg.toFixed(0)}°`,
+          content: (
+            <section className="rotor-chase-control-card" aria-label="Rotor start angle controls">
+              <label htmlFor="rotor-chase-start-angle">
+                <span>Rotor start angle</span>
+                <strong>{signedRelativeRotorAngleDeg.toFixed(0)} deg</strong>
+              </label>
+              <input
+                id="rotor-chase-start-angle"
+                type="range"
+                min="-90"
+                max="90"
+                step={MANUAL_STEP_DEG}
+                value={signedRelativeRotorAngleDeg}
+                onChange={(event) => {
+                  setRotorOffset(Number(event.currentTarget.value));
+                }}
+                aria-label="Central permanent-magnet rotor angle"
+              />
+              <div className="rotor-chase-control-row">
+                <button type="button" className="rotor-chase-control-button" onClick={() => stepRotor(-1)}>-15°</button>
+                <button type="button" className="rotor-chase-control-button" onClick={() => stepRotor(1)}>+15°</button>
+                {secondAlignmentComplete ? (
+                  <button type="button" className="rotor-chase-control-button" disabled={releasing} onClick={releaseRotor}>
+                    {releasing ? 'Aligning…' : 'Release rotor'}
+                  </button>
+                ) : null}
+              </div>
+              <p className="lesson-lab-note">{labInsight}</p>
+            </section>
+          ),
+        },
+        {
+          id: 'result',
+          label: 'Fixed field owns the target',
+          status: secondAlignmentComplete ? 'done' : 'locked',
+          summary: secondAlignmentComplete ? 'Different start → exact same stop' : undefined,
+          content: (
+            <div className="mx-verdict is-good" role="status">
+              <strong>Different start, exact same target ✓</strong>
+              <span>A fixed field always owns the destination. Reverse DC current next to move the target.</span>
+            </div>
+          ),
+        },
+      ]}
+    />
   );
 
   return (
@@ -2701,13 +3125,14 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
             : renderUnsolvedCanvas()}
       </LessonLabStage>
       <LessonLabPanel
+        goal={goalCard}
         side="do"
         kicker={`Experiment · ${currentStepLabel}`}
         title="Rotor field lab"
         label="Lesson lab controls"
         scrollTopKey={activeProgressStepId}
         footer={(
-          <LessonNextStep hint={labInsight}>
+          <LessonNextStep restart={false}>
             <button
               type="button"
               className="learning-primary-button"
@@ -2716,10 +3141,22 @@ export const LearningLessonSixRotorChase: React.FC<LearningLessonSixRotorChasePr
             >
               {dockPrimaryLabel}
             </button>
+            <div className="lesson-lab-next-row">
+              {(() => {
+                const stepIdx = lessonProgressSteps.findIndex((item) => item.id === activeProgressStepId);
+                const prevStep = stepIdx > 0 ? lessonProgressSteps[stepIdx - 1] : null;
+                return prevStep ? (
+                  <LessonLink variant="back" onClick={() => selectProgressStep(prevStep.id)}>
+                    ← {prevStep.label}
+                  </LessonLink>
+                ) : null;
+              })()}
+              <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+              {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+            </div>
           </LessonNextStep>
         )}
       >
-        {goalCard}
         {experimentControls}
         {error ? <p className="lesson-lab-error">{error}</p> : null}
       </LessonLabPanel>

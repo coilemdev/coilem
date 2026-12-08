@@ -108,7 +108,7 @@ MPL-2.0 source is available from the orjson project. It is installed on Python
 | Crate | Locked version | License expression |
 | --- | ---: | --- |
 | serde | 1.0.228 | MIT OR Apache-2.0 |
-| serde_json | 1.0.149 | MIT OR Apache-2.0 |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 |
 | rayon | 1.12.0 | MIT OR Apache-2.0 |
 | faer | 0.24.0 | MIT, with incorporated algorithm notices below |
 

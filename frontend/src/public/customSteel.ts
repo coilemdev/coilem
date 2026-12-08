@@ -7,6 +7,54 @@ export interface CustomSteel {
   lamination_thickness_mm: number | null;
   bh_curve: Array<[number, number]>;
   curve_sha256: string;
+  /** A measured core-loss table and the coefficients fitted to it (public issue 309). */
+  core_loss?: CoreLossTable;
+}
+
+export interface CoreLossTable {
+  points: Array<[number, number, number]>;
+  table_sha256: string;
+  density_kg_m3: number;
+  resistivity_ohm_m: number | null;
+  kh: number;
+  alpha: number;
+  kc: number;
+  fit_method: 'three_term' | 'single_frequency';
+  fit_mean_error: number;
+  fit_max_error: number;
+}
+
+/** Fit-quality thresholds above which iron loss using the steel carries a warning (backend/steel_loss_table.py). */
+export const LOSS_FIT_WARN_MEAN = 0.10;
+export const LOSS_FIT_WARN_MAX = 0.25;
+
+export function coreLossFitIsLoose(table: CoreLossTable): boolean {
+  return table.fit_mean_error > LOSS_FIT_WARN_MEAN || table.fit_max_error > LOSS_FIT_WARN_MAX;
+}
+
+/** Specific loss in W/kg from the fitted model, f in Hz and peak B in tesla. */
+export function fittedLossWPerKg(table: CoreLossTable, frequencyHz: number, fluxDensityT: number): number {
+  return table.kh * frequencyHz * fluxDensityT ** table.alpha + table.kc * frequencyHz ** 2 * fluxDensityT ** 2;
+}
+
+function parseCoreLoss(value: unknown): CoreLossTable {
+  const table = value as CoreLossTable | null;
+  const finite = (number: unknown) => typeof number === 'number' && Number.isFinite(number);
+  // The backend checks the table, its checksum and its fit in full; this keeps the shape and drops nothing.
+  if (!table || typeof table !== 'object' || !Array.isArray(table.points) || table.points.length < 6 || table.points.length > 2048
+    || table.points.some((point) => !Array.isArray(point) || point.length !== 3 || point.some((v) => !finite(v)))
+    || typeof table.table_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(table.table_sha256)
+    || ![table.density_kg_m3, table.kh, table.alpha, table.kc, table.fit_mean_error, table.fit_max_error].every(finite)
+    || !(table.resistivity_ohm_m === null || finite(table.resistivity_ohm_m))
+    || (table.fit_method !== 'three_term' && table.fit_method !== 'single_frequency')) {
+    throw new Error('Invalid custom steel loss table. Reimport the steel with its loss table.');
+  }
+  return {
+    points: table.points.map(([f, b, p]) => [f, b, p]), table_sha256: table.table_sha256,
+    density_kg_m3: table.density_kg_m3, resistivity_ohm_m: table.resistivity_ohm_m,
+    kh: table.kh, alpha: table.alpha, kc: table.kc, fit_method: table.fit_method,
+    fit_mean_error: table.fit_mean_error, fit_max_error: table.fit_max_error,
+  };
 }
 
 export type SteelTarget = 'stator' | 'rotor' | 'both';
@@ -47,6 +95,8 @@ export function parseCustomSteels(value: unknown): Record<string, CustomSteel> {
     materials[id] = {
       id, name: item.name, source: item.source, lamination_thickness_mm: item.lamination_thickness_mm,
       curve_sha256: item.curve_sha256, bh_curve: item.bh_curve.map(([b, h]) => [b, h]),
+      // A steel without a table keeps exactly the shape older versions saved.
+      ...(item.core_loss === undefined || item.core_loss === null ? {} : { core_loss: parseCoreLoss(item.core_loss) }),
     };
   }
   return materials;
@@ -68,12 +118,14 @@ export function customSteelModel(material: CustomSteel): PublicMaterialModel {
       ...(material.lamination_thickness_mm === null ? {} : { lamination_thickness_mm: material.lamination_thickness_mm }),
     },
     capabilities: { material_curve: true, saturation_visualization: true, hysteresis_loop: false,
-      demagnetization_assessment: false, temperature_dependence: false, core_loss: false },
+      demagnetization_assessment: false, temperature_dependence: false, core_loss: material.core_loss !== undefined },
     curve: { x_quantity: 'field_strength', x_unit: 'A/m', x_scale: 'log1p', y_quantity: 'flux_density', y_unit: 'T',
       points: material.bh_curve.map(([b, h]) => [h, b]) },
     limitations: [`Source: ${material.source}`, 'User-supplied data; not a bundled validation reference.',
       `Data ends at ${last[0]} T. Higher fields use linear extrapolation of the final segment.`,
-      'Core-loss, hysteresis and temperature data are not included.'],
+      material.core_loss
+        ? `Core loss fitted to an imported table up to ${Math.max(...material.core_loss.points.map(([f]) => f))} Hz and ${Math.max(...material.core_loss.points.map(([, b]) => b))} T (mean error ${(material.core_loss.fit_mean_error * 100).toFixed(1)}%). Hysteresis-loop and temperature data are not included.`
+        : 'Core-loss, hysteresis and temperature data are not included.'],
   };
 }
 

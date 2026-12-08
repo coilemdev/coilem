@@ -148,8 +148,10 @@ A release developed there on a private branch, such as `release/v0.5.10`,
 carries benchmark evidence in its history that stays private: the generated
 records listed in `tools/release/private_evidence.py` (Phase G and H results
 and FEMM records, thermal result records, the native comparison and rating
-bundles, the write-ups that report them, and the tests in
-`tests/private_records` that check them). Never push that branch or its
+bundles, the write-ups that report them, the tests in
+`tests/private_records` that check them, the ODrive N5065 hardware
+comparison in `docs/hardware-validation/odrive-n5065`, and the geometry renewal
+proof records in `benchmarks/geometry-renewal-proofs`). Never push that branch or its
 history to the public repository. Export it as one commit on public `main`:
 
 ```sh
@@ -234,7 +236,10 @@ Each release:
    ```
 
 4. The workflow checks the commit recorded in each wheel and runs the platform
-   acceptance tests. After the existing `pypi` environment approval, it
+   acceptance tests. If GitHub cancels a job because no hosted runner picked it
+   up (most often macOS arm64), `rerun-starved-release-jobs.yml` reruns the
+   failed jobs, up to the third attempt; a job that ran and failed is left for
+   you. After the existing `pypi` environment approval, it
    rechecks that the live tag still points to that commit and uploads the four
    wheels with trusted publishing.
 5. On each platform, the workflow downloads the wheel from PyPI, checks it is

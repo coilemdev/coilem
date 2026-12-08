@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { reportPageError } from './crashReport';
 
 interface WorkspaceErrorBoundaryProps {
   /** Short heading shown instead of the part that failed. */
@@ -42,6 +43,7 @@ export class WorkspaceErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('A workspace view failed to draw.', error, info.componentStack);
+    reportPageError(error);
   }
 
   componentDidUpdate(previous: WorkspaceErrorBoundaryProps): void {

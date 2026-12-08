@@ -11,8 +11,22 @@ Website: [coilem.com](https://coilem.com)
 
 ## Install
 
-coilEM is on PyPI as `coilem`. Install it with [uv](https://docs.astral.sh/uv/)
-and start it:
+One command installs coilEM and adds a coilEM shortcut (Applications on macOS,
+the applications menu on Linux, the Start menu on Windows). On macOS or Linux:
+
+```sh
+curl -LsSf https://coilem.com/install.sh | sh
+```
+
+On Windows PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://coilem.com/install.ps1 | iex"
+```
+
+See [coilem.com/install](https://coilem.com/install). The installer uses uv,
+as below. If you already use [uv](https://docs.astral.sh/uv/), install coilEM
+and start it directly:
 
 ```sh
 uv tool install coilem
@@ -112,7 +126,7 @@ Things the model leaves out:
 
 - It is 2D: end effects and skew are not modelled.
 - Six-step drive is the ideal commanded current, without PWM, switching, ESC dynamics or thermal behavior.
-- Electromagnetic solves use entered winding and magnet temperatures. Solve → Thermal estimates steady-state part temperatures from losses and cooling assumptions. Its heat balance omits internally generated rotor iron loss, including when the electromagnetic run reports it.
+- Electromagnetic solves use entered winding and magnet temperatures. Solve → Thermal estimates steady-state part temperatures from losses and cooling assumptions. Its heat balance includes the rotor iron loss when the electromagnetic run calculated one, and omits magnet eddy-current loss.
 - Losses omit magnet and rotor eddy currents, AC copper loss and the inverter.
 - Each rotor position is meshed separately, so check mesh and angle settings
   before reading meaning into small torque-ripple or cogging differences.
@@ -208,10 +222,20 @@ Linux the tag offers **Upgrade and restart**; elsewhere, stop coilEM and run
 `uv tool upgrade coilem`. Turn the check off with `COILEM_UPDATE_CHECK=0`. The
 [privacy page](https://coilem.com/privacy) lists what it sends.
 
+### Crash reports and the log file
+
+If coilEM hits an error it did not expect, it asks whether to send a crash
+report to coilem.com. Nothing is sent unless you click **Send report**, and
+**What is sent** shows the report first: the coilEM, Python and operating
+system versions and where in coilEM's code the error happened, with no error
+text, file paths or design data. The full error is written to `logs/coilem.log`
+in coilEM's data folder, which stays on your computer; attach it to an issue if
+you like.
+
 ## More
 
 - [Release notes](RELEASE_NOTES.md) and [release status](PUBLICATION_STATUS.md).
-  This is coilEM 0.5.10, with the Magneto2D 0.6.0 solver.
+  This is coilEM 0.5.11, with the Magneto2D 0.6.0 solver.
 - [Architecture](docs/ARCHITECTURE.md), the [Magneto2D solver](docs/MAGNETO2D.md)
   and [solver convergence](docs/SOLVER_CONVERGENCE.md).
 - [Materials](MATERIALS.md), [runtime settings](docs/RUNTIME_SETTINGS.md) and

@@ -49,7 +49,8 @@ assert.deepEqual(wording(12, 8, 'concentrated'), ['Wound teeth', 'Alternate', 'A
 assert.deepEqual(wording(27, 24, 'concentrated'), ['Wound teeth', 'Alternate', 'All', 'alternate teeth', 'all teeth', false]);
 assert.deepEqual(wording(24, 8, 'distributed'), ['Coil sides / slot', '1', '2', '1 coil side', '2 coil sides', false]);
 assert.deepEqual(wording(12, 4, 'concentrated'), ['Layers', '1', '2', '1 layer', '2 layers', true]);
-assert.match(windingLayerWording(12, 8, 'concentrated').hint, /not in the benchmark yet/);
+assert.match(windingLayerWording(12, 8, 'concentrated').hint, /not in the benchmark yet for inner rotors/);
+assert.match(windingLayerWording(12, 14, 'concentrated', true).hint, /Both are benchmark-qualified for outer rotors/);
 for (const [slots, poles, type] of [[12, 8, 'concentrated'], [24, 8, 'distributed'], [12, 4, 'concentrated']]) {
   const { choice } = windingLayerWording(slots, poles, type);
   // The select box truncates longer choices.

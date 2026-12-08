@@ -190,6 +190,8 @@ def _fold_plot(plot: dict, info: dict) -> dict:
     folded = dict(plot)
     if isinstance(plot.get("nodes_mm"), list):
         folded["nodes_mm"] = plot["nodes_mm"][:nodes]
+    if isinstance(plot.get("az_nodal"), list):
+        folded["az_nodal"] = plot["az_nodal"][:nodes]
     if isinstance(plot.get("triangles"), list):
         folded["triangles"] = plot["triangles"][:triangles]
     if isinstance(plot.get("regions"), list):
@@ -249,6 +251,9 @@ def _unfold_plot(plot: dict, info: dict) -> dict:
     unfolded = {key: value for key, value in plot.items() if key != SECTOR_FOLD_KEY}
     unfolded["nodes_mm"] = tiling.nodes_mm.tolist()
     unfolded["triangles"] = tiling.triangles.tolist()
+    az_nodal = plot.get("az_nodal")
+    if isinstance(az_nodal, list) and len(az_nodal) == info["nodes"]:
+        unfolded["az_nodal"] = tiling.tile_nodal(az_nodal).tolist()
     regions = plot.get("regions")
     if isinstance(regions, list) and len(regions) == info["triangles"]:
         unfolded["regions"] = [regions[index] for index in source.tolist()]

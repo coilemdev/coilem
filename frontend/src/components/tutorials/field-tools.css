@@ -1,0 +1,118 @@
+/* Probe, trace-a-line and flux-gate tools drawn over a solved field. */
+.field-tools-trace path {
+  fill: none;
+  stroke: #fbbf24;
+  /* In millimeters: a constant-pixel stroke would measure the dashes in pixels and break the draw-on. */
+  stroke-width: 0.55;
+  stroke-linejoin: round;
+  pointer-events: none;
+  /* pathLength is 1, so the line draws itself from the seed. */
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: field-tools-draw 1.2s ease-out forwards;
+  filter: drop-shadow(0 0 1.4px rgba(245, 158, 11, 0.72));
+}
+
+.field-tools-trace circle {
+  fill: #fbbf24;
+  stroke: #101014;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+@keyframes field-tools-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.field-tools-catch {
+  fill: transparent;
+  cursor: crosshair;
+}
+
+.field-tools-catch.is-probe {
+  cursor: crosshair;
+}
+
+.field-tools-probe-ring {
+  fill: rgba(245, 158, 11, 0.14);
+  stroke: rgba(251, 191, 36, 0.65);
+  stroke-width: 1.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.field-tools-probe-shaft {
+  stroke: #fbbf24;
+  stroke-width: 2px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.8));
+}
+
+.field-tools-probe-head {
+  fill: #fbbf24;
+  filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.8));
+}
+
+.field-tools-probe-dot {
+  fill: #101014;
+  stroke: #fef3c7;
+  stroke-width: 1.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.field-tools-gate-line {
+  /* Emerald (motor app Phase B green) so it stands apart from amber flux surface & N/S poles. */
+  stroke: #34d399;
+  stroke-width: 3px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px rgba(52, 211, 153, 0.78));
+}
+
+.field-tools-gate-grab {
+  stroke: transparent;
+  stroke-width: 16px;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+
+.field-tools-gate circle {
+  fill: #059669;
+  stroke: #d1fae5;
+  stroke-width: 1.6px;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+}
+
+.field-tools-gate circle:hover { fill: #34d399; }
+
+@media (prefers-reduced-motion: reduce) {
+  .field-tools-trace path { animation: none; stroke-dashoffset: 0; }
+}
+
+/* Compact tools card for legacy consumers if any. */
+.follow-flux-field-tools {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-surface-2);
+}
+
+.follow-flux-field-tools p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
+.follow-flux-field-tools .learning-kicker { color: var(--text-accent); }
+
+.follow-flux-field-tools dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.follow-flux-field-tools dt { color: var(--text-secondary); }
+.follow-flux-field-tools dd { margin: 0; color: var(--text-primary); font: 700 12px var(--font-mono); text-align: right; }
+.follow-flux-field-tools dd.is-result { color: #34d399; }

@@ -117,6 +117,30 @@
   white-space: nowrap;
 }
 
+.tutorial-replay-banner > button.tutorial-replay-dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(156, 228, 202, 0.72);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.tutorial-replay-banner > button.tutorial-replay-dismiss:hover,
+.tutorial-replay-banner > button.tutorial-replay-dismiss:focus-visible {
+  border-color: rgba(156, 228, 202, 0.34);
+  background: rgba(156, 228, 202, 0.14);
+  color: #e2faf0;
+}
+
 @media (max-width: 700px) {
   .tutorial-replay-banner span { display: none; }
 }

@@ -185,10 +185,34 @@ def test_solve_writes_compact_results_with_missing_values_kept_missing(capsys, d
     assert metrics["average_torque_Nm"] == 2.5
     assert metrics["torque_ripple_pct"] is None and metrics["back_emf_fundamental_V"] is None and metrics["cogging_peak_to_peak_Nm"] is None
     assert written["result"]["summary"]["torque_ripple_pct"] is None, "NaN is written as missing, never zero"
+    assert written["terminals"]["connection"] == "wye"
+    assert {value for name, value in written["terminals"].items() if name != "connection"} == {None}, "nothing at the leads is made up"
     assert written["request"] == solved[0][0] and solved[0][1] is False
     loaded = coilem.Result.load(out)
     assert loaded.average_torque_Nm == 2.5 and loaded.setup["name"] == "Hot operating point"
     assert not list(tmp_path.glob(".*.partial"))
+
+
+def test_solve_gives_a_delta_designs_values_at_its_leads(capsys, design, monkeypatch) -> None:
+    """QA of 0.5.11: a delta design's document held the per-winding numbers only, the same as a wye's."""
+
+    def fake_in_process(body, on_progress, *, fields=False):
+        result = _fake_result(Kt_Nm_per_A=0.3, back_emf_fundamental_V=12.0, winding_resistance={"phase_resistance_ohm": 0.03})
+        result["solve_metadata"] |= {"phase_connection": "delta", "current_amplitude_A": 10.0}
+        return result
+
+    monkeypatch.setattr(_solve, "_solve_in_process", fake_in_process)
+    code, document, _ = run(capsys, "solve", str(design))
+    assert code == 0
+    terminals = document["terminals"]
+    assert terminals["connection"] == "delta"
+    assert terminals["line_current_peak_A"] == pytest.approx(10.0 * 3**0.5)
+    assert terminals["Kt_Nm_per_A_rms_line"] == pytest.approx(0.3 * 2**0.5 / 3**0.5)
+    assert terminals["back_emf_line_to_line_rms_V"] == 12.0, "a delta's leads span one winding"
+    assert terminals["line_to_line_resistance_ohm"] == pytest.approx(0.02)
+    assert terminals["Ke_V_per_krpm"] is None and terminals["line_to_line_resistance_20C_ohm"] is None
+    assert document["metrics"]["back_emf_fundamental_V"] == 12.0, "the stored numbers stay per winding"
+    assert coilem.Result(document["result"]).terminals.to_dict() == terminals
 
 
 def test_solve_progress_goes_to_stderr_only(capsys, design, monkeypatch) -> None:
@@ -200,11 +224,13 @@ def test_solve_progress_goes_to_stderr_only(capsys, design, monkeypatch) -> None
     monkeypatch.setattr(_solve, "_solve_in_process", fake_in_process)
     code, document, err = run(capsys, "solve", str(design), "--progress", "json")
     assert code == 0 and document["ok"]
-    events = [json.loads(line) for line in err.splitlines() if line.startswith("{")]
-    assert events == [
+    # With JSON progress every line on standard error is one JSON object: progress, and the command's messages.
+    events = [json.loads(line) for line in err.splitlines()]
+    assert [event for event in events if event["event"] == "progress"] == [
         {"event": "progress", "done": 1, "total": 2, "stage": "magneto2d_sweep"},
         {"event": "progress", "done": 2, "total": 2, "stage": "magneto2d_sweep"},
     ]
+    assert {event["event"] for event in events} == {"progress", "message"}
 
 
 # -- Errors and exit codes ---------------------------------------------------------------------
@@ -286,7 +312,7 @@ def test_the_launcher_runs_the_headless_commands_and_keeps_its_own(capsys, monke
     assert launcher.main(["benchmark", "--list"]) == 0 and called == [["--list"]]
     with pytest.raises(SystemExit):
         launcher.main(["--help"])
-    assert "coilem check | solve | thermal | setups | schema | version" in " ".join(capsys.readouterr().out.split())
+    assert "coilem check | solve | thermal | thermal-curve | setups | schema | version" in " ".join(capsys.readouterr().out.split())
 
 
 def test_importing_coilem_starts_nothing() -> None:

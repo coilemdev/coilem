@@ -74,6 +74,20 @@ export interface PublicMeshElementSelection {
 
 const EMPTY_MESH_QUALITIES: number[] = [];
 
+/** Optional live operating-point visual overlay for tutorial motor views (thermal glow + torque/stall vectors). */
+export interface MotorOperatingVisual {
+  torqueNm: number;
+  speedRpm: number;
+  copperHeatW: number;
+  ironHeatW: number;
+  shaftWorkW: number;
+  efficiencyPct: number;
+  /** 0..1 thermal glow on stator copper coils (slots & end turns). */
+  copperGlow: number;
+  /** 0..1 thermal glow on stator steel (teeth & yoke). */
+  ironGlow: number;
+}
+
 interface MotorCanvasProps {
   geometry: GeometryPreview | null;
   /** Never label old polygons with dimensions from a newer configuration. */
@@ -124,6 +138,8 @@ interface MotorCanvasProps {
   onMeshElementSelect?: (element: PublicMeshElementSelection | null) => void;
   /** Where the zoom controls go; without one they float over the canvas. */
   navigationSlot?: HTMLElement | null;
+  /** Optional operating-point visual cues (copper/iron heat glow, torque arrows, stall shaft lock). */
+  operatingVisual?: MotorOperatingVisual | null;
 }
 
 /** 'none' = every overlay off, leaving the bare cross-section. */
@@ -615,6 +631,7 @@ function drawGeometry(
   overlays: PublicCanvasOverlays = NO_CANVAS_OVERLAYS,
   turnDots: ReadonlyMap<GeometryPreview['regions'][number], WindingTurnDots> | null = null,
   editingDimension: DimensionId | null = null,
+  operatingVisual: MotorOperatingVisual | null = null,
 ): number | null {
   const points = data.regions.flatMap((region) => region.points);
   if (points.length === 0) return null;
@@ -854,6 +871,27 @@ function drawGeometry(
           context.closePath();
         }
       }
+    }
+    if (operatingVisual && operatingVisual.copperGlow > 0.02 && windingToken(region.region_type)) {
+      const glow = Math.min(1, Math.max(0, operatingVisual.copperGlow));
+      context.save();
+      context.shadowColor = `rgba(249, 115, 22, ${(0.35 + 0.55 * glow).toFixed(2)})`;
+      context.shadowBlur = 4 + 10 * glow;
+      context.fillStyle = `rgba(249, 115, 22, ${(0.18 + 0.34 * glow).toFixed(2)})`;
+      context.fill('evenodd');
+      context.shadowBlur = 0;
+      context.strokeStyle = `rgba(253, 186, 116, ${(0.42 + 0.48 * glow).toFixed(2)})`;
+      context.lineWidth = Math.max(1.1, Math.min(2.2, scale * 0.06));
+      context.stroke();
+      context.restore();
+    }
+    if (operatingVisual && operatingVisual.ironGlow > 0.02 && /stator_tooth|stator_yoke/i.test(region.region_type)) {
+      const glow = Math.min(1, Math.max(0, operatingVisual.ironGlow));
+      const toothBoost = /stator_tooth/i.test(region.region_type) ? 1.35 : 0.72;
+      context.save();
+      context.fillStyle = `rgba(56, 189, 248, ${(Math.min(0.42, (0.08 + 0.2 * glow) * toothBoost)).toFixed(2)})`;
+      context.fill('evenodd');
+      context.restore();
     }
     if (poleByTooth && /stator_tooth/i.test(region.region_type)) {
       // The tooth as an electromagnet pole: red N, blue S, as the magnets are, and
@@ -1262,11 +1300,147 @@ function drawGeometry(
   }
 
   drawRotorZeroMark(context, origin, Math.max(outerRadiusPx, boundingRadiusMm * scale), rotorAngleDeg, rotationRad);
+  if (operatingVisual) {
+    let rotorCoreOuterMm = 0;
+    let shaftOuterMm = 0;
+    for (const region of data.regions) {
+      if (/^rotor_core/i.test(region.region_type)) {
+        const [, maxMm] = radialExtentMm(region.points);
+        rotorCoreOuterMm = Math.max(rotorCoreOuterMm, maxMm);
+      } else if (/^shaft/i.test(region.region_type)) {
+        const [, maxMm] = radialExtentMm(region.points);
+        shaftOuterMm = Math.max(shaftOuterMm, maxMm);
+      }
+    }
+    const rotorCorePx = rotorCoreOuterMm > 0 ? rotorCoreOuterMm * scale : outerRadiusPx * 0.48;
+    const shaftPx = shaftOuterMm > 0 ? shaftOuterMm * scale : outerRadiusPx * 0.16;
+    drawOperatingOverlay(context, origin, rotorCorePx, shaftPx, operatingVisual);
+  }
   context.restore();
   if (driveFrame && phaseDrive && currents) {
     drawPhaseDrive(context, driveFrame.panel, phaseDrive, rotorElecDeg, currents, origin, outerRadiusPx, previewRpm, driveFrame.motor);
   }
   return scale;
+}
+
+/** Draw torque push arcs, locked-shaft hold jaws (at 0 rpm), and crisp live callout pills on the rotor hub. */
+function drawOperatingOverlay(
+  context: CanvasRenderingContext2D,
+  origin: [number, number],
+  rotorCorePx: number,
+  shaftPx: number,
+  visual: MotorOperatingVisual,
+): void {
+  if (rotorCorePx < 42) return;
+  const stalled = visual.speedRpm <= 0.5;
+  const accent = stalled ? '#fbbf24' : '#34d399';
+  const arcR = Math.max(shaftPx + 12, Math.min(rotorCorePx * 0.84, rotorCorePx - 5));
+  const [cx, cy] = origin;
+
+  context.save();
+  // Two symmetric clockwise curved electromagnetic torque arrows inside the rotor core annulus.
+  const drawArcArrow = (startDeg: number, endDeg: number) => {
+    const startRad = (startDeg * Math.PI) / 180;
+    const endRad = (endDeg * Math.PI) / 180;
+    context.beginPath();
+    context.arc(cx, cy, arcR, startRad, endRad, false);
+    context.strokeStyle = accent;
+    context.lineWidth = Math.max(2, Math.min(3.2, rotorCorePx * 0.032));
+    context.lineCap = 'round';
+    context.shadowColor = accent;
+    context.shadowBlur = 7;
+    context.stroke();
+    context.shadowBlur = 0;
+
+    // Arrowhead pointing clockwise along the tangent at endRad.
+    const tipX = cx + arcR * Math.cos(endRad);
+    const tipY = cy + arcR * Math.sin(endRad);
+    const tangent = endRad + Math.PI / 2;
+    const headLen = Math.max(6.5, Math.min(10, rotorCorePx * 0.1));
+    const spread = 0.44;
+    context.beginPath();
+    context.moveTo(tipX, tipY);
+    context.lineTo(tipX - headLen * Math.cos(tangent - spread), tipY - headLen * Math.sin(tangent - spread));
+    context.lineTo(tipX - headLen * Math.cos(tangent + spread), tipY - headLen * Math.sin(tangent + spread));
+    context.closePath();
+    context.fillStyle = accent;
+    context.fill();
+  };
+  drawArcArrow(-142, -38);
+  drawArcArrow(38, 142);
+
+  // At stall (0 rpm), show opposing mechanical hold clamps gripping the shaft so 0 rpm is unmistakable.
+  if (stalled) {
+    const clampR = Math.max(shaftPx + 4, Math.min(arcR * 0.56, shaftPx + 11));
+    context.strokeStyle = 'rgba(103, 232, 249, 0.85)';
+    context.lineWidth = Math.max(2, Math.min(3, rotorCorePx * 0.028));
+    context.lineCap = 'round';
+    for (const [a1, a2] of [[-32, 32], [148, 212]] as const) {
+      context.beginPath();
+      context.arc(cx, cy, clampR, (a1 * Math.PI) / 180, (a2 * Math.PI) / 180, false);
+      context.stroke();
+    }
+    // Small radial hold-jaw ticks bracing against the shaft collar.
+    context.lineWidth = 1.6;
+    for (const deg of [0, 180]) {
+      const rad = (deg * Math.PI) / 180;
+      context.beginPath();
+      context.moveTo(cx + (clampR + 1) * Math.cos(rad), cy + (clampR + 1) * Math.sin(rad));
+      context.lineTo(cx + (clampR + 8) * Math.cos(rad), cy + (clampR + 8) * Math.sin(rad));
+      context.stroke();
+    }
+  }
+
+  // Crisp pill labels inside the rotor disc (only when large enough to read comfortably).
+  if (rotorCorePx >= 64) {
+    const fontSize = Math.max(9.5, Math.min(11.5, rotorCorePx * 0.115));
+    const drawPill = (text: string, y: number, fg: string, border: string, bg = 'rgba(9, 13, 21, 0.9)') => {
+      context.font = `700 ${fontSize.toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const metrics = context.measureText(text);
+      const padX = 7;
+      const w = metrics.width + padX * 2;
+      const h = fontSize + 8;
+      const x = cx - w / 2;
+      const top = y - h / 2;
+      context.beginPath();
+      if (typeof context.roundRect === 'function') context.roundRect(x, top, w, h, h / 2);
+      else context.rect(x, top, w, h);
+      context.fillStyle = bg;
+      context.fill();
+      context.strokeStyle = border;
+      context.lineWidth = 1.1;
+      context.stroke();
+      context.fillStyle = fg;
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillText(text, cx, y + 0.5);
+    };
+
+    const offsetY = Math.min(arcR * 0.54, rotorCorePx * 0.44);
+    const fmtHeatW = (w: number) => `${w < 10 ? w.toFixed(1) : Math.round(w).toLocaleString()} W`;
+    drawPill(
+      `τ = ${visual.torqueNm.toFixed(2)} N·m`,
+      cy - offsetY,
+      stalled ? '#fde68a' : '#6ee7b7',
+      stalled ? 'rgba(251, 191, 36, 0.7)' : 'rgba(52, 211, 153, 0.7)',
+      'rgba(11, 15, 23, 0.92)',
+    );
+    drawPill(
+      stalled ? 'LOCKED · 0 rpm' : `${Math.round(visual.speedRpm).toLocaleString()} rpm`,
+      cy,
+      stalled ? '#e2e8f0' : '#f8fafc',
+      stalled ? 'rgba(103, 232, 249, 0.55)' : 'rgba(52, 211, 153, 0.5)',
+    );
+    drawPill(
+      stalled
+        ? `0 W work · ${fmtHeatW(visual.copperHeatW)} Cu`
+        : `${fmtHeatW(visual.shaftWorkW)} work · ${visual.efficiencyPct.toFixed(1)}%`,
+      cy + offsetY,
+      stalled ? '#fdba74' : '#6ee7b7',
+      stalled ? 'rgba(249, 115, 22, 0.55)' : 'rgba(52, 211, 153, 0.55)',
+    );
+  }
+  context.restore();
 }
 
 /**
@@ -1736,6 +1910,7 @@ export function MotorCanvas({
   onMeshElementHover,
   onMeshElementSelect,
   navigationSlot = null,
+  operatingVisual = null,
 }: MotorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pixelsPerMm, setPixelsPerMm] = useState<number | null>(null);
@@ -1984,6 +2159,7 @@ export function MotorCanvas({
           shownOverlays,
           turnDots,
           editingDimension,
+          operatingVisual,
         );
       } else if (mode === 'mesh' && mesh) {
         const viewRotationRad = (navigation.rotationDeg * Math.PI) / 180;
@@ -2191,6 +2367,7 @@ export function MotorCanvas({
     focusedMeshElementIndex,
     windingType,
     turnDots,
+    operatingVisual,
   ]);
 
   const pointerPoint = (event: MouseEvent<HTMLCanvasElement>): [number, number] => {

@@ -152,6 +152,9 @@ export const MotorTooth3D: React.FC<MotorTooth3DProps> = ({
   saturated,
 }) => {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const propsRef = React.useRef({ currentA, saturated });
+  propsRef.current = { currentA, saturated };
+  const applyRef = React.useRef<() => void>(() => undefined);
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -212,9 +215,9 @@ export const MotorTooth3D: React.FC<MotorTooth3DProps> = ({
       roughness: 0.34,
     });
     const toothMaterial = new THREE.MeshStandardMaterial({
-      color: saturated ? 0xb4534b : 0x94a3b8,
-      emissive: saturated ? 0x7f1d1d : 0x0f172a,
-      emissiveIntensity: saturated ? 0.2 : 0.04,
+      color: 0x94a3b8,
+      emissive: 0x0f172a,
+      emissiveIntensity: 0.04,
       metalness: 0.5,
       roughness: 0.3,
     });
@@ -256,15 +259,15 @@ export const MotorTooth3D: React.FC<MotorTooth3DProps> = ({
       addEdges(model, magnet, 0xfca5a5);
     }
 
-    const copperColor = saturated ? 0xf59e0b : 0xd97706;
-    [
-      windingLoop(0.5, 12.8, copperColor),
-      windingLoop(4.2, 14.1, copperColor),
-      windingLoop(7.9, 15.4, copperColor),
-    ].forEach((coil) => model.add(coil));
+    const coils = [
+      windingLoop(0.5, 12.8, 0xd97706),
+      windingLoop(4.2, 14.1, 0xd97706),
+      windingLoop(7.9, 15.4, 0xd97706),
+    ];
+    coils.forEach((coil) => model.add(coil));
 
-    model.add(fluxLoop(-1));
-    model.add(fluxLoop(1));
+    const fluxMeshes = [fluxLoop(-1), fluxLoop(1)];
+    fluxMeshes.forEach((mesh) => model.add(mesh));
 
     const airgap = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
@@ -281,6 +284,26 @@ export const MotorTooth3D: React.FC<MotorTooth3DProps> = ({
     gridMaterial.transparent = true;
     gridMaterial.opacity = 0.32;
     scene.add(grid);
+
+    const apply = () => {
+      const { currentA: curr, saturated: sat } = propsRef.current;
+      toothMaterial.color.setHex(sat ? 0xb4534b : 0x94a3b8);
+      toothMaterial.emissive.setHex(sat ? 0x7f1d1d : 0x0f172a);
+      toothMaterial.emissiveIntensity = sat ? 0.22 : 0.04;
+      const coilHex = sat ? 0xf59e0b : curr > 0 ? 0xd97706 : 0x9a5b25;
+      coils.forEach((coil) => {
+        const mat = coil.material as THREE.MeshStandardMaterial;
+        mat.color.setHex(coilHex);
+        mat.emissive.setHex(coilHex);
+        mat.emissiveIntensity = curr > 0 ? (sat ? 0.22 : 0.14) : 0.04;
+      });
+      const fluxOp = rotorMode === 'spm' ? Math.min(0.92, 0.55 + (curr / 20) * 0.35) : Math.min(0.92, 0.25 + (curr / 20) * 0.65);
+      fluxMeshes.forEach((mesh) => {
+        (mesh.material as THREE.MeshBasicMaterial).opacity = fluxOp;
+      });
+    };
+    applyRef.current = apply;
+    apply();
 
     const resize = () => {
       const width = Math.max(container.clientWidth, 1);
@@ -323,7 +346,11 @@ export const MotorTooth3D: React.FC<MotorTooth3DProps> = ({
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [currentA, rotorMode, saturated]);
+  }, [rotorMode]);
+
+  React.useEffect(() => {
+    applyRef.current();
+  }, [currentA, saturated]);
 
   return (
     <div className="iron-tooth-three">
@@ -335,7 +362,7 @@ export const MotorTooth3D: React.FC<MotorTooth3DProps> = ({
         <span className={saturated ? 'is-saturated' : 'is-tooth'}>
           {currentA.toFixed(0)} A · {saturated ? 'tooth saturated' : 'tooth below knee'}
         </span>
-        <em>Illustrative extrusion · 2D nonlinear FEM</em>
+        <em>Illustrative extrusion · 2D nonlinear FEA</em>
       </div>
       <div className="iron-tooth-three-hint">Drag to orbit · Scroll to zoom · copper closes around both stack ends</div>
       <div

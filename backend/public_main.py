@@ -8,14 +8,14 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Body, FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from backend import __version__, self_upgrade, update_check
+from backend import __version__, crash_report, self_upgrade, update_check
 from backend.custom_materials import SteelImportRequest, import_steel
 from backend.elmer.capabilities import discover_elmer
 from backend.platform_info import get_platform_info
@@ -97,6 +97,15 @@ PUBLIC_API_PATHS = frozenset(
         "/solve/validate",
         "/solver/mesh-preview",
         "/tutorials/airgap-tax/solve",
+        "/tutorials/cogging/geometry",
+        "/tutorials/cogging/solve",
+        "/tutorials/cogging/skew-load",
+        "/tutorials/coil-field/solve",
+        "/tutorials/speed-gear/geometry",
+        "/tutorials/speed-gear/solve",
+        "/tutorials/losses/solve",
+        "/tutorials/arm-joint/motors",
+        "/tutorials/arm-joint/solve",
         "/tutorials/current-field/solve",
         "/tutorials/chapter-1-capstone/solve",
         "/tutorials/field-force/magnet-only/solve",
@@ -104,20 +113,36 @@ PUBLIC_API_PATHS = frozenset(
         "/tutorials/field-force/solve",
         "/tutorials/field-force/wire-only/solve",
         "/tutorials/follow-the-flux/solve",
+        "/tutorials/heat-path/solve",
         "/tutorials/iron-saturation/solve",
         "/tutorials/iron-saturation/spm-tooth/solve",
         "/tutorials/iron-saturation/tooth/solve",
+        "/tutorials/layouts/geometry",
+        "/tutorials/layouts/playback",
+        "/tutorials/layouts/solve",
         "/tutorials/lesson-1/field-composition/armature",
         "/tutorials/lesson-1/field-composition/pm",
         "/tutorials/lesson-1/mesh-preview",
         "/tutorials/lesson-1/solve/stream",
+        "/tutorials/magnet-circuit/geometry",
+        "/tutorials/magnet-circuit/playback",
+        "/tutorials/magnet-circuit/solve",
+        "/tutorials/motor-constants/geometry",
+        "/tutorials/motor-constants/playback",
+        "/tutorials/motor-constants/solve",
         "/tutorials/progress",
         "/tutorials/rotating-field/motor-geometry",
         "/tutorials/rotating-field/motor-sweep",
         "/tutorials/rotating-field/sweep",
         "/tutorials/rotor-chase/solve",
+        "/tutorials/slots-poles/geometry",
+        "/tutorials/slots-poles/playback",
+        "/tutorials/slots-poles/solve",
         "/tutorials/three-phase-motor/geometry",
         "/tutorials/three-phase-motor/sweep",
+        "/crash-reports",
+        "/crash-reports/{report_id}",
+        "/crash-reports/{report_id}/send",
         "/updates",
         "/updates/upgrade",
     }
@@ -279,6 +304,62 @@ async def import_material(body: dict[str, Any]) -> dict[str, Any]:
 _LOGGER = logging.getLogger("coilem.api")
 
 
+@system_router.post("/crash-reports", tags=["system"])
+async def record_page_error(name: str = Body(max_length=80), stack: str = Body(max_length=crash_report.MAX_PAGE_STACK_CHARS)) -> dict[str, Any]:
+    """Keep a report of an error the page caught, for the user to send or not."""
+
+    return {"report_id": crash_report.record_page(name, stack)}
+
+
+def _report_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"error_code": "REPORT_NOT_FOUND", "message": "That report is no longer waiting."})
+
+
+@system_router.get("/crash-reports/{report_id}", tags=["system"])
+async def read_crash_report(report_id: str) -> dict[str, Any]:
+    """Show a waiting report exactly as it would be sent."""
+
+    report = crash_report.waiting(report_id)
+    if report is None:
+        raise _report_not_found()
+    return {"report": report, "destination": crash_report.REPORT_URL}
+
+
+@system_router.post("/crash-reports/{report_id}/send", tags=["system"])
+async def send_crash_report(report_id: str) -> dict[str, Any]:
+    """Send one waiting report to coilem.com. Only the user's click calls this."""
+
+    sent = await asyncio.to_thread(crash_report.send, report_id)
+    if sent is None:
+        raise _report_not_found()
+    if not sent:
+        message = "The report could not be sent. Check the internet connection and try again."
+        raise HTTPException(status_code=502, detail={"error_code": "REPORT_NOT_SENT", "message": message})
+    return {"sent": True}
+
+
+@system_router.delete("/crash-reports/{report_id}", tags=["system"])
+async def discard_crash_report(report_id: str) -> dict[str, Any]:
+    """Forget a report the user chose not to send."""
+
+    crash_report.discard(report_id)
+    return {"discarded": True}
+
+
+async def report_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    """Answer an error no route handled, and keep a report the user may send.
+
+    The server still logs the error in full. The answer says only that
+    something unexpected happened: the error text can quote design values.
+    """
+
+    detail: dict[str, Any] = {"error_code": "UNEXPECTED_ERROR", "message": "coilEM hit a problem it did not expect."}
+    report_id = crash_report.record(exc, "request")
+    if report_id is not None:
+        detail["report_id"] = report_id
+    return JSONResponse({"detail": detail}, status_code=500, headers={"Cache-Control": "no-store"})
+
+
 async def log_rejected_request(request: Request, exc: RequestValidationError):
     """Name the fields of a request the API refused, then answer as usual.
 
@@ -325,6 +406,7 @@ def create_app(*, bound_port: int | None = None, ui_bundle: Path | None = None) 
     )
     application.middleware("http")(guard_public_requests)
     application.add_exception_handler(RequestValidationError, log_rejected_request)
+    application.add_exception_handler(Exception, report_unexpected_error)
     for router in (preview_router, halbach_router, runs_router, solve_router, performance_router, thermal_router, tutorials_router, system_router):
         application.include_router(router)
     if ui_bundle is not None:

@@ -1,4 +1,5 @@
 import type { MotorConfig } from './model';
+import { windingConnection } from './windingConnection';
 import type { TorqueSpeedAnalysisSettings } from './performance';
 import { currentUnits, defaultDriveLimits } from './performanceView';
 
@@ -29,6 +30,7 @@ export function torqueSpeedSettings(config: MotorConfig): TorqueSpeedAnalysisSet
       backEmfRmsV: null,
       dcBusV: designDcBusV(config),
       shownUnitPeakA: units.toPeak(1),
+      connection: windingConnection(config),
     }),
   };
 }

@@ -76,7 +76,10 @@ BENCHMARK_RECORDS_DIR = "benchmarks/records"
 # The last public A-F platform records measured 5e6fab283d16. New release
 # evidence is retained privately. A package may only carry these exact records.
 FROZEN_PUBLIC_PLATFORMS = ("windows-x86_64", "macos-arm64")
-FROZEN_BENCHMARK_DATA_SHA256 = "83975295858499943902fb66303428a18672dc58990285e4ab558123822f9e1b"
+# 0.5.11 re-pins it for refined-cogging geometry renewal entries only:
+# delta-winding, v_angle_deg cap and the side-bridge description (config.py
+# changed, geometry unchanged).
+FROZEN_BENCHMARK_DATA_SHA256 = "b2352e24a04c324b04909ec28ea950f756a6cefdd58edc53e48d0ef2941c90cd"
 
 
 def package_resource(*parts: str) -> Traversable:

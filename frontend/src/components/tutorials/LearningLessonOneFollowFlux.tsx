@@ -1,16 +1,16 @@
 import React from 'react';
-import type { FollowFluxFieldData, FollowFluxMetrics } from './lessonSolveTypes';
-import { useLessonSolveClient } from './lessonSolveClient';
+import type { FollowFluxFieldData, FollowFluxMetrics, FollowFluxOptions } from './lessonSolveTypes';
+import { useLessonInputGrid, useLessonSolveClient } from './lessonSolveClient';
 import { useLearningProgress } from './useLearningProgress';
-import { oneOf, readLessonSession, useLessonResume, useLessonSessionState } from './lessonSession';
+import { clearLessonSession, oneOf, readLessonSession, useLessonResume, useLessonSessionState } from './lessonSession';
 import { MeshViewer } from './MeshViewer';
 import type {
   LearningLessonHeaderProgress,
   LearningLessonProgressStep,
   LearningLessonStage,
 } from './lessonStage';
-import { KnowledgeCheck } from './KnowledgeCheck';
 import {
+  LessonAccordion,
   LessonChoices,
   LessonDock,
   LessonDockGroup,
@@ -23,15 +23,28 @@ import {
   LessonLabViewport,
   LessonLink,
   LessonNextStep,
-  LessonOutline,
+  LessonQuestion,
   LessonSegmented,
   LessonTerms,
 } from './lab/LessonLab';
+import type { LessonAccordionItem } from './lab/LessonLab';
 import { FollowFluxDepth3D } from './FollowFluxDepth3D';
+import { FieldTools, type FieldProbeReading, type FieldTool, type TracedLine } from './FieldTools';
 import {
-  LESSON_ONE_FIELD_MAGNET,
-  LESSON_ONE_OPEN_AIR_FIELD,
-} from './lessonOneOpenAirField';
+  createFieldSpatialIndex,
+  gateFlux,
+  type FieldMesh,
+  type FieldPoint,
+} from './fieldProbe';
+import {
+  MAGNET_EQUIVALENT_AMPERE_TURNS,
+  MagnetAsCoil3D,
+  fieldLinesShown,
+  type CoilCurrentFraction,
+  type MagnetCoilView,
+} from './MagnetAsCoil3D';
+import { MU_0, fieldStrengthAPerM } from './unitsLab';
+import { LESSON_ONE_OPEN_AIR_FIELD } from './lessonOneOpenAirField';
 import './follow-the-flux.css';
 
 interface LearningLessonOneFollowFluxProps {
@@ -42,44 +55,16 @@ interface LearningLessonOneFollowFluxProps {
   onHeaderProgressChange?: (progress: LearningLessonHeaderProgress | null) => void;
 }
 
-type Prediction = 'closed-loop' | 'stops' | 'straight';
 type SolveView = 'air' | 'steel' | 'pair';
 type SteelShape = 'bar' | 'plate' | 'puck';
-type SteelInsightAnswer = 'lower-reluctance' | 'stronger-magnet' | 'larger-area';
-
-/**
- * Lesson 1's own phases.
- *
- * Deliberately NOT the shared `LearningLessonStage`: that union is read by ten
- * lessons and both app hosts, and the private workspace stores it in state typed
- * to those three ids. The pair phase is lesson-local, so it rides on the shared
- * 'solve' stage and is distinguished here.
- */
 type LessonOnePhase = 'design' | 'solve' | 'pair';
-type LessonOneProgressStepId = 'predict' | 'air' | 'steel' | 'pair' | 'check';
-
-const LESSON_ONE_GOALS: Record<LessonOneProgressStepId, { title: string; detail: string }> = {
-  predict: {
-    title: 'Predict the field path',
-    detail: 'Choose what happens after flux leaves the magnet’s north face.',
-  },
-  air: {
-    title: 'Establish the open-air baseline',
-    detail: 'Place the magnet, solve it in air, and capture the first field measurements.',
-  },
-  steel: {
-    title: 'Change only the return path',
-    detail: 'Add steel near the same magnet and compare the new field with the baseline.',
-  },
-  pair: {
-    title: 'Compare opposite and like poles',
-    detail: 'Solve N facing S, flip magnet 2, then solve N facing N with every position held fixed.',
-  },
-  check: {
-    title: 'Explain what the field did',
-    detail: 'Use the solved frames to complete the knowledge check.',
-  },
-};
+type LessonOneStepId = 'source' | 'steel' | 'pair' | 'check';
+type SourceAnswer = 'charges' | 'material' | 'loops';
+type SteelPrediction = 'away' | 'unchanged' | 'into-steel';
+type SteelInsightAnswer = 'stronger-magnet' | 'larger-area' | 'lower-reluctance';
+type AttractPrediction = 'separate' | 'one-loop' | 'cancel';
+type RepelPrediction = 'cross' | 'unchanged' | 'quiet-gap';
+type DraggableFixtureObject = 'magnet' | 'magnet2' | 'steel';
 
 interface SteelPlacement {
   shape: SteelShape;
@@ -94,90 +79,6 @@ interface MagnetPlacement {
   angleDeg: number;
 }
 
-type DraggableFixtureObject = 'magnet' | 'magnet2' | 'steel';
-
-/** Drags fire far faster than a ~0.5 s solve returns; coalesce them. */
-const AUTO_SOLVE_DEBOUNCE_MS = 320;
-
-const STEEL_SHAPES: Record<SteelShape, {
-  label: string;
-  description: string;
-  widthMm: number;
-  heightMm: number;
-  defaultX: number;
-  defaultY: number;
-}> = {
-  bar: {
-    label: 'Tall bar',
-    description: 'A narrow bar placed beside the magnet.',
-    widthMm: 8,
-    heightMm: 28,
-    defaultX: 28,
-    defaultY: 0,
-  },
-  plate: {
-    label: 'Flat plate',
-    description: 'A wide plate placed above the magnet.',
-    widthMm: 28,
-    heightMm: 8,
-    defaultX: 0,
-    defaultY: 16,
-  },
-  puck: {
-    label: 'Round puck',
-    description: 'A compact circular steel target.',
-    widthMm: 16,
-    heightMm: 16,
-    defaultX: 31,
-    defaultY: 0,
-  },
-};
-
-const normalizeAngleDeg = (angleDeg: number) => {
-  const wrapped = ((angleDeg + 180) % 360 + 360) % 360 - 180;
-  return Math.abs(wrapped) < 0.05 ? 0 : Math.round(wrapped);
-};
-
-const rotatedRectExtents = (halfWidth: number, halfHeight: number, angleDeg: number) => {
-  const angleRad = angleDeg * Math.PI / 180;
-  const cosine = Math.abs(Math.cos(angleRad));
-  const sine = Math.abs(Math.sin(angleRad));
-  return {
-    x: cosine * halfWidth + sine * halfHeight,
-    y: sine * halfWidth + cosine * halfHeight,
-  };
-};
-
-const pointInLocalFrame = (
-  xMm: number,
-  yMm: number,
-  centerX: number,
-  centerY: number,
-  angleDeg: number,
-) => {
-  const angleRad = angleDeg * Math.PI / 180;
-  const dx = xMm - centerX;
-  const dy = yMm - centerY;
-  return {
-    x: Math.cos(angleRad) * dx + Math.sin(angleRad) * dy,
-    y: -Math.sin(angleRad) * dx + Math.cos(angleRad) * dy,
-  };
-};
-
-const pointFromLocalFrame = (
-  localXMm: number,
-  localYMm: number,
-  centerX: number,
-  centerY: number,
-  angleDeg: number,
-) => {
-  const angleRad = angleDeg * Math.PI / 180;
-  return {
-    x: centerX + Math.cos(angleRad) * localXMm - Math.sin(angleRad) * localYMm,
-    y: centerY + Math.sin(angleRad) * localXMm + Math.cos(angleRad) * localYMm,
-  };
-};
-
 interface OrientedFixtureRect {
   xMm: number;
   yMm: number;
@@ -186,13 +87,262 @@ interface OrientedFixtureRect {
   angleDeg: number;
 }
 
-const orientedRectsOverlap = (
-  first: OrientedFixtureRect,
-  second: OrientedFixtureRect,
-  clearanceMm = 0.5,
-) => {
+const LESSON_ID = 'follow-the-flux';
+const MAGNET_COIL_LENGTH_M = 0.036;
+const AUTO_SOLVE_DEBOUNCE_MS = 260;
+const COIL_CURRENT_STOPS: readonly CoilCurrentFraction[] = [0, 0.25, 0.5, 1];
+
+const PAIR_LAYOUT: Record<'first' | 'second', MagnetPlacement> = {
+  first: { xMm: -20, yMm: 0, angleDeg: 0 },
+  second: { xMm: 20, yMm: 0, angleDeg: 0 },
+};
+
+const STEEL_SHAPES: Record<SteelShape, {
+  label: string;
+  shortLabel: string;
+  widthMm: number;
+  heightMm: number;
+  defaultX: number;
+  defaultY: number;
+}> = {
+  bar: { label: 'Tall bar', shortLabel: 'Bar', widthMm: 8, heightMm: 28, defaultX: 28, defaultY: 0 },
+  plate: { label: 'Flat plate', shortLabel: 'Plate', widthMm: 28, heightMm: 8, defaultX: 0, defaultY: 16 },
+  puck: { label: 'Round puck', shortLabel: 'Puck', widthMm: 16, heightMm: 16, defaultX: 31, defaultY: 0 },
+};
+
+type MagnetGradeId = 'ferrite' | 'smco' | 'n42' | 'n52';
+
+const BASELINE_MAGNET_BR_T = 1.315; // N42 remanence solved by Magneto2D (mu_r = 1.05)
+
+const MAGNET_GRADES: Record<MagnetGradeId, {
+  shortLabel: string;
+  label: string;
+  brT: number;
+  brLabel: string;
+  note: string;
+}> = {
+  ferrite: { shortLabel: 'Ferrite', label: 'Ferrite Y30', brT: 0.40, brLabel: '0.40 T', note: 'Ceramic magnet · 0.30× N42' },
+  smco: { shortLabel: 'SmCo', label: 'SmCo 28', brT: 1.05, brLabel: '1.05 T', note: 'High-temp rare-earth · 0.80× N42' },
+  n42: { shortLabel: 'N42', label: 'NdFeB N42', brT: 1.315, brLabel: '1.32 T', note: 'Standard motor magnet · 1.00×' },
+  n52: { shortLabel: 'N52', label: 'NdFeB N52', brT: 1.45, brLabel: '1.45 T', note: 'High-energy rare-earth · 1.10× N42' },
+};
+
+const MAGNET_GRADE_ORDER: readonly MagnetGradeId[] = ['ferrite', 'smco', 'n42', 'n52'];
+
+/**
+ * Exact linear magnetostatic scaling for magnet remanence Br (all four grades
+ * share recoil permeability mu_r = 1.05 in Magneto2D's linear follow_flux solve).
+ */
+function scaleFollowFluxData(data: FollowFluxFieldData | null, scale: number): FollowFluxFieldData | null {
+  if (!data || Math.abs(scale - 1) < 1e-6) return data;
+  const scaleOpt = (v: number | null | undefined) => (typeof v === 'number' ? v * scale : v);
+  return {
+    ...data,
+    element_b_mag_t: data.element_b_mag_t?.map((v) => v * scale),
+    element_bx_t: data.element_bx_t?.map((v) => v * scale),
+    element_by_t: data.element_by_t?.map((v) => v * scale),
+    az_nodal: data.az_nodal?.map((v) => v * scale),
+    az_min: data.az_min * scale,
+    az_max: data.az_max * scale,
+    contour_levels: data.contour_levels.map((level) => ({
+      ...level,
+      level: level.level * scale,
+      segment_b_mag_t: level.segment_b_mag_t?.map((v) => v * scale),
+      segment_bx_t: level.segment_bx_t?.map((v) => v * scale),
+      segment_by_t: level.segment_by_t?.map((v) => v * scale),
+    })),
+    metrics: data.metrics ? {
+      ...data.metrics,
+      working_gap_mean_b_t: data.metrics.working_gap_mean_b_t * scale,
+      outside_field_mean_b_t: data.metrics.outside_field_mean_b_t * scale,
+      return_path_mean_b_t: scaleOpt(data.metrics.return_path_mean_b_t),
+      peak_b_t: data.metrics.peak_b_t * scale,
+      north_face_mean_bn_t: scaleOpt(data.metrics.north_face_mean_bn_t) ?? undefined,
+      north_face_flux_wb: scaleOpt(data.metrics.north_face_flux_wb) ?? undefined,
+      south_face_flux_wb: scaleOpt(data.metrics.south_face_flux_wb) ?? undefined,
+      airgap_mean_b_t: scaleOpt(data.metrics.airgap_mean_b_t),
+      airgap_flux_per_depth_wb_per_m: scaleOpt(data.metrics.airgap_flux_per_depth_wb_per_m),
+      center_bx_t: scaleOpt(data.metrics.center_bx_t),
+      center_by_t: scaleOpt(data.metrics.center_by_t),
+      center_b_t: scaleOpt(data.metrics.center_b_t),
+    } : data.metrics,
+  };
+}
+
+const STEP_META: Record<LessonOneStepId, { short: string; title: string; detail: string }> = {
+  source: {
+    short: 'Source',
+    title: 'Where the field comes from',
+    detail: 'Match a magnet’s field with a copper coil.',
+  },
+  steel: {
+    short: 'Add steel',
+    title: 'Shape the path with steel',
+    detail: 'Put electrical steel beside N and compare.',
+  },
+  pair: {
+    short: 'Two magnets',
+    title: 'Opposite vs. like poles',
+    detail: 'Compare N → S and N ↔ N at the same gap.',
+  },
+  check: {
+    short: 'Check',
+    title: 'Lock in the physics',
+    detail: 'Verify each takeaway on the solved frames.',
+  },
+};
+
+const SOURCE_OPTIONS: ReadonlyArray<{ id: SourceAnswer; label: string }> = [
+  { id: 'charges', label: 'Magnetic charges at the N and S ends' },
+  { id: 'material', label: 'The metal alone, with no current involved' },
+  { id: 'loops', label: 'Aligned atomic current loops inside' },
+];
+
+const SOURCE_FEEDBACK: Record<SourceAnswer, string> = {
+  charges: 'No magnetic charge exists. Cut a magnet in half and each half still has N and S.',
+  material: 'Every magnetic field comes from moving charge. Look for current.',
+  loops: 'Interior loops cancel, leaving a surface current, just like a coil of wire.',
+};
+
+const STEEL_PREDICTIONS: ReadonlyArray<{ id: SteelPrediction; label: string }> = [
+  { id: 'away', label: 'Lines bend away from the steel' },
+  { id: 'unchanged', label: 'Nothing changes (air ≈ steel)' },
+  { id: 'into-steel', label: 'Lines pull into the steel and return through it' },
+];
+
+const STEEL_INSIGHT_OPTIONS: ReadonlyArray<{ id: SteelInsightAnswer; label: string }> = [
+  { id: 'stronger-magnet', label: 'Steel strengthens the magnet everywhere' },
+  { id: 'larger-area', label: 'Steel enlarges the pole-face area' },
+  { id: 'lower-reluctance', label: 'Lower path reluctance lets more flux flow' },
+];
+
+const STEEL_INSIGHT_FEEDBACK: Record<Exclude<SteelInsightAnswer, 'lower-reluctance'>, string> = {
+  'stronger-magnet': 'The magnet didn’t change and far leakage fell. Only the return path got easier.',
+  'larger-area': 'Measured on the exact same pole face, yet both |B| and Φ increased.',
+};
+
+const ATTRACT_PREDICTIONS: ReadonlyArray<{ id: AttractPrediction; label: string }> = [
+  { id: 'separate', label: 'Separate loops; nothing crosses the gap' },
+  { id: 'one-loop', label: 'Lines bridge across in one shared loop' },
+  { id: 'cancel', label: 'Fields cancel, leaving the gap empty' },
+];
+
+const REPEL_PREDICTIONS: ReadonlyArray<{ id: RepelPrediction; label: string }> = [
+  { id: 'cross', label: 'Lines still cross straight across, weaker' },
+  { id: 'unchanged', label: 'Same pattern as N facing S' },
+  { id: 'quiet-gap', label: 'Lines push sideways; center goes quiet' },
+];
+
+interface CheckQuestion {
+  id: string;
+  shortLabel: string;
+  prompt: string;
+  options: readonly string[];
+  correctIndex: number;
+  explanation: string;
+  evidence: 'air' | 'steel-split' | 'depth-3d' | 'pair-split';
+  evidenceHint: string;
+}
+
+const CHECK_QUESTIONS: readonly CheckQuestion[] = [
+  {
+    id: 'flux-loop',
+    shortLabel: 'Q1 · Loops',
+    prompt: 'What do magnetic field lines always do?',
+    options: ['End in open air', 'Form closed loops', 'Exist only inside steel'],
+    correctIndex: 1,
+    explanation: 'There are no magnetic charges. Every field line leaves N, returns to S, and closes through the magnet.',
+    evidence: 'air',
+    evidenceHint: 'Look at the open-air solved field: follow any line all the way around.',
+  },
+  {
+    id: 'steel-path',
+    shortLabel: 'Q2 · Steel',
+    prompt: 'What did placing M350-50A steel beside the magnet demonstrate?',
+    options: [
+      'Steel permanently strengthens the magnet',
+      'Steel has no effect unless it touches the magnet',
+      'Nearby steel redirects and concentrates flux via a lower-reluctance path',
+    ],
+    correctIndex: 2,
+    explanation: 'Electrical steel has far lower reluctance than air, pulling more flux through the same pole face.',
+    evidence: 'steel-split',
+    evidenceHint: 'Drag the amber divider to compare Open Air vs. + Steel directly.',
+  },
+  {
+    id: 'density-vs-flux',
+    shortLabel: 'Q3 · B vs Φ',
+    prompt: 'Two flux windows have the same average |B|, but one has twice the area. What changes?',
+    options: [
+      'The larger window carries twice the total flux Φ',
+      'Both windows carry the same total flux Φ',
+      'The smaller window carries twice the total flux Φ',
+    ],
+    correctIndex: 0,
+    explanation: 'Φ = B × A. Try sliding Stack Depth in 3D: doubling depth doubles area and total flux at constant |B|.',
+    evidence: 'depth-3d',
+    evidenceHint: 'Drag the Stack Depth slider below the 3D view and watch Area and Φ scale together.',
+  },
+  {
+    id: 'gap-flux',
+    shortLabel: 'Q4 · Motors',
+    prompt: 'Why does strong N → S cross-gap flux matter in an electric motor?',
+    options: [
+      'It permanently increases magnet strength',
+      'More rotor flux crosses the airgap to interact with stator current and make torque',
+      'It removes the need for alternating poles',
+    ],
+    correctIndex: 1,
+    explanation: 'Motor torque comes from rotor flux crossing the airgap to meet stator current. Flipping poles redirects flux without changing magnet strength.',
+    evidence: 'pair-split',
+    evidenceHint: 'Compare N → S (left) against N ↔ N (right) across the 4 mm gap.',
+  },
+];
+
+const LESSON_TERMS = [
+  { term: 'Flux density, |B|', definition: 'Field strength at a single point, in tesla (T) or millitesla (mT).' },
+  { term: 'Total flux, Φ', definition: 'Field summed across a surface, in webers (Wb): Φ = B × area.' },
+  { term: 'Reluctance', definition: 'Resistance of a path to magnetic flux. Air is high; electrical steel is very low.' },
+  { term: 'Ampere-turns (MMF)', definition: 'Current × turns driving a magnetic field. A 36 mm N42 magnet acts like ~36,000 A·t.' },
+  { term: 'Leakage', definition: 'Flux spreading into open air instead of following the useful working path.' },
+] as const;
+
+const normalizeAngleDeg = (angleDeg: number) => {
+  const wrapped = ((angleDeg + 180) % 360 + 360) % 360 - 180;
+  return Math.abs(wrapped) < 0.05 ? 0 : Math.round(wrapped);
+};
+
+const rotatedRectExtents = (halfWidth: number, halfHeight: number, angleDeg: number) => {
+  const angleRad = (angleDeg * Math.PI) / 180;
+  const cosine = Math.abs(Math.cos(angleRad));
+  const sine = Math.abs(Math.sin(angleRad));
+  return {
+    x: cosine * halfWidth + sine * halfHeight,
+    y: sine * halfWidth + cosine * halfHeight,
+  };
+};
+
+const pointInLocalFrame = (xMm: number, yMm: number, centerX: number, centerY: number, angleDeg: number) => {
+  const angleRad = (angleDeg * Math.PI) / 180;
+  const dx = xMm - centerX;
+  const dy = yMm - centerY;
+  return {
+    x: Math.cos(angleRad) * dx + Math.sin(angleRad) * dy,
+    y: -Math.sin(angleRad) * dx + Math.cos(angleRad) * dy,
+  };
+};
+
+const pointFromLocalFrame = (localXMm: number, localYMm: number, centerX: number, centerY: number, angleDeg: number) => {
+  const angleRad = (angleDeg * Math.PI) / 180;
+  return {
+    x: centerX + Math.cos(angleRad) * localXMm - Math.sin(angleRad) * localYMm,
+    y: centerY + Math.sin(angleRad) * localXMm + Math.cos(angleRad) * localYMm,
+  };
+};
+
+const orientedRectsOverlap = (first: OrientedFixtureRect, second: OrientedFixtureRect, clearanceMm = 0.5) => {
   const axesFor = (rect: OrientedFixtureRect) => {
-    const angleRad = rect.angleDeg * Math.PI / 180;
+    const angleRad = (rect.angleDeg * Math.PI) / 180;
     return [
       { x: Math.cos(angleRad), y: Math.sin(angleRad) },
       { x: -Math.sin(angleRad), y: Math.cos(angleRad) },
@@ -207,9 +357,7 @@ const orientedRectsOverlap = (
       rect.halfWidth * Math.abs(axes[0].x * axis.x + axes[0].y * axis.y)
       + rect.halfHeight * Math.abs(axes[1].x * axis.x + axes[1].y * axis.y)
     );
-    return centerDistance < projectedRadius(first, firstAxes)
-      + projectedRadius(second, secondAxes)
-      + clearanceMm;
+    return centerDistance < projectedRadius(first, firstAxes) + projectedRadius(second, secondAxes) + clearanceMm;
   });
 };
 
@@ -218,17 +366,12 @@ const magnetPlacementIsValid = ({ xMm, yMm, angleDeg }: MagnetPlacement) => {
   return Math.abs(xMm) + extents.x <= 48 && Math.abs(yMm) + extents.y <= 32;
 };
 
-const steelPlacementIsValid = (
-  { shape, xMm, yMm, angleDeg }: SteelPlacement,
-  magnet: MagnetPlacement,
-) => {
+const steelPlacementIsValid = ({ shape, xMm, yMm, angleDeg }: SteelPlacement, magnet: MagnetPlacement) => {
   const dimensions = STEEL_SHAPES[shape];
   const extents = shape === 'puck'
     ? { x: 8, y: 8 }
     : rotatedRectExtents(dimensions.widthMm / 2, dimensions.heightMm / 2, angleDeg);
-  const insideDomain = Math.abs(xMm) + extents.x <= 48
-    && Math.abs(yMm) + extents.y <= 32;
-  if (!insideDomain) return false;
+  if (Math.abs(xMm) + extents.x > 48 || Math.abs(yMm) + extents.y > 32) return false;
   if (shape === 'puck') {
     const local = pointInLocalFrame(xMm, yMm, magnet.xMm, magnet.yMm, magnet.angleDeg);
     const dx = Math.max(Math.abs(local.x) - 18, 0);
@@ -237,221 +380,94 @@ const steelPlacementIsValid = (
   }
   return !orientedRectsOverlap(
     { xMm: magnet.xMm, yMm: magnet.yMm, halfWidth: 18, halfHeight: 6, angleDeg: magnet.angleDeg },
-    {
-      xMm,
-      yMm,
-      halfWidth: dimensions.widthMm / 2,
-      halfHeight: dimensions.heightMm / 2,
-      angleDeg,
-    },
+    { xMm, yMm, halfWidth: dimensions.widthMm / 2, halfHeight: dimensions.heightMm / 2, angleDeg },
   );
 };
 
-/** Both magnets are the same 36 x 12 mm bar, so one half-extent pair covers both. */
 const magnet2PlacementIsValid = (magnet2: MagnetPlacement, magnet: MagnetPlacement) => {
   const extents = rotatedRectExtents(18, 6, magnet2.angleDeg);
-  const insideDomain = Math.abs(magnet2.xMm) + extents.x <= 48
-    && Math.abs(magnet2.yMm) + extents.y <= 32;
-  if (!insideDomain) return false;
+  if (Math.abs(magnet2.xMm) + extents.x > 48 || Math.abs(magnet2.yMm) + extents.y > 32) return false;
   return !orientedRectsOverlap(
     { xMm: magnet.xMm, yMm: magnet.yMm, halfWidth: 18, halfHeight: 6, angleDeg: magnet.angleDeg },
     { xMm: magnet2.xMm, yMm: magnet2.yMm, halfWidth: 18, halfHeight: 6, angleDeg: magnet2.angleDeg },
   );
 };
 
-/**
- * Which way the pair pushes, from the poles that actually face each other.
- *
- * Not simply "parallel magnetization attracts": that only holds when the magnets
- * lie end to end. Side by side, parallel magnetization repels. So project each
- * magnetization onto the line joining the centres and compare the poles those
- * projections present. Same sign means one shows N to the other's S — attraction.
- * Returns null when either magnet is too close to broadside for a pole face to be
- * the story.
- */
 const pairPoleFacing = (magnet: MagnetPlacement, magnet2: MagnetPlacement) => {
   const dx = magnet2.xMm - magnet.xMm;
   const dy = magnet2.yMm - magnet.yMm;
   const separation = Math.hypot(dx, dy);
   if (separation < 1) return null;
   const projection = (angleDeg: number) => {
-    const angleRad = angleDeg * Math.PI / 180;
+    const angleRad = (angleDeg * Math.PI) / 180;
     return (Math.cos(angleRad) * dx + Math.sin(angleRad) * dy) / separation;
   };
   const first = projection(magnet.angleDeg);
   const second = projection(magnet2.angleDeg);
-  // cos 70 deg: past this either magnet presents a long side, not a pole.
   if (Math.abs(first) < 0.34 || Math.abs(second) < 0.34) return null;
   return {
     arrangement: first * second > 0 ? ('attract' as const) : ('repel' as const),
-    /** The pole magnet 1 turns toward magnet 2. */
     firstFacingPole: first > 0 ? ('N' as const) : ('S' as const),
-    /** The pole magnet 2 turns back toward magnet 1. */
     secondFacingPole: second > 0 ? ('S' as const) : ('N' as const),
     separationMm: separation,
   };
 };
 
-/**
- * Where the pair phase puts the two magnets on first entry: end to end with a
- * 4 mm gap, both inside the domain (a 36 mm bar needs |x| <= 30 at 0 deg).
- */
-const LESSON_ID = 'follow-the-flux';
-
-const PAIR_LAYOUT = {
-  first: { xMm: -20, yMm: 0, angleDeg: 0 },
-  second: { xMm: 20, yMm: 0, angleDeg: 0 },
-} satisfies Record<'first' | 'second', MagnetPlacement>;
-
-const samePlacement = (first: MagnetPlacement, second: MagnetPlacement) => (
-  first.xMm === second.xMm && first.yMm === second.yMm && first.angleDeg === second.angleDeg
+const samePlacement = (a: MagnetPlacement, b: MagnetPlacement) => (
+  a.xMm === b.xMm && a.yMm === b.yMm && a.angleDeg === b.angleDeg
 );
 
-/**
- * Whether a solved frame was computed with magnet 1 where it now is. Swapping
- * phases moves magnet 1 and then puts it back, so blanket-marking the other
- * frames stale would burn a solve each way re-computing an identical field.
- */
-const solvedWithMagnetAt = (
-  solved: FollowFluxFieldData | null,
-  placement: MagnetPlacement,
-) => Boolean(
+const solvedWithMagnetAt = (solved: FollowFluxFieldData | null, placement: MagnetPlacement) => Boolean(
   solved
   && solved.magnet_center_x_mm === placement.xMm
   && solved.magnet_center_y_mm === placement.yMm
   && solved.magnet_angle_deg === placement.angleDeg,
 );
 
-/**
- * S/N labels 9 mm either side of a magnet centre, along its magnetization, sharing
- * the body's drag key so grabbing a pole moves the magnet.
- */
-const poleLabelsFor = (
-  centerXMm: number,
-  centerYMm: number,
-  angleDeg: number,
-  dragKey: string,
-) => {
-  const angleRad = angleDeg * Math.PI / 180;
+const poleLabelsFor = (centerXMm: number, centerYMm: number, angleDeg: number, dragKey: string) => {
+  const angleRad = (angleDeg * Math.PI) / 180;
   const offsetXMm = 9 * Math.cos(angleRad);
   const offsetYMm = 9 * Math.sin(angleRad);
   return [
-    {
-      xMm: centerXMm - offsetXMm,
-      yMm: centerYMm - offsetYMm,
-      label: 'S',
-      tone: 'south' as const,
-      dragKey,
-    },
-    {
-      xMm: centerXMm + offsetXMm,
-      yMm: centerYMm + offsetYMm,
-      label: 'N',
-      tone: 'north' as const,
-      dragKey,
-    },
+    { xMm: centerXMm - offsetXMm, yMm: centerYMm - offsetYMm, label: 'S', tone: 'south' as const, dragKey },
+    { xMm: centerXMm + offsetXMm, yMm: centerYMm + offsetYMm, label: 'N', tone: 'north' as const, dragKey },
   ];
 };
 
-const PREDICTIONS: Array<{ id: Prediction; label: string }> = [
-  { id: 'stops', label: 'It stops after leaving the north face.' },
-  { id: 'closed-loop', label: 'It loops through space and returns to the south face.' },
-  { id: 'straight', label: 'It continues in a straight line forever.' },
-];
+/** A steel coordinate on the web grid: nearest multiple of `step` keeping the steel inside ±limit. */
+export function snapSteelCoordinate(value: number, limit: number, step: number): number {
+  const reach = Math.floor(limit / step) * step;
+  return Math.max(-reach, Math.min(reach, Math.round(value / step) * step));
+}
 
-/** Why each wrong quick-check answer is wrong, in terms of what the two frames show. */
-const STEEL_INSIGHT_FEEDBACK: Record<Exclude<SteelInsightAnswer, 'lower-reluctance'>, string> = {
-  'stronger-magnet': 'Not quite. The magnet is the same in both frames, and the far-field value barely moves, so the field did not get stronger everywhere. Look for the answer that changes only the path.',
-  'larger-area': 'Not quite. The flux is counted through the same pole face in both frames, and the total flux went up as well as |B|. Look for the answer that changes only the path.',
-};
-
-const STEEL_INSIGHT_OPTIONS: Array<{ id: SteelInsightAnswer; label: string }> = [
-  {
-    id: 'stronger-magnet',
-    label: 'The nearby steel permanently strengthens the magnet, so it produces more flux everywhere.',
-  },
-  {
-    id: 'larger-area',
-    label: 'The steel increases the magnet’s pole-face area, so the same total flux appears as a higher |B|.',
-  },
-  {
-    id: 'lower-reluctance',
-    label: 'Steel has much lower reluctance than air, so the unchanged magnet drives more flux through the same pole-face area.',
-  },
-];
-
-const QUIZ = [
-  {
-    id: 'flux-loop',
-    prompt: 'What do magnetic field lines do?',
-    options: ['End in open air', 'Form closed loops', 'Exist only inside steel'],
-    correctIndex: 1,
-    explanation: 'Magnetic flux has no start or end: every field line closes on itself.',
-  },
-  {
-    id: 'comparison',
-    prompt: 'What does the movable-steel comparison demonstrate?',
-    options: [
-      'Moving steel permanently strengthens the magnet',
-      'Steel has no effect unless it touches the magnet',
-      'Nearby steel can redirect and concentrate a magnet’s field',
-    ],
-    correctIndex: 2,
-    explanation: 'High-permeability steel changes the reluctance around the magnet, so the field redistributes toward it.',
-  },
-  {
-    id: 'density-versus-flux',
-    prompt: 'Two flux surfaces have the same average normal B, but one has twice the area. What changes?',
-    options: [
-      'The larger surface carries twice the total flux',
-      'Both surfaces carry the same total flux',
-      'The smaller surface carries twice the total flux',
-    ],
-    correctIndex: 0,
-    explanation: 'Total flux is the normal flux density integrated over area. At the same average B, doubling area doubles total flux.',
-  },
-  {
-    id: 'airgap-torque',
-    prompt: 'Why is the stronger N→S cross-gap flux useful in a motor?',
-    options: [
-      'It permanently strengthens both magnets',
-      'It gives the rotor field more opportunity to interact with stator current and produce force or torque',
-      'It eliminates the need for alternating motor poles',
-    ],
-    correctIndex: 1,
-    explanation: 'Motor force and torque come from interacting fields. Useful rotor flux must cross the air gap to interact strongly with the stator current; flipping a magnet redirects that flux but does not strengthen or weaken the magnet.',
-  },
-];
+/** A steel angle on the web grid: bar and plate repeat every 180 deg, so 0 <= angle < 180. */
+export function snapSteelAngle(angleDeg: number, step: number): number {
+  const snapped = Math.round(angleDeg / step) * step;
+  return ((snapped % 180) + 180) % 180;
+}
 
 const formatTesla = (value?: number | null, digits = 3) => (
   typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(digits)} T` : '—'
 );
 
-const formatMicroWebers = (value?: number | null, digits = 1) => (
-  typeof value === 'number' && Number.isFinite(value)
-    ? `${(value * 1.0e6).toFixed(digits)} \u00b5Wb`
-    : '—'
+const formatSmartB = (tesla: number) => (
+  tesla >= 0.1 ? `${tesla.toFixed(3)} T` : `${(tesla * 1e3).toFixed(1)} mT`
 );
 
-const scaleFluxMetricsForDepth = (
-  metrics: FollowFluxMetrics,
-  assumedDepthMm: number,
-): FollowFluxMetrics => {
+const formatMicroWebers = (value?: number | null, digits = 1) => (
+  typeof value === 'number' && Number.isFinite(value) ? `${(value * 1e6).toFixed(digits)} µWb` : '—'
+);
+
+const scaleFluxMetricsForDepth = (metrics: FollowFluxMetrics, assumedDepthMm: number): FollowFluxMetrics => {
   const solvedDepthMm = metrics.teaching_depth_mm;
   if (!solvedDepthMm || solvedDepthMm <= 0) return metrics;
   const depthScale = assumedDepthMm / solvedDepthMm;
   return {
     ...metrics,
     teaching_depth_mm: assumedDepthMm,
-    north_face_area_mm2: metrics.north_face_area_mm2 === undefined
-      ? undefined
-      : metrics.north_face_area_mm2 * depthScale,
-    north_face_flux_wb: metrics.north_face_flux_wb === undefined
-      ? undefined
-      : metrics.north_face_flux_wb * depthScale,
-    south_face_flux_wb: metrics.south_face_flux_wb === undefined
-      ? undefined
-      : metrics.south_face_flux_wb * depthScale,
+    north_face_area_mm2: metrics.north_face_area_mm2 === undefined ? undefined : metrics.north_face_area_mm2 * depthScale,
+    north_face_flux_wb: metrics.north_face_flux_wb === undefined ? undefined : metrics.north_face_flux_wb * depthScale,
+    south_face_flux_wb: metrics.south_face_flux_wb === undefined ? undefined : metrics.south_face_flux_wb * depthScale,
   };
 };
 
@@ -460,288 +476,104 @@ const percentChange = (before?: number, after?: number) => {
   return ((after - before) / before) * 100;
 };
 
-/**
- * Predict-stage fixture diagram.
- *
- * The loop case draws the REAL solved field for this exact fixture (one magnet,
- * open air) from LESSON_ONE_OPEN_AIR_FIELD — precomputed iso-Az polylines, no
- * solver call. The two wrong-answer cases stay schematic on purpose: they
- * illustrate a model the learner is about to disprove, so there is no real field
- * to show.
- *
- * Everything shares one mm -> viewBox transform derived from the baked data, so
- * the magnet block cannot drift out of register with the field lines, and the
- * magnet keeps its true 3:1 aspect instead of the elongated block the
- * hand-drawn version used.
- */
-const FIELD_VIEW = { width: 760, height: 430, pad: 14 };
+const solveCacheKey = (opts: FollowFluxOptions): string => [
+  Boolean(opts.steelReturn),
+  opts.steelShape ?? 'bar',
+  opts.steelCenterXMm ?? 28,
+  opts.steelCenterYMm ?? 0,
+  opts.steelAngleDeg ?? 0,
+  opts.magnetCenterXMm ?? 0,
+  opts.magnetCenterYMm ?? 0,
+  opts.magnetAngleDeg ?? 0,
+  Boolean(opts.magnet2Enabled),
+  opts.magnet2CenterXMm ?? 44,
+  opts.magnet2CenterYMm ?? 0,
+  opts.magnet2AngleDeg ?? 0,
+  opts.meshDensity ?? 'normal',
+].join('|');
 
-const FIELD_TRANSFORM = (() => {
-  let xMax = LESSON_ONE_FIELD_MAGNET.xMax;
-  let yMax = LESSON_ONE_FIELD_MAGNET.yMax;
-  for (const level of LESSON_ONE_OPEN_AIR_FIELD) {
-    for (const path of level.paths) {
-      for (let i = 0; i < path.length; i += 2) {
-        xMax = Math.max(xMax, Math.abs(path[i]));
-        yMax = Math.max(yMax, Math.abs(path[i + 1]));
-      }
-    }
-  }
-  // The fixture is symmetric about both axes, so fit a symmetric box and keep a
-  // single uniform scale — anisotropic scaling would misrepresent the field.
-  const scale = Math.min(
-    (FIELD_VIEW.width / 2 - FIELD_VIEW.pad) / xMax,
-    (FIELD_VIEW.height / 2 - FIELD_VIEW.pad) / yMax,
+/** Visual A vs B readout bar used in the right-hand Inspect panel. */
+const CompareMetricRow: React.FC<{
+  label: string;
+  sublabel?: string;
+  firstLabel: string;
+  secondLabel: string;
+  firstValue?: number;
+  secondValue?: number;
+  formatter?: (value?: number | null) => string;
+  lowerIsBetter?: boolean;
+}> = ({
+  label,
+  sublabel,
+  firstLabel,
+  secondLabel,
+  firstValue,
+  secondValue,
+  formatter = formatTesla,
+  lowerIsBetter = false,
+}) => {
+  const delta = percentChange(firstValue, secondValue);
+  const roundedDelta = delta !== null ? Math.round(delta) : null;
+  const displayDelta = roundedDelta !== null && Object.is(roundedDelta, -0) ? 0 : roundedDelta;
+  const maxVal = Math.max(firstValue ?? 0, secondValue ?? 0, 1e-9);
+  const firstPct = firstValue !== undefined ? Math.max(4, (firstValue / maxVal) * 100) : 0;
+  const secondPct = secondValue !== undefined ? Math.max(4, (secondValue / maxVal) * 100) : 0;
+  const favorable = delta !== null && (lowerIsBetter ? delta < -2 : delta > 2);
+  const unfavorable = delta !== null && (lowerIsBetter ? delta > 2 : delta < -2);
+
+  return (
+    <div className="ff-compare-row">
+      <div className="ff-compare-head">
+        <div>
+          <strong>{label}</strong>
+          {sublabel ? <small>{sublabel}</small> : null}
+        </div>
+        {displayDelta !== null ? (
+          <span className={`ff-delta-pill${favorable ? ' is-good' : unfavorable ? ' is-shift' : ''}`}>
+            {displayDelta > 0 ? '+' : ''}{displayDelta}%
+          </span>
+        ) : null}
+      </div>
+      <div className="ff-compare-bars">
+        <div className="ff-bar-line">
+          <span>{firstLabel}</span>
+          <div className="ff-bar-track"><i className="is-base" style={{ width: `${firstPct}%` }} /></div>
+          <b>{formatter(firstValue)}</b>
+        </div>
+        <div className="ff-bar-line">
+          <span>{secondLabel}</span>
+          <div className="ff-bar-track"><i className={`is-after${favorable ? ' is-good' : ''}`} style={{ width: `${secondPct}%` }} /></div>
+          <b className="is-accent">{formatter(secondValue)}</b>
+        </div>
+      </div>
+    </div>
   );
-  const cx = FIELD_VIEW.width / 2;
-  const cy = FIELD_VIEW.height / 2;
-  return {
-    scale,
-    // Solver +y points up; SVG +y points down.
-    x: (xMm: number) => cx + xMm * scale,
-    y: (yMm: number) => cy - yMm * scale,
-  };
-})();
-
-const MAGNET_RECT = {
-  left: FIELD_TRANSFORM.x(LESSON_ONE_FIELD_MAGNET.xMin),
-  right: FIELD_TRANSFORM.x(LESSON_ONE_FIELD_MAGNET.xMax),
-  top: FIELD_TRANSFORM.y(LESSON_ONE_FIELD_MAGNET.yMax),
-  bottom: FIELD_TRANSFORM.y(LESSON_ONE_FIELD_MAGNET.yMin),
-  midX: FIELD_TRANSFORM.x(0),
-  midY: FIELD_TRANSFORM.y(0),
 };
 
-const SOLVED_FIELD_PATHS: string[] = LESSON_ONE_OPEN_AIR_FIELD.flatMap((level) =>
-  level.paths.map((path) => {
-    let d = '';
-    for (let i = 0; i < path.length; i += 2) {
-      const x = FIELD_TRANSFORM.x(path[i]).toFixed(1);
-      const y = FIELD_TRANSFORM.y(path[i + 1]).toFixed(1);
-      d += i === 0 ? `M${x} ${y}` : ` L${x} ${y}`;
-    }
-    return `${d} Z`;
-  }),
-);
-
-/**
- * Direction arrowheads, drawn as small filled triangles rather than SVG markers
- * so they sit mid-line instead of only at a path end. The baked tangent is
- * already oriented along B; y is negated here because SVG y grows downward.
- */
-const SOLVED_FIELD_ARROWS: string[] = LESSON_ONE_OPEN_AIR_FIELD.flatMap((level) =>
-  level.arrows.map(([xMm, yMm, dxMm, dyMm]) => {
-    const x = FIELD_TRANSFORM.x(xMm);
-    const y = FIELD_TRANSFORM.y(yMm);
-    const dx = dxMm;
-    const dy = -dyMm;
-    const len = Math.hypot(dx, dy) || 1;
-    const ux = dx / len;
-    const uy = dy / len;
-    // px/py is the unit normal; 7 long, 4.4 wide reads at this scale.
-    const px = -uy;
-    const py = ux;
-    const tipX = x + ux * 4.6;
-    const tipY = y + uy * 4.6;
-    const backX = x - ux * 2.4;
-    const backY = y - uy * 2.4;
-    return [
-      `M${tipX.toFixed(1)} ${tipY.toFixed(1)}`,
-      `L${(backX + px * 2.2).toFixed(1)} ${(backY + py * 2.2).toFixed(1)}`,
-      `L${(backX - px * 2.2).toFixed(1)} ${(backY - py * 2.2).toFixed(1)}`,
-      'Z',
-    ].join(' ');
-  }),
-);
-
-const FieldFixtureDiagram: React.FC<{ prediction: Prediction | null }> = ({ prediction }) => (
-  <svg
-    className="follow-flux-concept-svg"
-    viewBox={prediction === 'closed-loop'
-      ? `0 0 ${FIELD_VIEW.width} ${FIELD_VIEW.height}`
-      : '80 90 600 250'}
-    role="img"
-    aria-label={prediction === 'closed-loop'
-      ? 'Solved field of a bar magnet in open air: closed flux paths leaving the north face and returning to the south face'
-      : prediction === 'stops'
-        ? 'Prediction showing magnetic field paths stopping in open air'
-        : prediction === 'straight'
-          ? 'Prediction showing magnetic field paths continuing away in straight lines'
-          : 'Bar magnet with an unknown return path through air'}
-  >
-    <defs>
-      <marker
-        id="follow-flux-arrow"
-        markerWidth="7"
-        markerHeight="7"
-        refX="6.5"
-        refY="3.5"
-        orient="auto"
-        markerUnits="userSpaceOnUse"
-      >
-        <path d="M0.75 0.75 L6.25 3.5 L0.75 6.25" className="follow-flux-arrowhead" />
-      </marker>
-      <filter id="follow-flux-glow">
-        <feGaussianBlur stdDeviation="5" result="blur" />
-        <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-      </filter>
-    </defs>
-
-    <rect
-      x={MAGNET_RECT.left}
-      y={MAGNET_RECT.top}
-      width={MAGNET_RECT.midX - MAGNET_RECT.left}
-      height={MAGNET_RECT.bottom - MAGNET_RECT.top}
-      rx="5"
-      fill="#2563eb"
-    />
-    <rect
-      x={MAGNET_RECT.midX}
-      y={MAGNET_RECT.top}
-      width={MAGNET_RECT.right - MAGNET_RECT.midX}
-      height={MAGNET_RECT.bottom - MAGNET_RECT.top}
-      rx="5"
-      fill="#ef4444"
-    />
-    <text
-      x={(MAGNET_RECT.left + MAGNET_RECT.midX) / 2}
-      y={MAGNET_RECT.midY + 11}
-      textAnchor="middle"
-      className="follow-flux-pole"
-    >S</text>
-    <text
-      x={(MAGNET_RECT.midX + MAGNET_RECT.right) / 2}
-      y={MAGNET_RECT.midY + 11}
-      textAnchor="middle"
-      className="follow-flux-pole"
-    >N</text>
-
-    {prediction === 'closed-loop' ? (
-      // Drawn after the magnet so the run through the body is visible and each
-      // line reads as one closed loop; the pole letters are re-stamped on top.
-      <g className="follow-flux-prediction-field is-loop is-solved">
-        {SOLVED_FIELD_PATHS.map((d, index) => (
-          <path key={`line-${index}`} d={d} />
-        ))}
-        {SOLVED_FIELD_ARROWS.map((d, index) => (
-          <path key={`arrow-${index}`} d={d} className="follow-flux-field-arrow" />
-        ))}
-        <text
-          x={(MAGNET_RECT.left + MAGNET_RECT.midX) / 2}
-          y={MAGNET_RECT.midY + 11}
-          textAnchor="middle"
-          className="follow-flux-pole"
-        >S</text>
-        <text
-          x={(MAGNET_RECT.midX + MAGNET_RECT.right) / 2}
-          y={MAGNET_RECT.midY + 11}
-          textAnchor="middle"
-          className="follow-flux-pole"
-        >N</text>
-      </g>
-    ) : prediction === 'stops' ? (
-      <g className="follow-flux-prediction-field is-stopped">
-        <path d={`M${MAGNET_RECT.right} ${MAGNET_RECT.top + 8} C${MAGNET_RECT.right + 44} ${MAGNET_RECT.top - 8} ${MAGNET_RECT.right + 76} ${MAGNET_RECT.top - 40} ${MAGNET_RECT.right + 104} ${MAGNET_RECT.top - 72}`} />
-        <path d={`M${MAGNET_RECT.right} ${MAGNET_RECT.midY} L${MAGNET_RECT.right + 120} ${MAGNET_RECT.midY}`} />
-        <path d={`M${MAGNET_RECT.right} ${MAGNET_RECT.bottom - 8} C${MAGNET_RECT.right + 44} ${MAGNET_RECT.bottom + 8} ${MAGNET_RECT.right + 76} ${MAGNET_RECT.bottom + 40} ${MAGNET_RECT.right + 104} ${MAGNET_RECT.bottom + 72}`} />
-        <circle cx={MAGNET_RECT.right + 104} cy={MAGNET_RECT.top - 72} r="6" />
-        <circle cx={MAGNET_RECT.right + 120} cy={MAGNET_RECT.midY} r="6" />
-        <circle cx={MAGNET_RECT.right + 104} cy={MAGNET_RECT.bottom + 72} r="6" />
-      </g>
-    ) : prediction === 'straight' ? (
-      <g className="follow-flux-prediction-field is-straight">
-        <path d={`M${MAGNET_RECT.right} ${MAGNET_RECT.top + 8} L${MAGNET_RECT.right + 144} ${MAGNET_RECT.top - 88}`} markerEnd="url(#follow-flux-arrow)" />
-        <path d={`M${MAGNET_RECT.right} ${MAGNET_RECT.midY} L${MAGNET_RECT.right + 144} ${MAGNET_RECT.midY}`} markerEnd="url(#follow-flux-arrow)" />
-        <path d={`M${MAGNET_RECT.right} ${MAGNET_RECT.bottom - 8} L${MAGNET_RECT.right + 144} ${MAGNET_RECT.bottom + 88}`} markerEnd="url(#follow-flux-arrow)" />
-      </g>
-    ) : (
-      <>
-        <path d={`M${MAGNET_RECT.right - 12} ${MAGNET_RECT.top + 4} C${MAGNET_RECT.right + 40} ${MAGNET_RECT.top - 18} ${MAGNET_RECT.right + 80} ${MAGNET_RECT.top - 50} ${MAGNET_RECT.right + 114} ${MAGNET_RECT.top - 88}`} className="follow-flux-question-line" markerEnd="url(#follow-flux-arrow)" />
-        <path d={`M${MAGNET_RECT.right - 12} ${MAGNET_RECT.bottom - 4} C${MAGNET_RECT.right + 40} ${MAGNET_RECT.bottom + 18} ${MAGNET_RECT.right + 80} ${MAGNET_RECT.bottom + 50} ${MAGNET_RECT.right + 114} ${MAGNET_RECT.bottom + 88}`} className="follow-flux-question-line" markerEnd="url(#follow-flux-arrow)" />
-        <text x={MAGNET_RECT.right + 70} y={MAGNET_RECT.midY} textAnchor="middle" className="follow-flux-question" filter="url(#follow-flux-glow)">Then what?</text>
-      </>
-    )}
-  </svg>
-);
-
-/**
- * One draggable bar magnet in the placement domain. Extracted so the pair phase's
- * second magnet is drawn from exactly this definition instead of a copy that could
- * drift from it.
- */
-const DraggableMagnetBody: React.FC<{
-  drawXMm: number;
-  drawYMm: number;
-  drawAngleDeg: number;
-  isDragging: boolean;
-  /** Only the first magnet carries the 36 mm dimension line; twice is clutter. */
-  showDimension: boolean;
-  /** Shown when a second magnet is present, so the two can be told apart. */
-  badge?: string;
-  dragLabel: string;
-  rotateLabel: string;
-  onBeginDrag: (event: React.MouseEvent) => void;
-  onBeginRotate: (event: React.MouseEvent) => void;
-}> = ({
-  drawXMm,
-  drawYMm,
-  drawAngleDeg,
-  isDragging,
-  showDimension,
-  badge,
-  dragLabel,
-  rotateLabel,
-  onBeginDrag,
-  onBeginRotate,
-}) => (
-  <g
-    className={`follow-flux-draggable-object is-magnet${isDragging ? ' is-dragging' : ''}`}
-    transform={`translate(${drawXMm} ${-drawYMm}) rotate(${-drawAngleDeg})`}
-    onMouseDown={onBeginDrag}
-    role="button"
-    aria-label={dragLabel}
-  >
-    <rect x="-18" y="-6" width="18" height="12" rx="0.8" fill="#2563eb" />
-    <rect x="0" y="-6" width="18" height="12" rx="0.8" fill="#ef4444" />
-    <rect className="follow-flux-magnet-outline" x="-18" y="-6" width="36" height="12" rx="0.8" />
-    <text x="-9" y="1.7" textAnchor="middle" className="follow-flux-domain-pole" transform={`rotate(${drawAngleDeg} -9 1.7)`}>S</text>
-    <text x="9" y="1.7" textAnchor="middle" className="follow-flux-domain-pole" transform={`rotate(${drawAngleDeg} 9 1.7)`}>N</text>
-    {badge ? (
-      <text x="0" y="1.7" textAnchor="middle" className="follow-flux-magnet-badge" transform={`rotate(${drawAngleDeg} 0 1.7)`}>{badge}</text>
-    ) : null}
-    <line className="follow-flux-rotation-stem" x1="0" y1="-6" x2="0" y2="-11" />
-    <circle
-      className="follow-flux-rotation-handle"
-      cx="0"
-      cy="-12"
-      r="1.8"
-      onMouseDown={onBeginRotate}
-      role="button"
-      aria-label={rotateLabel}
-    />
-    {showDimension ? (
-      <>
-        <line className="follow-flux-dimension-line" x1="-18" y1="12" x2="18" y2="12" />
-        <line className="follow-flux-dimension-tick" x1="-18" y1="9.5" x2="-18" y2="14.5" />
-        <line className="follow-flux-dimension-tick" x1="18" y1="9.5" x2="18" y2="14.5" />
-        <text x="0" y="17" textAnchor="middle" className="follow-flux-dimension-label" transform={`rotate(${drawAngleDeg} 0 17)`}>36 mm</text>
-      </>
-    ) : null}
-  </g>
-);
-
-const UnmeshedFieldDomain: React.FC<{
+/** Interactive CAD placement domain shown before the first solve of a view, with ghosted open-air field lines. */
+const PlacementStageCanvas: React.FC<{
   magnet: MagnetPlacement;
   magnet2?: MagnetPlacement;
+  magnetLabel?: string;
   steel?: SteelPlacement;
   disabled?: boolean;
-  onObjectDrop: (
-    object: DraggableFixtureObject,
-    nextCenter: { xMm: number; yMm: number },
-  ) => void;
+  fixedObjects?: readonly DraggableFixtureObject[];
+  showGhostField?: boolean;
+  onObjectDrop: (object: DraggableFixtureObject, nextCenter: { xMm: number; yMm: number }) => void;
   onObjectRotate: (object: DraggableFixtureObject, angleDeg: number) => void;
   onObjectSelect?: (object: DraggableFixtureObject) => void;
-}> = ({ magnet, magnet2, steel, disabled = false, onObjectDrop, onObjectRotate, onObjectSelect }) => {
+}> = ({
+  magnet,
+  magnet2,
+  magnetLabel = 'N42',
+  steel,
+  disabled = false,
+  fixedObjects,
+  showGhostField = false,
+  onObjectDrop,
+  onObjectRotate,
+  onObjectSelect,
+}) => {
   const svgRef = React.useRef<SVGSVGElement>(null);
   const [drag, setDrag] = React.useState<{
     object: DraggableFixtureObject;
@@ -760,25 +592,6 @@ const UnmeshedFieldDomain: React.FC<{
     angleDeg: number;
   } | null>(null);
   const rotationDragRef = React.useRef<typeof rotationDrag>(null);
-  const steelDimensions = steel ? STEEL_SHAPES[steel.shape] : null;
-  const placementFor = (object: DraggableFixtureObject): MagnetPlacement | SteelPlacement | undefined => {
-    if (object === 'magnet') return magnet;
-    if (object === 'magnet2') return magnet2;
-    return steel;
-  };
-  const magnetDrawX = magnet.xMm + (drag?.object === 'magnet' ? drag.deltaX : 0);
-  const magnetDrawY = magnet.yMm + (drag?.object === 'magnet' ? drag.deltaY : 0);
-  const magnet2DrawX = magnet2 ? magnet2.xMm + (drag?.object === 'magnet2' ? drag.deltaX : 0) : 0;
-  const magnet2DrawY = magnet2 ? magnet2.yMm + (drag?.object === 'magnet2' ? drag.deltaY : 0) : 0;
-  const steelDrawX = steel ? steel.xMm + (drag?.object === 'steel' ? drag.deltaX : 0) : 0;
-  const steelDrawY = steel ? steel.yMm + (drag?.object === 'steel' ? drag.deltaY : 0) : 0;
-  const magnetDrawAngle = rotationDrag?.object === 'magnet' ? rotationDrag.angleDeg : magnet.angleDeg;
-  const magnet2DrawAngle = magnet2
-    ? rotationDrag?.object === 'magnet2' ? rotationDrag.angleDeg : magnet2.angleDeg
-    : 0;
-  const steelDrawAngle = steel
-    ? rotationDrag?.object === 'steel' ? rotationDrag.angleDeg : steel.angleDeg
-    : 0;
 
   const clientToModel = (clientX: number, clientY: number) => {
     const svg = svgRef.current;
@@ -791,16 +604,19 @@ const UnmeshedFieldDomain: React.FC<{
     return { x: transformed.x, y: -transformed.y };
   };
 
+  const placementFor = (object: DraggableFixtureObject) => (
+    object === 'magnet' ? magnet : object === 'magnet2' ? magnet2 : steel
+  );
+
   const beginDrag = (event: React.MouseEvent, object: DraggableFixtureObject) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || event.button !== 0 || fixedObjects?.includes(object)) return;
     const pointer = clientToModel(event.clientX, event.clientY);
-    if (!pointer) return;
     const center = placementFor(object);
-    if (!center) return;
+    if (!pointer || !center) return;
     event.preventDefault();
     event.stopPropagation();
     onObjectSelect?.(object);
-    const nextDrag = {
+    const next = {
       object,
       startPointerX: pointer.x,
       startPointerY: pointer.y,
@@ -809,175 +625,209 @@ const UnmeshedFieldDomain: React.FC<{
       deltaX: 0,
       deltaY: 0,
     };
-    dragRef.current = nextDrag;
-    setDrag(nextDrag);
+    dragRef.current = next;
+    setDrag(next);
   };
 
   const beginRotation = (event: React.MouseEvent, object: DraggableFixtureObject) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || event.button !== 0 || fixedObjects?.includes(object)) return;
     const pointer = clientToModel(event.clientX, event.clientY);
     const placement = placementFor(object);
     if (!pointer || !placement || (object === 'steel' && steel?.shape === 'puck')) return;
     event.preventDefault();
     event.stopPropagation();
     onObjectSelect?.(object);
-    const nextRotation = {
+    const next = {
       object,
-      startPointerAngleDeg: Math.atan2(pointer.y - placement.yMm, pointer.x - placement.xMm) * 180 / Math.PI,
+      startPointerAngleDeg: (Math.atan2(pointer.y - placement.yMm, pointer.x - placement.xMm) * 180) / Math.PI,
       startObjectAngleDeg: placement.angleDeg,
       angleDeg: placement.angleDeg,
     };
-    rotationDragRef.current = nextRotation;
-    setRotationDrag(nextRotation);
+    rotationDragRef.current = next;
+    setRotationDrag(next);
   };
 
   const moveDrag = (event: React.MouseEvent) => {
-    const currentRotation = rotationDragRef.current;
-    if (currentRotation) {
+    const rot = rotationDragRef.current;
+    if (rot) {
       const pointer = clientToModel(event.clientX, event.clientY);
-      const placement = placementFor(currentRotation.object);
+      const placement = placementFor(rot.object);
       if (!pointer || !placement) return;
-      const pointerAngleDeg = Math.atan2(
-        pointer.y - placement.yMm,
-        pointer.x - placement.xMm,
-      ) * 180 / Math.PI;
-      const angleDeg = normalizeAngleDeg(
-        currentRotation.startObjectAngleDeg
-        + normalizeAngleDeg(pointerAngleDeg - currentRotation.startPointerAngleDeg),
-      );
-      const nextRotation = { ...currentRotation, angleDeg };
-      rotationDragRef.current = nextRotation;
-      setRotationDrag(nextRotation);
+      const pointerAngle = (Math.atan2(pointer.y - placement.yMm, pointer.x - placement.xMm) * 180) / Math.PI;
+      const angleDeg = normalizeAngleDeg(rot.startObjectAngleDeg + pointerAngle - rot.startPointerAngleDeg);
+      const next = { ...rot, angleDeg };
+      rotationDragRef.current = next;
+      setRotationDrag(next);
       return;
     }
-    const current = dragRef.current;
-    if (!current) return;
+    const cur = dragRef.current;
+    if (!cur) return;
     const pointer = clientToModel(event.clientX, event.clientY);
     if (!pointer) return;
-    const nextDrag = {
-      ...current,
-      deltaX: pointer.x - current.startPointerX,
-      deltaY: pointer.y - current.startPointerY,
-    };
-    dragRef.current = nextDrag;
-    setDrag(nextDrag);
+    const next = { ...cur, deltaX: pointer.x - cur.startPointerX, deltaY: pointer.y - cur.startPointerY };
+    dragRef.current = next;
+    setDrag(next);
   };
 
   const finishDrag = () => {
-    const currentRotation = rotationDragRef.current;
-    if (currentRotation) {
+    const rot = rotationDragRef.current;
+    if (rot) {
       rotationDragRef.current = null;
-      onObjectRotate(currentRotation.object, currentRotation.angleDeg);
       setRotationDrag(null);
+      onObjectRotate(rot.object, rot.angleDeg);
       return;
     }
-    const current = dragRef.current;
-    if (!current) return;
+    const cur = dragRef.current;
+    if (!cur) return;
     dragRef.current = null;
-    onObjectDrop(current.object, {
-      xMm: Math.round(current.startCenterX + current.deltaX),
-      yMm: Math.round(current.startCenterY + current.deltaY),
-    });
     setDrag(null);
+    onObjectDrop(cur.object, {
+      xMm: Math.round(cur.startCenterX + cur.deltaX),
+      yMm: Math.round(cur.startCenterY + cur.deltaY),
+    });
+  };
+
+  const magX = magnet.xMm + (drag?.object === 'magnet' ? drag.deltaX : 0);
+  const magY = magnet.yMm + (drag?.object === 'magnet' ? drag.deltaY : 0);
+  const magAng = rotationDrag?.object === 'magnet' ? rotationDrag.angleDeg : magnet.angleDeg;
+  const mag2X = magnet2 ? magnet2.xMm + (drag?.object === 'magnet2' ? drag.deltaX : 0) : 0;
+  const mag2Y = magnet2 ? magnet2.yMm + (drag?.object === 'magnet2' ? drag.deltaY : 0) : 0;
+  const mag2Ang = magnet2 ? (rotationDrag?.object === 'magnet2' ? rotationDrag.angleDeg : magnet2.angleDeg) : 0;
+  const stX = steel ? steel.xMm + (drag?.object === 'steel' ? drag.deltaX : 0) : 0;
+  const stY = steel ? steel.yMm + (drag?.object === 'steel' ? drag.deltaY : 0) : 0;
+  const stAng = steel ? (rotationDrag?.object === 'steel' ? rotationDrag.angleDeg : steel.angleDeg) : 0;
+  const steelDims = steel ? STEEL_SHAPES[steel.shape] : null;
+  const pairInfo = magnet2 ? pairPoleFacing({ xMm: magX, yMm: magY, angleDeg: magAng }, { xMm: mag2X, yMm: mag2Y, angleDeg: mag2Ang }) : null;
+
+  const renderMagnet = (
+    x: number, y: number, ang: number, key: 'magnet' | 'magnet2', badge?: string, showDim = false,
+  ) => {
+    const fixed = Boolean(fixedObjects?.includes(key));
+    return (
+      <g
+        className={`ff-cad-body${drag?.object === key ? ' is-dragging' : ''}${fixed ? ' is-fixed' : ''}`}
+        transform={`translate(${x} ${-y}) rotate(${-ang})`}
+        onMouseDown={fixed ? undefined : (e) => beginDrag(e, key)}
+        role={fixed ? 'img' : 'button'}
+        aria-label={badge ? `Magnet ${badge}` : 'Permanent magnet'}
+      >
+        <rect x="-18" y="-6" width="18" height="12" rx="0.9" fill="#3b82f6" />
+        <rect x="0" y="-6" width="18" height="12" rx="0.9" fill="#ef4444" />
+        <rect className="ff-cad-outline" x="-18" y="-6" width="36" height="12" rx="0.9" />
+        <text x="-9" y="1.7" textAnchor="middle" className="ff-cad-pole" transform={`rotate(${ang} -9 1.7)`}>S</text>
+        <text x="9" y="1.7" textAnchor="middle" className="ff-cad-pole" transform={`rotate(${ang} 9 1.7)`}>N</text>
+        {badge ? (
+          <text x="0" y="1.5" textAnchor="middle" className="ff-cad-badge" transform={`rotate(${ang} 0 1.5)`}>{badge}</text>
+        ) : null}
+        {!fixed ? (
+          <>
+            <line className="ff-rot-stem" x1="0" y1="-6" x2="0" y2="-10.5" />
+            <circle
+              className="ff-rot-handle"
+              cx="0"
+              cy="-11.5"
+              r="1.7"
+              onMouseDown={(e) => beginRotation(e, key)}
+              role="button"
+              aria-label={`Rotate ${key}`}
+            />
+          </>
+        ) : null}
+        {showDim ? (
+          <g className="ff-cad-dim" pointerEvents="none">
+            <line x1="-18" y1="10.5" x2="18" y2="10.5" />
+            <line x1="-18" y1="8.8" x2="-18" y2="12.2" />
+            <line x1="18" y1="8.8" x2="18" y2="12.2" />
+            <text x="0" y="15" textAnchor="middle" transform={`rotate(${ang} 0 15)`}>36 mm · {magnetLabel}</text>
+          </g>
+        ) : null}
+      </g>
+    );
   };
 
   return (
-  <div className="follow-flux-geometry-card">
-    <header>
-      <h3>
-        {magnet2
-          ? 'Two magnets'
-          : steel
-            ? `Magnet + ${steelDimensions?.label.toLowerCase()}`
-            : 'Magnet in open air'}
-      </h3>
-      <span>
-        {magnet2
-          ? `Drag either magnet to move, cyan handles to rotate · M1 ${magnet.angleDeg.toFixed(0)}° · M2 ${magnet2.angleDeg.toFixed(0)}°`
-          : steel
-            ? `Drag bodies to move, cyan handles to rotate · magnet ${magnet.angleDeg.toFixed(0)}° · steel ${steel.angleDeg.toFixed(0)}°`
-            : `Drag body to move, cyan handle to rotate · center (${magnet.xMm.toFixed(0)}, ${magnet.yMm.toFixed(0)}) mm · ${magnet.angleDeg.toFixed(0)}°`}
-      </span>
-    </header>
-    <div className="follow-flux-geometry-canvas">
+    <div className="ff-cad-stage">
       <svg
         ref={svgRef}
-        viewBox="-55 -39 110 78"
-        role="img"
-        aria-label={magnet2
-          ? 'Fixed field domain with two independently draggable magnets'
-          : 'Fixed field domain with independently draggable magnet and steel'}
+        viewBox="-54 -38 108 76"
+        preserveAspectRatio="xMidYMid meet"
         onMouseMove={moveDrag}
         onMouseUp={finishDrag}
         onMouseLeave={finishDrag}
+        aria-label="Interactive magnet and steel setup"
       >
-        <rect className="follow-flux-domain-fill" x="-50" y="-34" width="100" height="68" rx="1" />
-        <line className="follow-flux-domain-axis" x1="-50" y1="0" x2="50" y2="0" />
-        <line className="follow-flux-domain-axis" x1="0" y1="-34" x2="0" y2="34" />
-        <DraggableMagnetBody
-          drawXMm={magnetDrawX}
-          drawYMm={magnetDrawY}
-          drawAngleDeg={magnetDrawAngle}
-          isDragging={drag?.object === 'magnet'}
-          showDimension
-          badge={magnet2 ? '1' : undefined}
-          dragLabel={magnet2 ? 'Drag first permanent magnet' : 'Drag permanent magnet'}
-          rotateLabel={magnet2 ? 'Rotate first permanent magnet' : 'Rotate permanent magnet'}
-          onBeginDrag={(event) => beginDrag(event, 'magnet')}
-          onBeginRotate={(event) => beginRotation(event, 'magnet')}
-        />
-        {magnet2 ? (
-          <DraggableMagnetBody
-            drawXMm={magnet2DrawX}
-            drawYMm={magnet2DrawY}
-            drawAngleDeg={magnet2DrawAngle}
-            isDragging={drag?.object === 'magnet2'}
-            showDimension={false}
-            badge="2"
-            dragLabel="Drag second permanent magnet"
-            rotateLabel="Rotate second permanent magnet"
-            onBeginDrag={(event) => beginDrag(event, 'magnet2')}
-            onBeginRotate={(event) => beginRotation(event, 'magnet2')}
-          />
-        ) : null}
-        {steel && steelDimensions ? (
+        <rect className="ff-cad-domain" x="-50" y="-34" width="100" height="68" rx="1.6" />
+        <line className="ff-cad-axis" x1="-50" y1="0" x2="50" y2="0" />
+        <line className="ff-cad-axis" x1="0" y1="-34" x2="0" y2="34" />
+
+        {/* Ghosted open-air field lines so the learner sees the "before" field while placing steel */}
+        {showGhostField ? (
           <g
-            className={`follow-flux-draggable-object is-steel${drag?.object === 'steel' ? ' is-dragging' : ''}`}
-            transform={`translate(${steelDrawX} ${-steelDrawY}) rotate(${-steelDrawAngle})`}
-            onMouseDown={(event) => beginDrag(event, 'steel')}
+            className="ff-ghost-field"
+            transform={`translate(${magX} ${-magY}) rotate(${-magAng})`}
+            pointerEvents="none"
+          >
+            {LESSON_ONE_OPEN_AIR_FIELD.map((level, idx) => (
+              <g key={idx}>
+                {level.paths.map((pts, pIdx) => {
+                  const d: string[] = [];
+                  for (let i = 0; i + 1 < pts.length; i += 2) {
+                    d.push(`${i === 0 ? 'M' : 'L'} ${pts[i].toFixed(2)} ${(-pts[i + 1]).toFixed(2)}`);
+                  }
+                  return <path key={pIdx} d={d.join(' ')} />;
+                })}
+              </g>
+            ))}
+          </g>
+        ) : null}
+
+        {/* Pair gap highlight */}
+        {magnet2 && pairInfo ? (
+          <g className="ff-gap-marker" pointerEvents="none">
+            <rect x="-2" y="-7.5" width="4" height="15" rx="0.6" />
+            <text x="0" y="-10.5" textAnchor="middle">
+              {pairInfo.firstFacingPole} {pairInfo.arrangement === 'attract' ? '→' : '↔'} {pairInfo.secondFacingPole} · 4 mm gap
+            </text>
+          </g>
+        ) : null}
+
+        {renderMagnet(magX, magY, magAng, 'magnet', magnet2 ? '1' : undefined, !magnet2)}
+        {magnet2 ? renderMagnet(mag2X, mag2Y, mag2Ang, 'magnet2', '2', false) : null}
+
+        {steel && steelDims ? (
+          <g
+            className={`ff-cad-body is-steel${drag?.object === 'steel' ? ' is-dragging' : ''}`}
+            transform={`translate(${stX} ${-stY}) rotate(${-stAng})`}
+            onMouseDown={(e) => beginDrag(e, 'steel')}
             role="button"
-            aria-label="Drag steel object"
+            aria-label={`Drag ${steelDims.label} steel`}
           >
             {steel.shape === 'puck' ? (
-              <circle className="follow-flux-steel-object" cx={0} cy={0} r={8} />
+              <circle className="ff-cad-steel" cx="0" cy="0" r={steelDims.widthMm / 2} />
             ) : (
               <rect
-                className="follow-flux-steel-object"
-                x={-steelDimensions.widthMm / 2}
-                y={-steelDimensions.heightMm / 2}
-                width={steelDimensions.widthMm}
-                height={steelDimensions.heightMm}
-                rx="0.8"
+                className="ff-cad-steel"
+                x={-steelDims.widthMm / 2}
+                y={-steelDims.heightMm / 2}
+                width={steelDims.widthMm}
+                height={steelDims.heightMm}
+                rx="0.9"
               />
             )}
-            <text x={0} y={0.9} textAnchor="middle" className="follow-flux-steel-label" transform={`rotate(${steelDrawAngle} 0 0.9)`}>steel</text>
+            <text x="0" y="0.9" textAnchor="middle" className="ff-cad-steel-label" transform={`rotate(${stAng} 0 0.9)`}>
+              STEEL
+            </text>
             {steel.shape !== 'puck' ? (
               <>
-                <line
-                  className="follow-flux-rotation-stem"
-                  x1="0"
-                  y1={-steelDimensions.heightMm / 2}
-                  x2="0"
-                  y2={-steelDimensions.heightMm / 2 - 5}
-                />
+                <line className="ff-rot-stem" x1="0" y1={-steelDims.heightMm / 2} x2="0" y2={-steelDims.heightMm / 2 - 4.5} />
                 <circle
-                  className="follow-flux-rotation-handle"
+                  className="ff-rot-handle"
                   cx="0"
-                  cy={-steelDimensions.heightMm / 2 - 6}
-                  r="1.8"
-                  onMouseDown={(event) => beginRotation(event, 'steel')}
+                  cy={-steelDims.heightMm / 2 - 5.5}
+                  r="1.7"
+                  onMouseDown={(e) => beginRotation(e, 'steel')}
                   role="button"
-                  aria-label="Rotate steel object"
+                  aria-label="Rotate steel"
                 />
               </>
             ) : null}
@@ -985,395 +835,277 @@ const UnmeshedFieldDomain: React.FC<{
         ) : null}
       </svg>
     </div>
-  </div>
   );
 };
 
-const FluxGateReadout: React.FC<{ metrics: FollowFluxMetrics }> = ({ metrics }) => {
-  if (
-    metrics.north_face_mean_bn_t === undefined
-    || metrics.north_face_area_mm2 === undefined
-    || metrics.north_face_flux_wb === undefined
-    || metrics.teaching_depth_mm === undefined
-  ) return null;
+/** Interactive vertical Split A|B wipe comparator over two aligned FEA frames. */
+const SplitFieldComparator: React.FC<{
+  leftLabel: string;
+  rightLabel: string;
+  leftNode: React.ReactNode;
+  rightNode: React.ReactNode;
+}> = ({ leftLabel, rightLabel, leftNode, rightNode }) => {
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const [splitPct, setSplitPct] = React.useState(50);
+  const draggingRef = React.useRef(false);
+
+  const updateFromClientX = React.useCallback((clientX: number) => {
+    const rect = hostRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const pct = ((clientX - rect.left) / rect.width) * 100;
+    setSplitPct(Math.max(8, Math.min(92, pct)));
+  }, []);
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    draggingRef.current = true;
+    updateFromClientX(event.clientX);
+  };
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (draggingRef.current) updateFromClientX(event.clientX);
+  };
+  const onPointerEnd = () => { draggingRef.current = false; };
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft') { event.preventDefault(); setSplitPct((p) => Math.max(8, p - 4)); }
+    if (event.key === 'ArrowRight') { event.preventDefault(); setSplitPct((p) => Math.min(92, p + 4)); }
+  };
 
   return (
-    <section className="follow-flux-gate-readout" aria-label="North-face total flux measurement">
-      <header>
-        <div><strong>North-face flux surface</strong><span>Solver integral</span></div>
-        <code>&Phi; = &int; B<sub>n</sub> dA</code>
-      </header>
-      <div className="follow-flux-gate-equation" aria-label="Average normal flux density times gate area equals total flux">
-        <div><span>Mean B<sub>n</sub></span><strong>{formatTesla(metrics.north_face_mean_bn_t)}</strong></div>
-        <b>&times;</b>
-        <div><span>Surface area</span><strong>{metrics.north_face_area_mm2.toFixed(0)} mm<sup>2</sup></strong></div>
-        <b>=</b>
-        <div className="is-total"><span>Total &Phi;</span><strong>{formatMicroWebers(metrics.north_face_flux_wb)}</strong></div>
+    <div ref={hostRef} className="ff-split-host" aria-label={`Split comparison: ${leftLabel} vs ${rightLabel}`}>
+      <div className="ff-split-layer is-left">{leftNode}</div>
+      <div className="ff-split-layer is-right" style={{ clipPath: `inset(0 0 0 ${splitPct}%)` }}>
+        {rightNode}
       </div>
-      <p>
-        12 mm pole face &times; {metrics.teaching_depth_mm.toFixed(0)} mm assumed Z depth.
-        {metrics.south_face_flux_wb !== undefined
-          ? ` South-face surface: ${formatMicroWebers(metrics.south_face_flux_wb)}; flux may also cross the magnet's long faces.`
-          : ''}
-      </p>
-    </section>
-  );
-};
-
-const PhysicalDepthInset: React.FC<{
-  depthMm: number;
-  metrics: FollowFluxMetrics;
-  onDepthChange: (depthMm: number) => void;
-}> = ({ depthMm, metrics, onDepthChange }) => {
-  const frontX = 42;
-  const frontY = 73;
-  const magnetWidth = 142;
-  const magnetHeight = 50;
-  const magnetMiddleX = frontX + magnetWidth / 2;
-  const depthOffsetX = 26 + ((depthMm - 5) / 15) * 28;
-  const depthOffsetY = -depthOffsetX * 0.44;
-  const northX = frontX + magnetWidth;
-  const backY = frontY + depthOffsetY;
-  const fluxSurfaceCenterX = northX + depthOffsetX / 2;
-  const fluxSurfaceCenterY = frontY + magnetHeight / 2 + depthOffsetY / 2;
-  const fluxSurfaceLabelX = Math.min(250, northX + depthOffsetX + 26);
-  const fluxSurfaceLabelY = frontY + magnetHeight + 18;
-  const polygon = (points: Array<[number, number]>) => points.map(([x, y]) => `${x},${y}`).join(' ');
-  const frontTopFieldPath = `M ${northX} ${frontY + 12} C 258 58, 238 23, 148 19 C 70 16, 22 39, ${frontX} ${frontY + 12}`;
-  const frontBottomFieldPath = `M ${northX} ${frontY + 38} C 258 127, 238 157, 148 160 C 72 162, 24 143, ${frontX} ${frontY + 38}`;
-  const backTopFieldPath = `M ${northX + depthOffsetX} ${backY + 13} C 276 ${Math.max(13, backY - 10)}, 241 8, 151 10 C 82 9, 40 ${Math.max(17, backY - 5)}, ${frontX + depthOffsetX} ${backY + 13}`;
-  const backBottomFieldPath = `M ${northX + depthOffsetX} ${backY + 37} C 274 112, 239 145, 151 148 C 82 149, 42 125, ${frontX + depthOffsetX} ${backY + 37}`;
-  const illustrativeFieldPaths = [
-    backTopFieldPath,
-    frontTopFieldPath,
-    backBottomFieldPath,
-    frontBottomFieldPath,
-  ];
-
-  return (
-    <section id="follow-flux-depth-inset" className="follow-flux-depth-inset" aria-label="3D extrusion of the 2D magnetic solution">
-      <header>
-        <div><strong>Physical depth</strong><span>2D field paths repeated through Z</span></div>
-        <em>Illustrative · not 3D FEM</em>
-      </header>
-      <svg viewBox="0 0 290 168" role="img" aria-label={`Bar magnet extruded ${depthMm} millimeters along Z with illustrative magnetic field loops and a cyan north-pole flux surface`}>
-        <defs>
-          <marker id="follow-flux-depth-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" />
-          </marker>
-          <marker id="follow-flux-depth-field-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
-            <path className="is-field-marker" d="M 0 0 L 10 5 L 0 10 z" />
-          </marker>
-        </defs>
-
-        <g className="follow-flux-depth-field-lines" aria-label="Illustrative field paths copied from the 2D solution through the front and back Z planes">
-          {illustrativeFieldPaths.map((path, index) => (
-            <React.Fragment key={path}>
-              <path
-                className={`is-depth-field-line${index % 2 === 0 ? ' is-back-plane' : ' is-front-plane'}`}
-                d={path}
-                markerEnd="url(#follow-flux-depth-field-arrow)"
-              />
-              <path
-                className={`is-depth-field-flow${index % 2 === 0 ? ' is-back-plane' : ' is-front-plane'}`}
-                d={path}
-                style={{ animationDelay: `${index * -1.35}s` }}
-              />
-            </React.Fragment>
-          ))}
-        </g>
-
-        <polygon
-          className="is-magnet-top is-south"
-          points={polygon([
-            [frontX, frontY],
-            [magnetMiddleX, frontY],
-            [magnetMiddleX + depthOffsetX, backY],
-            [frontX + depthOffsetX, backY],
-          ])}
-        />
-        <polygon
-          className="is-magnet-top is-north"
-          points={polygon([
-            [magnetMiddleX, frontY],
-            [northX, frontY],
-            [northX + depthOffsetX, backY],
-            [magnetMiddleX + depthOffsetX, backY],
-          ])}
-        />
-        <polygon
-          className="is-magnet-side"
-          points={polygon([
-            [frontX, frontY],
-            [frontX + depthOffsetX, backY],
-            [frontX + depthOffsetX, backY + magnetHeight],
-            [frontX, frontY + magnetHeight],
-          ])}
-        />
-        <rect className="is-magnet-front is-south" x={frontX} y={frontY} width={magnetWidth / 2} height={magnetHeight} rx="2" />
-        <rect className="is-magnet-front is-north" x={magnetMiddleX} y={frontY} width={magnetWidth / 2} height={magnetHeight} rx="2" />
-        <text className="is-pole-label" x={frontX + magnetWidth * 0.25} y={frontY + 31}>S</text>
-        <text className="is-pole-label" x={frontX + magnetWidth * 0.75} y={frontY + 31}>N</text>
-
-        <polygon
-          className="is-flux-surface"
-          points={polygon([
-            [northX, frontY],
-            [northX + depthOffsetX, backY],
-            [northX + depthOffsetX, backY + magnetHeight],
-            [northX, frontY + magnetHeight],
-          ])}
-        />
-        {[0.22, 0.5, 0.78].map((fraction) => {
-          const arrowStartX = northX + depthOffsetX * fraction;
-          const arrowStartY = frontY + depthOffsetY * fraction + magnetHeight * fraction;
-          return (
-            <line
-              key={fraction}
-              className="is-b-arrow"
-              x1={arrowStartX}
-              y1={arrowStartY}
-              x2={arrowStartX + 27}
-              y2={arrowStartY}
-              markerEnd="url(#follow-flux-depth-arrow)"
-            />
-          );
-        })}
-        <text className="is-surface-label" x={northX + depthOffsetX + 29} y={backY + magnetHeight / 2 + 3}>B</text>
-        <g className="is-flux-surface-callout">
-          <line
-            x1={fluxSurfaceCenterX}
-            y1={fluxSurfaceCenterY}
-            x2={fluxSurfaceLabelX}
-            y2={fluxSurfaceLabelY - 7}
-          />
-          <rect x={fluxSurfaceLabelX - 30} y={fluxSurfaceLabelY - 10} width="60" height="15" rx="3" />
-          <text x={fluxSurfaceLabelX} y={fluxSurfaceLabelY}>Flux surface</text>
-        </g>
-
-        <g className="follow-flux-depth-axes" transform="translate(32 150)">
-          <line x1="0" y1="0" x2="35" y2="0" markerEnd="url(#follow-flux-depth-arrow)" />
-          <text x="41" y="4">X</text>
-          <line x1="0" y1="0" x2="0" y2="-30" markerEnd="url(#follow-flux-depth-arrow)" />
-          <text x="-4" y="-36">Y</text>
-          <line x1="0" y1="0" x2="24" y2="-18" markerEnd="url(#follow-flux-depth-arrow)" />
-          <text x="28" y="-20">Z</text>
-        </g>
-        <text className="is-dimension-label" x={frontX - 8} y={frontY + magnetHeight / 2} transform={`rotate(-90 ${frontX - 8} ${frontY + magnetHeight / 2})`}>12 mm</text>
-        <text className="is-depth-label" x={northX + depthOffsetX / 2 - 10} y={backY - 8}>{depthMm} mm Z</text>
-      </svg>
-      <label className="follow-flux-depth-slider">
-        <span><strong>Assumed out-of-plane depth</strong><em>{depthMm} mm</em></span>
-        <input
-          type="range"
-          min={5}
-          max={20}
-          step={1}
-          value={depthMm}
-          onInput={(event) => onDepthChange(Number(event.currentTarget.value))}
-          aria-label={`Assumed out-of-plane depth ${depthMm} millimeters`}
-        />
-        <small><span>5</span><span>10</span><span>20 mm</span></small>
-      </label>
-      <div className="follow-flux-depth-result" aria-live="polite">
-        <span><b>B</b> unchanged</span>
-        <span><b>Area</b> {metrics.north_face_area_mm2?.toFixed(0) ?? '—'} mm<sup>2</sup></span>
-        <span><b>&Phi;</b> {formatMicroWebers(metrics.north_face_flux_wb)}</span>
+      <div className="ff-split-tag is-left">{leftLabel}</div>
+      <div className="ff-split-tag is-right">{rightLabel}</div>
+      <div
+        className="ff-split-divider"
+        style={{ left: `${splitPct}%` }}
+        role="slider"
+        tabIndex={0}
+        aria-label="Drag to compare before and after fields"
+        aria-valuemin={8}
+        aria-valuemax={92}
+        aria-valuenow={Math.round(splitPct)}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        onKeyDown={onKeyDown}
+      >
+        <span className="ff-split-knob" aria-hidden="true">↔</span>
       </div>
-    </section>
-  );
-};
-
-const ComparisonMetric: React.FC<{
-  label: string;
-  air: number;
-  steel: number;
-  lowerIsBetter?: boolean;
-  formatter?: (value: number) => string;
-  detail?: string;
-  firstLabel?: string;
-  secondLabel?: string;
-}> = ({
-  label,
-  air,
-  steel,
-  lowerIsBetter = false,
-  formatter = formatTesla,
-  detail,
-  firstLabel = 'Air',
-  secondLabel = 'Steel',
-}) => {
-  const change = percentChange(air, steel);
-  const displayedChange = change === null || Math.abs(change) < 0.5 ? 0 : Math.round(change);
-  const favorable = change !== null && (lowerIsBetter ? change <= 0 : change >= 0);
-  return (
-    <div className="follow-flux-comparison-metric">
-      <div className="follow-flux-comparison-metric-heading">
-        <strong title={detail ?? (lowerIsBetter ? 'Near the outer boundary' : 'Beside the magnet ends')}>{label}</strong>
-      </div>
-      <div className="follow-flux-comparison-values">
-        <div><span>{firstLabel}</span><strong>{formatter(air)}</strong></div>
-        <div className="is-steel"><span>{secondLabel}</span><strong>{formatter(steel)}</strong></div>
-      </div>
-      {change !== null ? (
-        <span
-          className={`follow-flux-comparison-change${favorable ? ' is-favorable' : ''}`}
-          title={`Change from ${firstLabel} to ${secondLabel}`}
-        >
-          {displayedChange > 0 ? '+' : ''}{displayedChange}%
-          <small>vs {firstLabel.toLowerCase()}</small>
-        </span>
-      ) : null}
     </div>
   );
 };
 
-export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxProps> = ({
+const LessonOneLab: React.FC<LearningLessonOneFollowFluxProps & { onRestart: () => void }> = ({
   onBackToCatalog,
   stage,
   onStageChange,
   onHeaderProgressChange,
+  onRestart,
 }) => {
   const [internalStage, setInternalStage] = React.useState<LearningLessonStage>('design');
   const requestedStage = stage ?? internalStage;
   const lessonStage: LearningLessonStage = requestedStage === 'mesh' ? 'solve' : requestedStage;
-  /** Lesson-local: the pair phase rides on the shared 'solve' stage. */
   const [pairPhaseOpen, setPairPhaseOpen] = React.useState(false);
-  const lessonPhase: LessonOnePhase = lessonStage === 'design'
-    ? 'design'
-    : pairPhaseOpen ? 'pair' : 'solve';
-  const [prediction, setPrediction] = useLessonSessionState<Prediction | null>(
-    LESSON_ID, 'prediction', null, oneOf<Prediction>(['closed-loop', 'stops', 'straight']),
+  const lessonPhase: LessonOnePhase = lessonStage === 'design' ? 'design' : pairPhaseOpen ? 'pair' : 'solve';
+
+  // Persisted step progress
+  const [sourceAnswer, setSourceAnswer] = useLessonSessionState<SourceAnswer | null>(
+    LESSON_ID, 'sourceAnswer', null, oneOf<SourceAnswer>(['charges', 'material', 'loops']),
   );
-  // How far the student got, kept for the tab so a reload does not lock the
-  // later steps again. The solved fields are not kept; they are solved again.
-  const [airReached, setAirReached] = useLessonSessionState(LESSON_ID, 'airReached', false);
+  const [sourceDone, setSourceDone] = useLessonSessionState(LESSON_ID, 'sourceDone', false);
+  const [steelPrediction, setSteelPrediction] = useLessonSessionState<SteelPrediction | null>(
+    LESSON_ID, 'steelPrediction', null, oneOf<SteelPrediction>(['away', 'unchanged', 'into-steel']),
+  );
+  const [steelInsightAnswer, setSteelInsightAnswer] = useLessonSessionState<SteelInsightAnswer | null>(
+    LESSON_ID, 'steelInsightAnswer', null, oneOf<SteelInsightAnswer>(['stronger-magnet', 'larger-area', 'lower-reluctance']),
+  );
+  const [attractPrediction, setAttractPrediction] = useLessonSessionState<AttractPrediction | null>(
+    LESSON_ID, 'attractPrediction', null, oneOf<AttractPrediction>(['separate', 'one-loop', 'cancel']),
+  );
+  const [repelPrediction, setRepelPrediction] = useLessonSessionState<RepelPrediction | null>(
+    LESSON_ID, 'repelPrediction', null, oneOf<RepelPrediction>(['cross', 'unchanged', 'quiet-gap']),
+  );
   const [steelReached, setSteelReached] = useLessonSessionState(LESSON_ID, 'steelReached', false);
   const [pairReached, setPairReached] = useLessonSessionState(LESSON_ID, 'pairReached', false);
   const [reviewReached, setReviewReached] = useLessonSessionState(LESSON_ID, 'reviewReached', false);
-  // The phase the lesson was left in, read once when it opens.
-  const storedPhaseRef = React.useRef(readLessonSession(LESSON_ID).stage);
-  // Set once the solve functions exist; the step buttons defined above them call it.
-  const restoreLabRef = React.useRef<(openPair: boolean) => void>(() => undefined);
+
+  // Step 1 3D source state
+  const [coilView, setCoilView] = React.useState<MagnetCoilView>('magnet');
+  const [coilStop, setCoilStop] = React.useState(0);
+  const [coil3DUnavailable, setCoil3DUnavailable] = React.useState(false);
+
+  // Solved FEA frames + in-memory cache & in-flight deduplication for 0ms instant switching
+  const solveCacheRef = React.useRef<Map<string, FollowFluxFieldData>>(new Map());
+  const inFlightCacheRef = React.useRef<Map<string, Promise<FollowFluxFieldData>>>(new Map());
   const [airSolve, setAirSolve] = React.useState<FollowFluxFieldData | null>(null);
   const [steelSolve, setSteelSolve] = React.useState<FollowFluxFieldData | null>(null);
-  const [steelInsightAnswer, setSteelInsightAnswer] = useLessonSessionState<SteelInsightAnswer | null>(
-    LESSON_ID, 'steelInsightAnswer', null,
-    oneOf<SteelInsightAnswer>(['lower-reluctance', 'stronger-magnet', 'larger-area']),
-  );
   const [pairAttractSolve, setPairAttractSolve] = React.useState<FollowFluxFieldData | null>(null);
   const [pairRepelSolve, setPairRepelSolve] = React.useState<FollowFluxFieldData | null>(null);
   const [solveView, setSolveView] = React.useState<SolveView>('air');
+  const [splitCompare, setSplitCompare] = React.useState(false);
+
+  // Layer & tool controls
   const [showFieldLines, setShowFieldLines] = React.useState(true);
-  const [showFluxDensity, setShowFluxDensity] = React.useState(false);
+  const [showFluxDensity, setShowFluxDensity] = React.useState(true);
   const [meshEdgesVisible, setMeshEdgesVisible] = React.useState(false);
+  const [feaOnly, setFeaOnly] = React.useState(false);
   const [showPhysicalDepth, setShowPhysicalDepth] = React.useState(false);
   const [depth3DUnavailable, setDepth3DUnavailable] = React.useState(false);
-  const handleDepth3DUnavailable = React.useCallback(() => setDepth3DUnavailable(true), []);
   const [assumedDepthMm, setAssumedDepthMm] = React.useState(10);
-  const [steelPlacement, setSteelPlacement] = React.useState<SteelPlacement>({
-    shape: 'bar',
-    xMm: STEEL_SHAPES.bar.defaultX,
-    yMm: STEEL_SHAPES.bar.defaultY,
-    angleDeg: 0,
-  });
-  const [magnetPlacement, setMagnetPlacement] = React.useState<MagnetPlacement>({
-    xMm: 0,
-    yMm: 0,
-    angleDeg: 0,
-  });
+  const [fieldTool, setFieldTool] = React.useState<FieldTool>('probe');
+  const [probeReading, setProbeReading] = React.useState<FieldProbeReading | null>(null);
+  const [tracedLines, setTracedLines] = React.useState<TracedLine[]>([]);
+  const [fieldGate, setFieldGate] = React.useState<[FieldPoint, FieldPoint]>([[24, -10], [24, 10]]);
+  const traceIdRef = React.useRef(0);
+  const [zoomSlot, setZoomSlot] = React.useState<HTMLSpanElement | null>(null);
+
+  // Fixture geometry & magnet grade state
+  const [magnetGrade, setMagnetGrade] = useLessonSessionState<MagnetGradeId>(
+    LESSON_ID, 'magnetGrade', 'n42', oneOf<MagnetGradeId>(MAGNET_GRADE_ORDER),
+  );
+  const activeMagnet = MAGNET_GRADES[magnetGrade];
+  const magnetScale = activeMagnet.brT / BASELINE_MAGNET_BR_T;
+  const [magnetPlacement, setMagnetPlacement] = React.useState<MagnetPlacement>({ xMm: 0, yMm: 0, angleDeg: 0 });
   const [magnet2Placement, setMagnet2Placement] = React.useState<MagnetPlacement>(PAIR_LAYOUT.second);
+  const [steelPlacement, setSteelPlacement] = React.useState<SteelPlacement>({
+    shape: 'bar', xMm: STEEL_SHAPES.bar.defaultX, yMm: STEEL_SHAPES.bar.defaultY, angleDeg: 0,
+  });
+  const [selectedFixtureObject, setSelectedFixtureObject] = React.useState<DraggableFixtureObject>('steel');
+  const [staleView, setStaleView] = React.useState<Record<SolveView, boolean>>({ air: false, steel: false, pair: false });
+  const [autoSolving, setAutoSolving] = React.useState(false);
+  const autoSolveSeq = React.useRef(0);
+
+  // Interactive 4-question check state (left panel Q1..Q4, center shows live evidence!)
+  const [quizOpen, setQuizOpen] = React.useState(false);
+  const [activeCheckIndex, setActiveCheckIndex] = React.useState(0);
+  const [checkAnswers, setCheckAnswers] = React.useState<Record<string, number>>({});
+  const quizPassed = CHECK_QUESTIONS.every((q) => checkAnswers[q.id] === q.correctIndex);
+
   const [busy, setBusy] = React.useState<'air-solve' | 'steel-solve' | 'pair-solve' | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [quizOpen, setQuizOpen] = React.useState(false);
-  const [quizPassed, setQuizPassed] = React.useState(false);
-  // Both panels stay docked beside the canvas, as in the motor workspace.
-  const inspectorRef = React.useRef<HTMLElement | null>(null);
-  const quickCheckRef = React.useRef<HTMLElement | null>(null);
-  const [inspectorFlash, setInspectorFlash] = React.useState(false);
-  // The viewer draws its zoom buttons into the dock's title bar.
-  const [zoomSlot, setZoomSlot] = React.useState<HTMLSpanElement | null>(null);
-  const [pairComparisonReviewed, setPairComparisonReviewed] = React.useState(false);
-  const [selectedFixtureObject, setSelectedFixtureObject] = React.useState<DraggableFixtureObject>('magnet');
-  const [hasManipulatedFixture, setHasManipulatedFixture] = React.useState(false);
-  const autoSolveSeq = React.useRef(0);
+  const storedPhaseRef = React.useRef(readLessonSession(LESSON_ID).stage);
+  const restoreLabRef = React.useRef<(openPair: boolean) => void>(() => undefined);
+
   const { isLessonComplete, setLessonComplete } = useLearningProgress();
   const solveClient = useLessonSolveClient();
+  const webFlux = useLessonInputGrid().followFlux;
+  const fixedObjects = React.useMemo<readonly DraggableFixtureObject[] | undefined>(
+    () => (webFlux?.magnetsFixed ? ['magnet', 'magnet2'] : undefined),
+    [webFlux],
+  );
   const lessonComplete = isLessonComplete(LESSON_ID);
 
-  const predictionCorrect = prediction === 'closed-loop';
+  // Cached & deduplicated solver call — makes view & shape switching 0ms instant!
+  const fetchFollowFluxCached = React.useCallback(async (opts: FollowFluxOptions): Promise<FollowFluxFieldData> => {
+    const key = solveCacheKey(opts);
+    const cached = solveCacheRef.current.get(key);
+    if (cached) return cached;
+    const existing = inFlightCacheRef.current.get(key);
+    if (existing) return existing;
+    const promise = solveClient.fetchFollowFluxSolve(opts)
+      .then((result) => {
+        solveCacheRef.current.set(key, result);
+        return result;
+      })
+      .finally(() => {
+        inFlightCacheRef.current.delete(key);
+      });
+    inFlightCacheRef.current.set(key, promise);
+    return promise;
+  }, [solveClient]);
+
+  // Quietly prefetch the open-air baseline on Step 1 on desktop so Step 2 opens
+  // instantaneously; skip on web where precomputed R2 responses are already instant.
+  React.useEffect(() => {
+    if (airSolve || solveClient.inputGrid) return;
+    let cancelled = false;
+    void fetchFollowFluxCached({
+      steelReturn: false,
+      magnetCenterXMm: 0,
+      magnetCenterYMm: 0,
+      magnetAngleDeg: 0,
+      meshDensity: 'normal',
+    }).then((result) => {
+      if (!cancelled) setAirSolve((cur) => cur ?? result);
+    }).catch(() => {
+      // Ignore silent warm-up failure; explicit solve will surface errors if backend is down.
+    });
+    return () => { cancelled = true; };
+  }, [airSolve, fetchFollowFluxCached, solveClient]);
+
+  const sourceCorrect = sourceAnswer === 'loops';
+  const coilFraction = COIL_CURRENT_STOPS[coilStop];
   const steelInsightCorrect = steelInsightAnswer === 'lower-reluctance';
   const bothSolved = Boolean(airSolve && steelSolve);
-  // A finished lesson reopens with every step available.
-  const predictionDone = lessonComplete || predictionCorrect;
-  const airDone = lessonComplete || airReached || Boolean(airSolve);
+  const pairExperimentComplete = Boolean(pairAttractSolve && pairRepelSolve);
+
+  const labOpenable = lessonComplete || sourceDone;
   const pairOpenable = lessonComplete || pairReached || (bothSolved && steelInsightCorrect);
-  const checkOpenable = lessonComplete || reviewReached || pairComparisonReviewed;
+  const checkOpenable = lessonComplete || reviewReached || pairExperimentComplete;
 
   React.useEffect(() => {
-    if (airSolve) setAirReached(true);
     if (steelSolve) setSteelReached(true);
     if (bothSolved && steelInsightCorrect && pairPhaseOpen) setPairReached(true);
-    if (pairComparisonReviewed) setReviewReached(true);
-  }, [
-    airSolve, bothSolved, pairComparisonReviewed, pairPhaseOpen, setAirReached, setPairReached,
-    setReviewReached, setSteelReached, steelInsightCorrect, steelSolve,
-  ]);
+    if (pairExperimentComplete) setReviewReached(true);
+  }, [bothSolved, pairExperimentComplete, pairPhaseOpen, setPairReached, setReviewReached, setSteelReached, steelInsightCorrect, steelSolve]);
+
+  React.useEffect(() => {
+    if ((reviewReached || pairExperimentComplete) && quizPassed) {
+      setLessonComplete(LESSON_ID, true);
+    }
+  }, [pairExperimentComplete, quizPassed, reviewReached, setLessonComplete]);
+
   const steelPlacementValid = steelPlacementIsValid(steelPlacement, magnetPlacement);
   const magnetPlacementValid = magnetPlacementIsValid(magnetPlacement);
   const magnet2PlacementValid = magnet2PlacementIsValid(magnet2Placement, magnetPlacement);
   const pairFacing = pairPoleFacing(magnetPlacement, magnet2Placement);
   const pairArrangement = pairFacing?.arrangement ?? null;
-  const pairExperimentComplete = Boolean(pairAttractSolve && pairRepelSolve);
+  const shownAirSolve = React.useMemo(() => scaleFollowFluxData(airSolve, magnetScale), [airSolve, magnetScale]);
+  const shownSteelSolve = React.useMemo(() => scaleFollowFluxData(steelSolve, magnetScale), [steelSolve, magnetScale]);
+  const shownPairAttractSolve = React.useMemo(() => scaleFollowFluxData(pairAttractSolve, magnetScale), [pairAttractSolve, magnetScale]);
+  const shownPairRepelSolve = React.useMemo(() => scaleFollowFluxData(pairRepelSolve, magnetScale), [pairRepelSolve, magnetScale]);
+
   const activePairSolve = pairArrangement === 'attract'
-    ? pairAttractSolve
-    : pairArrangement === 'repel' ? pairRepelSolve : null;
-  const anyPairSolve = activePairSolve ?? pairRepelSolve ?? pairAttractSolve;
-  const steelDimensions = STEEL_SHAPES[steelPlacement.shape];
-  const steelPlacementExtents = steelPlacement.shape === 'puck'
-    ? { x: 8, y: 8 }
-    : rotatedRectExtents(
-      steelDimensions.widthMm / 2,
-      steelDimensions.heightMm / 2,
-      steelPlacement.angleDeg,
-    );
+    ? shownPairAttractSolve
+    : pairArrangement === 'repel' ? shownPairRepelSolve : null;
+  const anyPairSolve = activePairSolve ?? shownPairRepelSolve ?? shownPairAttractSolve;
+
   const activeData = solveView === 'pair'
     ? activePairSolve
-    : solveView === 'steel' ? steelSolve : airSolve;
-  const airMetrics = airSolve?.metrics
-    ? scaleFluxMetricsForDepth(airSolve.metrics, assumedDepthMm)
-    : null;
-  const steelMetrics = steelSolve?.metrics
-    ? scaleFluxMetricsForDepth(steelSolve.metrics, assumedDepthMm)
-    : null;
-  const pairAttractMetrics = pairAttractSolve?.metrics
-    ? scaleFluxMetricsForDepth(pairAttractSolve.metrics, assumedDepthMm)
-    : null;
-  const pairRepelMetrics = pairRepelSolve?.metrics
-    ? scaleFluxMetricsForDepth(pairRepelSolve.metrics, assumedDepthMm)
-    : null;
-  const activeMetrics = activeData?.metrics
-    ? scaleFluxMetricsForDepth(activeData.metrics, assumedDepthMm)
-    : null;
-  const inspectorTitle = solveView === 'pair' && pairAttractMetrics && pairRepelMetrics
-    ? 'N→S vs N↔N'
-    : airMetrics && steelMetrics && solveView !== 'pair'
-      ? 'Air vs steel'
-      : activeMetrics
-        ? solveView === 'pair' ? 'Two magnets' : solveView === 'steel' ? 'Steel return path' : 'Open-air field'
-        : 'Solve evidence';
-  const inspectorSummary = solveView === 'pair' && pairAttractMetrics && pairRepelMetrics
-    ? 'Same magnets. Different path.'
-    : airMetrics && steelMetrics && solveView !== 'pair'
-      ? 'Same magnet. Easier return path.'
-      : activeMetrics
-        ? 'One solved frame. Three useful measurements.'
-        : 'Solve the field to reveal the evidence.';
-  /**
-   * Moves between Lesson 1's phases while reporting only the three stages the
-   * hosts understand: the pair phase is a 'solve' stage as far as they are
-   * concerned, so App.tsx's `LearningLessonStage` state stays valid.
-   */
+    : solveView === 'steel' ? shownSteelSolve : shownAirSolve;
+
+  // Build spatial index once per solved mesh for 60fps hover probing
+  const fieldMesh = React.useMemo<FieldMesh | null>(() => (
+    activeData?.az_nodal ? { nodes: activeData.nodes_mm, triangles: activeData.triangles, az: activeData.az_nodal } : null
+  ), [activeData]);
+  const spatialIndex = React.useMemo(() => (fieldMesh ? createFieldSpatialIndex(fieldMesh) : null), [fieldMesh]);
+
+  React.useEffect(() => {
+    setTracedLines([]);
+    setProbeReading(null);
+  }, [activeData]);
+
+  const gateReading = React.useMemo(() => (
+    fieldTool === 'gate' && fieldMesh ? gateFlux(fieldMesh, fieldGate[0], fieldGate[1], assumedDepthMm) : null
+  ), [assumedDepthMm, fieldGate, fieldMesh, fieldTool]);
+
+  const addTracedLine = React.useCallback((line: Omit<TracedLine, 'id'>) => {
+    traceIdRef.current += 1;
+    setTracedLines((current) => [...current.slice(-7), { ...line, id: traceIdRef.current }]);
+  }, []);
+
+  const airMetrics = shownAirSolve?.metrics ? scaleFluxMetricsForDepth(shownAirSolve.metrics, assumedDepthMm) : null;
+  const steelMetrics = shownSteelSolve?.metrics ? scaleFluxMetricsForDepth(shownSteelSolve.metrics, assumedDepthMm) : null;
+  const pairAttractMetrics = shownPairAttractSolve?.metrics ? scaleFluxMetricsForDepth(shownPairAttractSolve.metrics, assumedDepthMm) : null;
+  const pairRepelMetrics = shownPairRepelSolve?.metrics ? scaleFluxMetricsForDepth(shownPairRepelSolve.metrics, assumedDepthMm) : null;
+  const activeMetrics = activeData?.metrics ? scaleFluxMetricsForDepth(activeData.metrics, assumedDepthMm) : null;
+
   const setLessonPhase = React.useCallback((next: LessonOnePhase) => {
     setPairPhaseOpen(next === 'pair');
     const sharedStage: LearningLessonStage = next === 'design' ? 'design' : 'solve';
@@ -1381,86 +1113,11 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
     onStageChange?.(sharedStage);
   }, [onStageChange]);
 
-  const activeProgressStepId: LessonOneProgressStepId = quizOpen
+  const activeStepId: LessonOneStepId = quizOpen
     ? 'check'
     : lessonPhase === 'design'
-      ? 'predict'
-      : lessonPhase === 'pair'
-        ? 'pair'
-        : !airSolve
-          ? 'air'
-          : 'steel';
-
-  const selectProgressStep = React.useCallback((stepId: string) => {
-    const next = stepId as LessonOneProgressStepId;
-    if (next === 'predict') {
-      setQuizOpen(false);
-      setSolveView('air');
-      setLessonPhase('design');
-    } else if (next === 'air' && predictionDone) {
-      setQuizOpen(false);
-      setSolveView('air');
-      setLessonPhase('solve');
-    } else if (next === 'steel' && airDone) {
-      setQuizOpen(false);
-      setSolveView('steel');
-      setLessonPhase('solve');
-    } else if (next === 'pair' && pairOpenable) {
-      setQuizOpen(false);
-      if (bothSolved) {
-        setSolveView('pair');
-        setLessonPhase('pair');
-      } else {
-        // Reopened without its solved fields: the one-magnet fields are solved
-        // again first, then the two-magnet step opens.
-        restoreLabRef.current(true);
-      }
-    } else if (next === 'check' && checkOpenable) {
-      setLessonPhase('pair');
-      setQuizOpen(true);
-    }
-  }, [airDone, bothSolved, checkOpenable, pairOpenable, predictionDone, setLessonPhase]);
-
-  const lessonProgressSteps = React.useMemo<LearningLessonProgressStep[]>(() => [
-    { id: 'predict', label: 'Predict', complete: predictionCorrect, available: true },
-    { id: 'air', label: 'Open air', complete: Boolean(airSolve), available: predictionDone },
-    { id: 'steel', label: 'Add steel', complete: Boolean(steelSolve) && steelInsightCorrect, available: airDone },
-    { id: 'pair', label: 'Two magnets', complete: pairComparisonReviewed || reviewReached, available: pairOpenable },
-    { id: 'check', label: 'Check', complete: quizPassed, available: checkOpenable },
-  ], [
-    airDone, airSolve, checkOpenable, pairComparisonReviewed, pairOpenable, predictionCorrect,
-    predictionDone, quizPassed, reviewReached, steelInsightCorrect, steelSolve,
-  ]);
-
-  const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
-    lessonNumber: 1,
-    lessonCount: 10,
-    title: 'Follow the flux',
-    currentStepId: activeProgressStepId,
-    steps: lessonProgressSteps,
-    onStepSelect: selectProgressStep,
-  }), [activeProgressStepId, lessonProgressSteps, selectProgressStep]);
-  const currentGoal = LESSON_ONE_GOALS[activeProgressStepId];
-  const currentStepNumber = Math.max(1, lessonProgressSteps.findIndex((item) => item.id === activeProgressStepId) + 1);
-
-  React.useEffect(() => {
-    onHeaderProgressChange?.(headerProgress);
-  }, [headerProgress, onHeaderProgressChange]);
-
-  React.useEffect(() => {
-    // reviewReached stands in for the pair lab after a reload: the Check step
-    // is open then, so passing it must record the lesson as complete (#259).
-    const pairLabDone = reviewReached || (bothSolved && pairExperimentComplete && pairComparisonReviewed);
-    if (pairLabDone && quizPassed) {
-      setLessonComplete(LESSON_ID, true);
-    }
-  }, [bothSolved, pairComparisonReviewed, pairExperimentComplete, quizPassed, reviewReached, setLessonComplete]);
-
-  React.useEffect(() => {
-    if (!pairExperimentComplete) return;
-    setPairComparisonReviewed(false);
-    setSolveView('pair');
-  }, [pairExperimentComplete]);
+      ? 'source'
+      : lessonPhase === 'pair' ? 'pair' : 'steel';
 
   const runAction = async (kind: NonNullable<typeof busy>, action: () => Promise<void>) => {
     setBusy(kind);
@@ -1468,14 +1125,14 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
     try {
       await action();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The lesson solver could not complete this step.');
+      setError(caught instanceof Error ? caught.message : 'The local solver could not complete this step.');
     } finally {
       setBusy(null);
     }
   };
 
-  const solveAir = () => runAction('air-solve', async () => {
-    const result = await solveClient.fetchFollowFluxSolve({
+  const solveAir = React.useCallback(() => runAction('air-solve', async () => {
+    const result = await fetchFollowFluxCached({
       steelReturn: false,
       magnetCenterXMm: magnetPlacement.xMm,
       magnetCenterYMm: magnetPlacement.yMm,
@@ -1483,12 +1140,11 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
       meshDensity: 'normal',
     });
     setAirSolve(result);
-    setSolveView('air');
     setStaleView((prev) => ({ ...prev, air: false }));
-  });
+  }), [fetchFollowFluxCached, magnetPlacement]);
 
-  const solveSteel = () => runAction('steel-solve', async () => {
-    const result = await solveClient.fetchFollowFluxSolve({
+  const solveSteel = React.useCallback(() => runAction('steel-solve', async () => {
+    const result = await fetchFollowFluxCached({
       steelReturn: true,
       steelShape: steelPlacement.shape,
       steelCenterXMm: steelPlacement.xMm,
@@ -1501,12 +1157,13 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
     });
     setSteelSolve(result);
     setSolveView('steel');
+    setSplitCompare(false);
     setStaleView((prev) => ({ ...prev, steel: false }));
-  });
+  }), [fetchFollowFluxCached, magnetPlacement, steelPlacement]);
 
-  const solvePair = () => runAction('pair-solve', async () => {
-    if (!pairArrangement) throw new Error('Point both magnets along the line between their centres before solving.');
-    const result = await solveClient.fetchFollowFluxSolve({
+  const solvePair = React.useCallback(() => runAction('pair-solve', async () => {
+    if (!pairArrangement) throw new Error('Align both magnets facing each other before solving.');
+    const result = await fetchFollowFluxCached({
       steelReturn: false,
       magnetCenterXMm: magnetPlacement.xMm,
       magnetCenterYMm: magnetPlacement.yMm,
@@ -1520,164 +1177,36 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
     if (pairArrangement === 'attract') setPairAttractSolve(result);
     else setPairRepelSolve(result);
     setSolveView('pair');
+    setSplitCompare(false);
     setStaleView((prev) => ({ ...prev, pair: false }));
-  });
+  }), [fetchFollowFluxCached, magnet2Placement, magnetPlacement, pairArrangement]);
 
-  // Back into the lab after a reload, a trip to the catalog, or a jump to a
-  // later step of a finished lesson: solve the one-magnet fields again with
-  // the default layout (each takes about half a second), then open the
-  // two-magnet step if that is where the student was going.
   restoreLabRef.current = (openPair: boolean) => {
     setLessonPhase('solve');
+    setSplitCompare(false);
     void (async () => {
       if (!airSolve) await solveAir();
       if (!steelSolve && (openPair || steelReached)) await solveSteel();
+      else if (!openPair) {
+        setSolveView('steel');
+        setSelectedFixtureObject('steel');
+      }
       if (openPair) {
         setSolveView('pair');
         setLessonPhase('pair');
       }
     })();
   };
-  useLessonResume(LESSON_ID, lessonPhase, predictionDone ? () => {
-    const openPair = storedPhaseRef.current === 'pair' && pairOpenable;
-    if (airReached || openPair) restoreLabRef.current(openPair);
-    else setLessonPhase('solve');
+
+  useLessonResume(LESSON_ID, lessonPhase, labOpenable ? () => {
+    restoreLabRef.current(storedPhaseRef.current === 'pair' && pairOpenable);
   } : null);
 
-  const flipMagnet2ForComparison = () => {
-    autoSolveSeq.current += 1;
-    setAutoSolving(false);
-    setPairComparisonReviewed(false);
-    const angleDeg = normalizeAngleDeg(magnet2Placement.angleDeg + 180);
-    const extents = rotatedRectExtents(18, 6, angleDeg);
-    setMagnet2Placement({
-      ...magnet2Placement,
-      xMm: Math.max(-(48 - extents.x), Math.min(48 - extents.x, magnet2Placement.xMm)),
-      yMm: Math.max(-(32 - extents.y), Math.min(32 - extents.y, magnet2Placement.yMm)),
-      angleDeg,
-    });
-    setStaleView((prev) => ({ ...prev, pair: true }));
-    setQuizOpen(false);
-  };
-
-  const primaryLabel = lessonPhase === 'design'
-    ? predictionCorrect
-      ? 'Next: Solve'
-      : prediction
-        ? 'Try another answer →'
-        : 'Choose a prediction →'
-    : quizOpen
-      ? 'Quiz in progress'
-      : lessonPhase === 'pair'
-        ? !pairAttractSolve
-          ? busy === 'pair-solve' ? 'Solving N facing S…' : 'Solve N facing S'
-          : !pairRepelSolve
-            ? pairArrangement === 'attract'
-              ? 'Next: Flip magnet 2'
-              : busy === 'pair-solve' ? 'Solving N facing N…' : 'Solve N facing N'
-            : pairComparisonReviewed
-              ? 'Finish lab: Quiz'
-              : 'Review comparison'
-        : !airSolve
-          ? busy === 'air-solve' ? 'Preparing + solving open air…' : 'Solve open air'
-          : !steelSolve
-            ? solveView === 'air'
-              ? 'Next: Add steel object'
-              : busy === 'steel-solve' ? 'Preparing + solving with steel…' : 'Solve with steel'
-            : steelInsightCorrect
-              ? 'Next: Two magnets'
-              : steelInsightAnswer
-                ? 'Try another answer ↑'
-                : 'Answer the quick check ↑';
-
-  const handlePrimary = () => {
-    if (lessonPhase === 'design') {
-      if (predictionCorrect) setLessonPhase('solve');
-      return;
-    }
-    if (lessonPhase === 'pair') {
-      if (!pairAttractSolve) void solvePair();
-      else if (!pairRepelSolve) {
-        if (pairArrangement === 'attract') flipMagnet2ForComparison();
-        else void solvePair();
-      }
-      else if (!pairComparisonReviewed) {
-        // The comparison is already on screen in the Inspect panel: draw the
-        // eye to it, then let the next click move on to the check.
-        setPairComparisonReviewed(true);
-        inspectorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        setInspectorFlash(true);
-        window.setTimeout(() => setInspectorFlash(false), 1_600);
-      } else setQuizOpen(true);
-      return;
-    }
-    if (!airSolve) void solveAir();
-    else if (!steelSolve) {
-      if (solveView === 'air') setSolveView('steel');
-      else void solveSteel();
-    }
-    else if (steelInsightCorrect) setLessonPhase('pair');
-  };
-
-  const primaryDisabled = Boolean(busy)
-    || (lessonPhase === 'design' && !predictionCorrect)
-    || (lessonPhase !== 'design' && !magnetPlacementValid)
-    || (lessonPhase === 'solve' && Boolean(airSolve) && solveView === 'steel' && !steelSolve && !steelPlacementValid)
-    || (lessonPhase === 'solve' && Boolean(steelSolve) && !steelInsightCorrect)
-    || (lessonPhase === 'pair' && (!magnet2PlacementValid || !pairArrangement))
-    || (lessonPhase === 'pair' && !pairAttractSolve && pairArrangement !== 'attract')
-    || (lessonPhase !== 'design' && quizOpen);
-
-  const dockNeedsControls = lessonPhase === 'solve' && Boolean(steelSolve) && !steelInsightCorrect;
-  const stageInsight = solveView === 'pair'
-    ? pairExperimentComplete
-      ? 'Pole orientation changes how much useful flux crosses the air gap.'
-      : 'Opposite poles create one shared magnetic path across the gap.'
-    : solveView === 'steel'
-      ? steelSolve
-        ? 'Steel lowers reluctance, so more flux returns through a tighter path.'
-        : 'Change only the return path, then compare it with open air.'
-      : airSolve
-        ? 'A magnetic field has no loose ends. Every line returns to the south pole.'
-        : 'Start with one magnet in open air and reveal its complete field path.';
-  const placementPreviewVisible = !quizOpen && (
-    !airSolve
-    || (solveView === 'pair' && !activePairSolve)
-    || (solveView === 'steel' && !steelSolve)
-  );
-
-  /**
-   * Live re-solve.
-   *
-   * Moving a body used to null the solved field, dropping the canvas back to the
-   * placement screen until the user pressed Solve again. A solve is ~0.5 s, so
-   * instead the previous field stays on screen, marked stale, and a fresh solve is
-   * scheduled. Only re-solves a view that already has a result: the first solve of
-   * each view stays an explicit step, because the lesson teaches predict -> solve
-   * open air -> add steel -> solve with steel and auto-running that would collapse
-   * the sequence.
-   *
-   * `autoSolveSeq` makes stale responses harmless — drags fire faster than solves
-   * return, so a superseded reply must not overwrite a newer one.
-   */
-  const [staleView, setStaleView] = React.useState<Record<SolveView, boolean>>({
-    air: false,
-    steel: false,
-    pair: false,
-  });
-  const [autoSolving, setAutoSolving] = React.useState(false);
-  /**
-   * Magnet 1 is shared by every phase, but the steel phase and the pair phase want
-   * it in different places — end to end with magnet 2 versus wherever the user set
-   * it up against the steel. So each phase's arrangement is stashed on the way out
-   * and restored on the way back in, instead of one phase quietly overwriting the
-   * other's work.
-   */
+  // Stash & restore magnet 1 when moving between Steel and Pair phases
   const solvePhaseMagnetRef = React.useRef<MagnetPlacement | null>(null);
   const pairPhaseMagnetRef = React.useRef<MagnetPlacement | null>(null);
   const magnetPlacementRef = React.useRef(magnetPlacement);
   magnetPlacementRef.current = magnetPlacement;
-  // Read inside the phase-swap effect, which must not re-run when a solve lands.
   const airSolveRef = React.useRef(airSolve);
   airSolveRef.current = airSolve;
   const steelSolveRef = React.useRef(steelSolve);
@@ -1686,6 +1215,7 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
   pairSolveRef.current = anyPairSolve;
 
   React.useEffect(() => {
+    setSplitCompare(false);
     if (lessonPhase === 'pair') {
       setSolveView('pair');
       solvePhaseMagnetRef.current = magnetPlacementRef.current;
@@ -1693,9 +1223,6 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
       pairPhaseMagnetRef.current = restored;
       if (samePlacement(magnetPlacementRef.current, restored)) return;
       setMagnetPlacement(restored);
-      // Magnet 1 moved, so any frame not solved at its new spot is out of date.
-      // Magnet 2 needs no check: it is not swapped between phases, and every change
-      // to it already marks the pair frame stale.
       setStaleView((prev) => ({
         ...prev,
         air: !solvedWithMagnetAt(airSolveRef.current, restored),
@@ -1704,51 +1231,35 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
       }));
       return;
     }
-    // Left the pair phase: the pair view has no meaning in the earlier phases.
     setSolveView((current) => (current === 'pair' ? 'steel' : current));
-    const solvePhaseMagnet = solvePhaseMagnetRef.current;
-    if (!solvePhaseMagnet) return;
+    const prev = solvePhaseMagnetRef.current;
+    if (!prev) return;
     solvePhaseMagnetRef.current = null;
     pairPhaseMagnetRef.current = magnetPlacementRef.current;
-    if (samePlacement(magnetPlacementRef.current, solvePhaseMagnet)) return;
-    setMagnetPlacement(solvePhaseMagnet);
-    // The pair flag is left alone: that view is unreachable outside this phase and
-    // is recomputed against the restored arrangement on the way back in.
-    setStaleView((prev) => ({
-      ...prev,
-      air: !solvedWithMagnetAt(airSolveRef.current, solvePhaseMagnet),
-      steel: !solvedWithMagnetAt(steelSolveRef.current, solvePhaseMagnet),
+    if (samePlacement(magnetPlacementRef.current, prev)) return;
+    setMagnetPlacement(prev);
+    setStaleView((p) => ({
+      ...p,
+      air: !solvedWithMagnetAt(airSolveRef.current, prev),
+      steel: !solvedWithMagnetAt(steelSolveRef.current, prev),
     }));
   }, [lessonPhase]);
 
-  React.useEffect(() => {
-    if (lessonPhase === 'pair') setSelectedFixtureObject('magnet2');
-    else if (solveView === 'steel') setSelectedFixtureObject('steel');
-    else setSelectedFixtureObject('magnet');
-  }, [lessonPhase, solveView]);
-
+  // Live debounced re-solve when user drags/shapes steel on a solved view
   const geometryKey = [
     magnetPlacement.xMm, magnetPlacement.yMm, magnetPlacement.angleDeg,
     steelPlacement.shape, steelPlacement.xMm, steelPlacement.yMm, steelPlacement.angleDeg,
     magnet2Placement.xMm, magnet2Placement.yMm, magnet2Placement.angleDeg,
   ].join('|');
-
   const solveViewRef = React.useRef(solveView);
   solveViewRef.current = solveView;
 
   React.useEffect(() => {
-    if (lessonStage !== 'solve') return undefined;
+    if (lessonStage !== 'solve' || quizOpen) return undefined;
     const view = solveViewRef.current;
-    // Nothing solved for this view yet, or the geometry is invalid — leave it to the CTA.
     if (view === 'air' && (!airSolve || !magnetPlacementValid)) return undefined;
     if (view === 'steel' && (!steelSolve || !steelPlacementValid || !magnetPlacementValid)) return undefined;
-    if (view === 'pair' && (
-      !pairExperimentComplete
-      || !activePairSolve
-      || !pairArrangement
-      || !magnetPlacementValid
-      || !magnet2PlacementValid
-    )) return undefined;
+    if (view === 'pair' && (!pairExperimentComplete || !activePairSolve || !pairArrangement || !magnetPlacementValid || !magnet2PlacementValid)) return undefined;
     if (!staleView[view]) return undefined;
 
     const seq = ++autoSolveSeq.current;
@@ -1761,7 +1272,7 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
         magnetAngleDeg: magnetPlacement.angleDeg,
       };
       const request = view === 'steel'
-        ? solveClient.fetchFollowFluxSolve({
+        ? fetchFollowFluxCached({
           steelReturn: true,
           steelShape: steelPlacement.shape,
           steelCenterXMm: steelPlacement.xMm,
@@ -1771,7 +1282,7 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
           meshDensity: 'normal',
         })
         : view === 'pair'
-          ? solveClient.fetchFollowFluxSolve({
+          ? fetchFollowFluxCached({
             steelReturn: false,
             ...magnetOptions,
             magnet2Enabled: true,
@@ -1780,7 +1291,7 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
             magnet2AngleDeg: magnet2Placement.angleDeg,
             meshDensity: 'normal',
           })
-          : solveClient.fetchFollowFluxSolve({
+          : fetchFollowFluxCached({
             steelReturn: false,
             ...magnetOptions,
             meshDensity: 'normal',
@@ -1792,13 +1303,12 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
           else if (view === 'pair') {
             if (pairArrangement === 'attract') setPairAttractSolve(result);
             else if (pairArrangement === 'repel') setPairRepelSolve(result);
-          }
-          else setAirSolve(result);
+          } else setAirSolve(result);
           setStaleView((prev) => ({ ...prev, [view]: false }));
         })
         .catch((caught: unknown) => {
           if (seq !== autoSolveSeq.current) return;
-          setError(caught instanceof Error ? caught.message : 'The lesson solver could not re-solve this geometry.');
+          setError(caught instanceof Error ? caught.message : 'Could not re-solve the moved geometry.');
         })
         .finally(() => {
           if (seq === autoSolveSeq.current) setAutoSolving(false);
@@ -1806,287 +1316,273 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
     }, AUTO_SOLVE_DEBOUNCE_MS);
 
     return () => window.clearTimeout(timer);
-    // geometryKey collapses the placement fields; the solves are read to decide
-    // whether this view has ever been solved.
   }, [
-    geometryKey,
-    staleView,
-    lessonStage,
-    airSolve,
-    steelSolve,
-    activePairSolve,
-    pairExperimentComplete,
-    pairArrangement,
-    magnetPlacementValid,
-    steelPlacementValid,
-    magnet2PlacementValid,
-    magnetPlacement,
-    steelPlacement,
-    magnet2Placement,
-    solveClient,
+    geometryKey, staleView, lessonStage, quizOpen, airSolve, steelSolve, activePairSolve,
+    pairExperimentComplete, pairArrangement, magnetPlacementValid, steelPlacementValid,
+    magnet2PlacementValid, magnetPlacement, steelPlacement, magnet2Placement, fetchFollowFluxCached,
   ]);
 
+  // Step navigation & header stepper sync
+  const selectStep = React.useCallback((stepId: string) => {
+    const next = stepId as LessonOneStepId;
+    if (next === 'source') {
+      setQuizOpen(false);
+      setSolveView('air');
+      setLessonPhase('design');
+    } else if (next === 'steel' && labOpenable) {
+      setQuizOpen(false);
+      setSplitCompare(false);
+      if (airSolve) {
+        setSolveView('steel');
+        setLessonPhase('solve');
+      } else restoreLabRef.current(false);
+    } else if (next === 'pair' && pairOpenable) {
+      setQuizOpen(false);
+      setSplitCompare(false);
+      if (bothSolved) {
+        setSolveView('pair');
+        setLessonPhase('pair');
+      } else restoreLabRef.current(true);
+    } else if (next === 'check' && checkOpenable) {
+      setSplitCompare(false);
+      setLessonPhase('pair');
+      setQuizOpen(true);
+      // Ensure evidence frames exist when jumping straight to Check on a completed lesson
+      if (!airSolve) void solveAir();
+      if (!steelSolve) void solveSteel();
+      if (!pairAttractSolve) {
+        void fetchFollowFluxCached({
+          steelReturn: false, magnetCenterXMm: -20, magnetCenterYMm: 0, magnetAngleDeg: 0,
+          magnet2Enabled: true, magnet2CenterXMm: 20, magnet2CenterYMm: 0, magnet2AngleDeg: 0, meshDensity: 'normal',
+        }).then(setPairAttractSolve).catch(() => undefined);
+      }
+      if (!pairRepelSolve) {
+        void fetchFollowFluxCached({
+          steelReturn: false, magnetCenterXMm: -20, magnetCenterYMm: 0, magnetAngleDeg: 0,
+          magnet2Enabled: true, magnet2CenterXMm: 20, magnet2CenterYMm: 0, magnet2AngleDeg: -180, meshDensity: 'normal',
+        }).then(setPairRepelSolve).catch(() => undefined);
+      }
+    }
+  }, [airSolve, bothSolved, checkOpenable, fetchFollowFluxCached, labOpenable, pairAttractSolve, pairOpenable, pairRepelSolve, setLessonPhase, solveAir, solveSteel, steelSolve]);
+
+  const progressSteps = React.useMemo<LearningLessonProgressStep[]>(() => [
+    { id: 'source', label: 'Source', complete: sourceDone || lessonComplete, available: true },
+    { id: 'steel', label: 'Add steel', complete: (Boolean(steelSolve) && steelInsightCorrect) || lessonComplete, available: labOpenable },
+    { id: 'pair', label: 'Two magnets', complete: pairExperimentComplete || reviewReached || lessonComplete, available: pairOpenable },
+    { id: 'check', label: 'Check', complete: quizPassed || lessonComplete, available: checkOpenable },
+  ], [checkOpenable, labOpenable, lessonComplete, pairExperimentComplete, pairOpenable, quizPassed, reviewReached, sourceDone, steelInsightCorrect, steelSolve]);
+
+  const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
+    lessonNumber: 1,
+    lessonCount: 22,
+    title: 'Follow the Flux',
+    currentStepId: activeStepId,
+    steps: progressSteps,
+    onStepSelect: selectStep,
+  }), [activeStepId, progressSteps, selectStep]);
+
+  React.useEffect(() => {
+    onHeaderProgressChange?.(headerProgress);
+  }, [headerProgress, onHeaderProgressChange]);
+
+  // Fixture manipulation handlers
   const updateSteelPlacement = (next: SteelPlacement) => {
     autoSolveSeq.current += 1;
     setAutoSolving(false);
     setSteelPlacement(next);
-    // Keep the solved field on screen and mark it stale; the effect above re-solves.
-    // Nulling it here is what used to bounce the canvas back to the placement view.
     setStaleView((prev) => ({ ...prev, steel: true }));
     setSolveView('steel');
-    setQuizOpen(false);
+    setSplitCompare(false);
   };
 
   const updateMagnetPlacement = (next: MagnetPlacement) => {
     autoSolveSeq.current += 1;
     setAutoSolving(false);
-    setPairComparisonReviewed(false);
     setMagnetPlacement(next);
-    // Moving magnet 1 invalidates every view, but keep whatever is solved on
-    // screen and let the effect above re-solve the one being looked at. Crucially
-    // the view is NOT forced back to 'air': doing that while the user is dragging
-    // in the steel stage would yank them out of it mid-drag.
     setStaleView({ air: true, steel: true, pair: true });
-    setQuizOpen(false);
   };
 
   const updateMagnet2Placement = (next: MagnetPlacement) => {
     autoSolveSeq.current += 1;
     setAutoSolving(false);
-    setPairComparisonReviewed(false);
     setMagnet2Placement(next);
-    // Magnet 2 only exists in the pair solve, so the single-magnet frames stay valid.
     setStaleView((prev) => ({ ...prev, pair: true }));
-    setQuizOpen(false);
   };
 
-  const dropFixtureObject = (
-    object: DraggableFixtureObject,
-    rawCenter: { xMm: number; yMm: number },
-  ) => {
+  const dropFixtureObject = (object: DraggableFixtureObject, rawCenter: { xMm: number; yMm: number }) => {
     setSelectedFixtureObject(object);
-    setHasManipulatedFixture(true);
-    // Drags off the meshed viewer arrive as raw model floats, so a drop could land
-    // at -9.293981375172734 mm while every readout rounds it to -9. Snap here, where
-    // the clamping already happens, so the panel, the URL and the solve agree.
-    const nextCenter = {
-      xMm: Math.round(rawCenter.xMm),
-      yMm: Math.round(rawCenter.yMm),
-    };
+    if (fixedObjects?.includes(object)) return;
+    const nextCenter = { xMm: Math.round(rawCenter.xMm), yMm: Math.round(rawCenter.yMm) };
     if (object === 'magnet') {
-      const extents = rotatedRectExtents(18, 6, magnetPlacement.angleDeg);
+      const ext = rotatedRectExtents(18, 6, magnetPlacement.angleDeg);
       updateMagnetPlacement({
         ...magnetPlacement,
-        xMm: Math.max(-(48 - extents.x), Math.min(48 - extents.x, nextCenter.xMm)),
-        yMm: Math.max(-(32 - extents.y), Math.min(32 - extents.y, nextCenter.yMm)),
+        xMm: Math.max(-(48 - ext.x), Math.min(48 - ext.x, nextCenter.xMm)),
+        yMm: Math.max(-(32 - ext.y), Math.min(32 - ext.y, nextCenter.yMm)),
       });
       return;
     }
     if (object === 'magnet2') {
-      const extents = rotatedRectExtents(18, 6, magnet2Placement.angleDeg);
+      const ext = rotatedRectExtents(18, 6, magnet2Placement.angleDeg);
       updateMagnet2Placement({
         ...magnet2Placement,
-        xMm: Math.max(-(48 - extents.x), Math.min(48 - extents.x, nextCenter.xMm)),
-        yMm: Math.max(-(32 - extents.y), Math.min(32 - extents.y, nextCenter.yMm)),
+        xMm: Math.max(-(48 - ext.x), Math.min(48 - ext.x, nextCenter.xMm)),
+        yMm: Math.max(-(32 - ext.y), Math.min(32 - ext.y, nextCenter.yMm)),
       });
       return;
     }
-    const dimensions = STEEL_SHAPES[steelPlacement.shape];
-    const extents = steelPlacement.shape === 'puck'
+    const dims = STEEL_SHAPES[steelPlacement.shape];
+    const ext = steelPlacement.shape === 'puck'
       ? { x: 8, y: 8 }
-      : rotatedRectExtents(
-        dimensions.widthMm / 2,
-        dimensions.heightMm / 2,
-        steelPlacement.angleDeg,
-      );
+      : rotatedRectExtents(dims.widthMm / 2, dims.heightMm / 2, steelPlacement.angleDeg);
+    if (webFlux) {
+      updateSteelPlacement({
+        ...steelPlacement,
+        xMm: snapSteelCoordinate(rawCenter.xMm, 48 - ext.x, webFlux.steelStepMm),
+        yMm: snapSteelCoordinate(rawCenter.yMm, 32 - ext.y, webFlux.steelStepMm),
+      });
+      return;
+    }
     updateSteelPlacement({
       ...steelPlacement,
-      xMm: Math.max(-(48 - extents.x), Math.min(48 - extents.x, nextCenter.xMm)),
-      yMm: Math.max(-(32 - extents.y), Math.min(32 - extents.y, nextCenter.yMm)),
+      xMm: Math.max(-(48 - ext.x), Math.min(48 - ext.x, nextCenter.xMm)),
+      yMm: Math.max(-(32 - ext.y), Math.min(32 - ext.y, nextCenter.yMm)),
     });
   };
 
   const rotateFixtureObject = (object: DraggableFixtureObject, angleDeg: number) => {
     setSelectedFixtureObject(object);
-    setHasManipulatedFixture(true);
-    const normalizedAngle = normalizeAngleDeg(angleDeg);
+    if (fixedObjects?.includes(object)) return;
+    const normalized = webFlux && object === 'steel'
+      ? snapSteelAngle(angleDeg, webFlux.angleStepDeg)
+      : normalizeAngleDeg(angleDeg);
     if (object === 'magnet') {
-      const extents = rotatedRectExtents(18, 6, normalizedAngle);
+      const ext = rotatedRectExtents(18, 6, normalized);
       updateMagnetPlacement({
         ...magnetPlacement,
-        xMm: Math.max(-(48 - extents.x), Math.min(48 - extents.x, magnetPlacement.xMm)),
-        yMm: Math.max(-(32 - extents.y), Math.min(32 - extents.y, magnetPlacement.yMm)),
-        angleDeg: normalizedAngle,
+        xMm: Math.max(-(48 - ext.x), Math.min(48 - ext.x, magnetPlacement.xMm)),
+        yMm: Math.max(-(32 - ext.y), Math.min(32 - ext.y, magnetPlacement.yMm)),
+        angleDeg: normalized,
       });
     } else if (object === 'magnet2') {
-      const extents = rotatedRectExtents(18, 6, normalizedAngle);
+      const ext = rotatedRectExtents(18, 6, normalized);
       updateMagnet2Placement({
         ...magnet2Placement,
-        xMm: Math.max(-(48 - extents.x), Math.min(48 - extents.x, magnet2Placement.xMm)),
-        yMm: Math.max(-(32 - extents.y), Math.min(32 - extents.y, magnet2Placement.yMm)),
-        angleDeg: normalizedAngle,
+        xMm: Math.max(-(48 - ext.x), Math.min(48 - ext.x, magnet2Placement.xMm)),
+        yMm: Math.max(-(32 - ext.y), Math.min(32 - ext.y, magnet2Placement.yMm)),
+        angleDeg: normalized,
       });
     } else {
-      const dimensions = STEEL_SHAPES[steelPlacement.shape];
-      const extents = steelPlacement.shape === 'puck'
+      const dims = STEEL_SHAPES[steelPlacement.shape];
+      const ext = steelPlacement.shape === 'puck'
         ? { x: 8, y: 8 }
-        : rotatedRectExtents(
-          dimensions.widthMm / 2,
-          dimensions.heightMm / 2,
-          normalizedAngle,
-        );
+        : rotatedRectExtents(dims.widthMm / 2, dims.heightMm / 2, normalized);
+      const limitX = 48 - ext.x;
+      const limitY = 32 - ext.y;
       updateSteelPlacement({
         ...steelPlacement,
-        xMm: Math.max(-(48 - extents.x), Math.min(48 - extents.x, steelPlacement.xMm)),
-        yMm: Math.max(-(32 - extents.y), Math.min(32 - extents.y, steelPlacement.yMm)),
-        angleDeg: normalizedAngle,
+        xMm: webFlux && Math.abs(steelPlacement.xMm) > limitX
+          ? snapSteelCoordinate(steelPlacement.xMm, limitX, webFlux.steelStepMm)
+          : Math.max(-limitX, Math.min(limitX, steelPlacement.xMm)),
+        yMm: webFlux && Math.abs(steelPlacement.yMm) > limitY
+          ? snapSteelCoordinate(steelPlacement.yMm, limitY, webFlux.steelStepMm)
+          : Math.max(-limitY, Math.min(limitY, steelPlacement.yMm)),
+        angleDeg: normalized,
       });
     }
   };
 
   const dropMeshedRegion = (dragKey: string, deltaXMm: number, deltaYMm: number) => {
-    if (dragKey === 'magnet' || dragKey === 'magnet2' || dragKey === 'steel') {
-      setSelectedFixtureObject(dragKey);
-    }
+    if (dragKey !== 'magnet' && dragKey !== 'magnet2' && dragKey !== 'steel') return;
+    setSelectedFixtureObject(dragKey);
     if (Math.hypot(deltaXMm, deltaYMm) < 0.25) return;
     if (solveView === 'pair' && pairAttractSolve) return;
     if (dragKey === 'magnet') {
-      dropFixtureObject('magnet', {
-        xMm: magnetPlacement.xMm + deltaXMm,
-        yMm: magnetPlacement.yMm + deltaYMm,
-      });
+      dropFixtureObject('magnet', { xMm: magnetPlacement.xMm + deltaXMm, yMm: magnetPlacement.yMm + deltaYMm });
     } else if (dragKey === 'magnet2') {
-      dropFixtureObject('magnet2', {
-        xMm: magnet2Placement.xMm + deltaXMm,
-        yMm: magnet2Placement.yMm + deltaYMm,
-      });
-    } else if (dragKey === 'steel') {
-      dropFixtureObject('steel', {
-        xMm: steelPlacement.xMm + deltaXMm,
-        yMm: steelPlacement.yMm + deltaYMm,
-      });
+      dropFixtureObject('magnet2', { xMm: magnet2Placement.xMm + deltaXMm, yMm: magnet2Placement.yMm + deltaYMm });
+    } else {
+      dropFixtureObject('steel', { xMm: steelPlacement.xMm + deltaXMm, yMm: steelPlacement.yMm + deltaYMm });
     }
   };
 
   const selectSteelShape = (shape: SteelShape) => {
     setSelectedFixtureObject('steel');
-    setHasManipulatedFixture(true);
-    const metadata = STEEL_SHAPES[shape];
+    const meta = STEEL_SHAPES[shape];
     updateSteelPlacement({
       shape,
-      xMm: metadata.defaultX,
-      yMm: metadata.defaultY,
+      xMm: meta.defaultX,
+      yMm: meta.defaultY,
       angleDeg: shape === 'puck' ? 0 : steelPlacement.angleDeg,
     });
   };
 
-  const selectedPlacement = selectedFixtureObject === 'steel'
-    ? steelPlacement
-    : selectedFixtureObject === 'magnet2' ? magnet2Placement : magnetPlacement;
-  const selectedObjectLabel = selectedFixtureObject === 'steel'
-    ? 'Steel'
-    : selectedFixtureObject === 'magnet2' ? 'Magnet 2' : lessonPhase === 'pair' ? 'Magnet 1' : 'Magnet';
-  const selectedExtents = selectedFixtureObject === 'steel'
-    ? steelPlacementExtents
-    : rotatedRectExtents(18, 6, selectedPlacement.angleDeg);
-  const selectedXLimit = Math.floor(48 - selectedExtents.x);
-  const selectedYLimit = Math.floor(32 - selectedExtents.y);
-  const selectedControlsLocked = Boolean(busy) || (lessonPhase === 'pair' && Boolean(pairAttractSolve));
+  const flipMagnet2 = () => {
+    autoSolveSeq.current += 1;
+    setAutoSolving(false);
+    const angleDeg = normalizeAngleDeg(magnet2Placement.angleDeg + 180);
+    setMagnet2Placement({ ...magnet2Placement, angleDeg });
+    setStaleView((prev) => ({ ...prev, pair: true }));
+  };
 
-  const updateSelectedPlacement = (field: 'xMm' | 'yMm' | 'angleDeg', value: number) => {
-    if (!Number.isFinite(value) || selectedControlsLocked) return;
-    if (field === 'angleDeg') {
-      rotateFixtureObject(selectedFixtureObject, value);
+  // Switch between solved N→S and N↔N in pair step cleanly
+  const showPairMode = (mode: 'attract' | 'repel' | 'split') => {
+    if (mode === 'split') {
+      setSplitCompare(true);
+      setShowPhysicalDepth(false);
       return;
     }
-    dropFixtureObject(selectedFixtureObject, {
-      xMm: field === 'xMm' ? value : selectedPlacement.xMm,
-      yMm: field === 'yMm' ? value : selectedPlacement.yMm,
-    });
-  };
-
-  const resetSelectedPlacement = () => {
-    if (selectedControlsLocked) return;
-    setHasManipulatedFixture(true);
-    if (selectedFixtureObject === 'steel') {
-      const shape = STEEL_SHAPES[steelPlacement.shape];
-      updateSteelPlacement({
-        ...steelPlacement,
-        xMm: shape.defaultX,
-        yMm: shape.defaultY,
-        angleDeg: 0,
-      });
-    } else if (selectedFixtureObject === 'magnet2') {
-      updateMagnet2Placement(PAIR_LAYOUT.second);
-    } else {
-      updateMagnetPlacement(lessonPhase === 'pair' ? PAIR_LAYOUT.first : { xMm: 0, yMm: 0, angleDeg: 0 });
+    setSplitCompare(false);
+    const wantAngle = mode === 'attract' ? 0 : -180;
+    if (magnet2Placement.angleDeg !== wantAngle) {
+      setMagnet2Placement({ ...magnet2Placement, angleDeg: wantAngle });
     }
+    setSolveView('pair');
   };
 
-  // The canvas controls sit in a dock under the canvas, laid out like the motor
-  // workspace's: view tabs and zoom in the title bar, then the labelled layer
-  // controls. Before the first solve it is shown greyed out, so the canvas does
-  // not change size when the field appears.
-  const renderViewDock = (unsolved: boolean) => (
-    <LessonDock
-      tabs={[
-        { id: '2d', label: '2D' },
-        { id: 'depth', label: '3D depth', disabled: unsolved, title: unsolved ? 'Solve the field first' : undefined },
-      ]}
-      tab={!unsolved && showPhysicalDepth ? 'depth' : '2d'}
-      onTab={(tab) => setShowPhysicalDepth(tab === 'depth')}
-      end={unsolved ? 'Solve to see the field' : <span ref={setZoomSlot} />}
-    >
-      <LessonDockGroup label="Show">
-        <LessonDockToggle
-          pressed={showFieldLines}
-          onChange={setShowFieldLines}
-          disabled={unsolved || showPhysicalDepth}
-          title="Lines that follow the direction of the field"
-        >
-          Field lines
-        </LessonDockToggle>
-        <LessonDockToggle
-          pressed={showFluxDensity}
-          onChange={setShowFluxDensity}
-          disabled={unsolved || showPhysicalDepth}
-          title="Colour by field strength, |B|"
-        >
-          Flux density
-        </LessonDockToggle>
-        <LessonDockToggle
-          pressed={meshEdgesVisible}
-          onChange={setMeshEdgesVisible}
-          disabled={unsolved || showPhysicalDepth}
-          title="The triangles the solver divides the space into"
-        >
-          Mesh
-        </LessonDockToggle>
-      </LessonDockGroup>
-    </LessonDock>
-  );
+  // Keyboard shortcuts (1/2/3 for active options)
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const idx = event.key === '1' ? 0 : event.key === '2' ? 1 : event.key === '3' ? 2 : -1;
+      if (idx < 0) return;
 
-  const renderViewer = (data: FollowFluxFieldData) => {
-    const depthAdjustedMetrics = data.metrics
-      ? scaleFluxMetricsForDepth(data.metrics, assumedDepthMm)
-      : null;
-    const northGateStart = pointFromLocalFrame(
-      18,
-      -6,
-      data.magnet_center_x_mm,
-      data.magnet_center_y_mm,
-      data.magnet_angle_deg,
-    );
-    const northGateEnd = pointFromLocalFrame(
-      18,
-      6,
-      data.magnet_center_x_mm,
-      data.magnet_center_y_mm,
-      data.magnet_angle_deg,
-    );
-    // Normally the flux-surface label sits just beyond the north face. With a second
-    // magnet there, that lands on top of its south pole label, so lift the label
-    // clear of both bodies instead.
+      if (activeStepId === 'source' && !sourceDone) {
+        const opt = SOURCE_OPTIONS[idx];
+        if (opt) setSourceAnswer(opt.id);
+      } else if (activeStepId === 'steel' && !steelSolve) {
+        const opt = STEEL_PREDICTIONS[idx];
+        if (opt) setSteelPrediction(opt.id);
+      } else if (activeStepId === 'steel' && steelSolve && !steelInsightCorrect) {
+        const opt = STEEL_INSIGHT_OPTIONS[idx];
+        if (opt) setSteelInsightAnswer(opt.id);
+      } else if (activeStepId === 'pair' && !pairAttractSolve) {
+        const opt = ATTRACT_PREDICTIONS[idx];
+        if (opt) setAttractPrediction(opt.id);
+      } else if (activeStepId === 'pair' && pairAttractSolve && !pairRepelSolve && pairArrangement === 'repel') {
+        const opt = REPEL_PREDICTIONS[idx];
+        if (opt) setRepelPrediction(opt.id);
+      } else if (activeStepId === 'check') {
+        const q = CHECK_QUESTIONS[activeCheckIndex];
+        if (q && idx < q.options.length) {
+          setCheckAnswers((prev) => ({ ...prev, [q.id]: idx }));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeCheckIndex, activeStepId, pairArrangement, pairAttractSolve, pairRepelSolve,
+    setAttractPrediction, setRepelPrediction, setSourceAnswer, setSteelInsightAnswer,
+    setSteelPrediction, sourceDone, steelInsightCorrect, steelSolve,
+  ]);
+
+  // Shared 2D MeshViewer factory so single & split views render identically
+  const buildMeshViewer = (data: FollowFluxFieldData, interactive: boolean) => {
+    const northGateStart = pointFromLocalFrame(18, -6, data.magnet_center_x_mm, data.magnet_center_y_mm, data.magnet_angle_deg);
+    const northGateEnd = pointFromLocalFrame(18, 6, data.magnet_center_x_mm, data.magnet_center_y_mm, data.magnet_angle_deg);
     const northGateLabel = pointFromLocalFrame(
       data.magnet2_enabled ? 18 : 31,
       data.magnet2_enabled ? 15 : 0,
@@ -2094,575 +1590,1327 @@ export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxPr
       data.magnet_center_y_mm,
       data.magnet_angle_deg,
     );
-    const viewIsStale = staleView[solveView];
-    // The auto-solve effect refuses invalid geometry, so without this the banner
-    // would promise a re-solve that is never coming while the placement error
-    // right below it says the opposite.
-    const viewCanResolve = magnetPlacementValid
-      && (solveView !== 'steel' || steelPlacementValid)
-      && (solveView !== 'pair' || magnet2PlacementValid);
-    const viewerTitle = data.magnet2_enabled
-      ? 'Two magnets'
-      : data.steel_return
-        ? `Magnet + ${STEEL_SHAPES[data.steel_shape].label.toLowerCase()}`
-        : 'Magnet in open air';
     return (
-    <LessonLabCanvas className={`follow-flux-viewer${viewIsStale ? ' is-stale' : ''}`}>
-      <LessonLabViewport label={viewerTitle}>
-      {viewIsStale ? (
-        <p className={`follow-flux-resolving${viewCanResolve ? '' : ' is-blocked'}`} role="status">
-          {!viewCanResolve
-            ? 'Invalid placement — fix it to re-solve.'
-            : autoSolving ? 'Re-solving the moved geometry…' : 'Geometry moved — re-solving…'}
-        </p>
-      ) : null}
-      {showPhysicalDepth && depthAdjustedMetrics?.north_face_flux_wb !== undefined ? (
-        depth3DUnavailable ? (
-          <PhysicalDepthInset
-            depthMm={assumedDepthMm}
-            metrics={depthAdjustedMetrics}
-            onDepthChange={setAssumedDepthMm}
+      <MeshViewer
+        overlaysHidden={feaOnly}
+        meshData={data}
+        embedded
+        compactEmbedded
+        toolbarMode="zoom-only"
+        zoomControlsSlot={interactive ? zoomSlot : null}
+        fixedView={!interactive}
+        showMeshEdges={meshEdgesVisible}
+        showFieldIntensity={showFluxDensity}
+        smoothFieldIntensity
+        fieldLinesVisible={showFieldLines}
+        animateFieldArrows={showFieldLines}
+        viewportPanEnabled={false}
+        draggableRegionGroups={interactive ? {
+          ...(fixedObjects?.includes('magnet') ? {} : { magnet_n: 'magnet', magnet_s: 'magnet' }),
+          ...(data.steel_return ? { steel_return: 'steel' } : {}),
+          ...(data.magnet2_enabled && !fixedObjects?.includes('magnet2') ? { magnet2_n: 'magnet2', magnet2_s: 'magnet2' } : {}),
+        } : undefined}
+        onDraggableRegionDrop={interactive ? dropMeshedRegion : undefined}
+        pointLabels={[
+          ...poleLabelsFor(data.magnet_center_x_mm, data.magnet_center_y_mm, data.magnet_angle_deg, 'magnet'),
+          ...(data.magnet2_enabled
+            ? poleLabelsFor(
+              data.magnet2_center_x_mm ?? PAIR_LAYOUT.second.xMm,
+              data.magnet2_center_y_mm ?? PAIR_LAYOUT.second.yMm,
+              data.magnet2_angle_deg ?? PAIR_LAYOUT.second.angleDeg,
+              'magnet2',
+            )
+            : []),
+        ]}
+        modelOverlay={interactive && fieldMesh && data === activeData && (fieldTool !== 'none' || tracedLines.length > 0) ? (
+          <FieldTools
+            tool={fieldTool}
+            mesh={fieldMesh}
+            spatialIndex={spatialIndex}
+            bounds={{ xMin: -48, xMax: 48, yMin: -32, yMax: 32 }}
+            lines={tracedLines}
+            onTrace={addTracedLine}
+            gate={fieldGate}
+            onGateChange={setFieldGate}
+            onProbeChange={setProbeReading}
           />
-        ) : (
-          <FollowFluxDepth3D
-            data={data}
-            depthMm={assumedDepthMm}
-            metrics={depthAdjustedMetrics}
-            onDepthChange={setAssumedDepthMm}
-            onUnavailable={handleDepth3DUnavailable}
-          />
-        )
-      ) : (
-        <MeshViewer
-          meshData={data}
-          embedded
-          compactEmbedded
-          toolbarMode="zoom-only"
-          zoomControlsSlot={zoomSlot}
-          showMeshEdges={meshEdgesVisible}
-          showFieldIntensity={showFluxDensity}
-          smoothFieldIntensity
-          fieldLinesVisible={showFieldLines}
-          animateFieldArrows={showFieldLines}
-          viewportPanEnabled={false}
-          draggableRegionGroups={{
-            magnet_n: 'magnet',
-            magnet_s: 'magnet',
-            ...(data.steel_return ? { steel_return: 'steel' } : {}),
-            ...(data.magnet2_enabled ? { magnet2_n: 'magnet2', magnet2_s: 'magnet2' } : {}),
-          }}
-          onDraggableRegionDrop={dropMeshedRegion}
-          pointLabels={[
-            ...poleLabelsFor(
-              data.magnet_center_x_mm,
-              data.magnet_center_y_mm,
-              data.magnet_angle_deg,
-              'magnet',
-            ),
-            ...(data.magnet2_enabled
-              ? poleLabelsFor(
-                data.magnet2_center_x_mm ?? PAIR_LAYOUT.second.xMm,
-                data.magnet2_center_y_mm ?? PAIR_LAYOUT.second.yMm,
-                data.magnet2_angle_deg ?? PAIR_LAYOUT.second.angleDeg,
-                'magnet2',
-              )
-              : []),
-          ]}
-          measurementGates={data.metrics?.north_face_flux_wb !== undefined ? [
-            {
-              x1Mm: northGateStart.x,
-              y1Mm: northGateStart.y,
-              x2Mm: northGateEnd.x,
-              y2Mm: northGateEnd.y,
-              labelXmm: northGateLabel.x,
-              labelYmm: northGateLabel.y,
-              label: 'Flux surface',
-              detail: `${assumedDepthMm} mm deep`,
-              dragKey: 'magnet',
-            },
-          ] : []}
-        />
-      )}
-      </LessonLabViewport>
-      {renderViewDock(false)}
-    </LessonLabCanvas>
+        ) : undefined}
+        measurementGates={data.metrics?.north_face_flux_wb !== undefined ? [{
+          x1Mm: northGateStart.x,
+          y1Mm: northGateStart.y,
+          x2Mm: northGateEnd.x,
+          y2Mm: northGateEnd.y,
+          labelXmm: northGateLabel.x,
+          labelYmm: northGateLabel.y,
+          label: 'Flux surface',
+          detail: `${assumedDepthMm} mm`,
+          dragKey: 'magnet',
+        }] : []}
+      />
     );
   };
 
-  // The lesson's terms sit beside whatever is being read or measured.
-  const termsBox = (
-    <LessonTerms
-      terms={[
-        { term: '|B|', definition: 'Flux density: how strong the field is at one spot, in tesla (T).' },
-        { term: <>Flux, &Phi;</>, definition: <>The total field through a surface, in webers (Wb). &Phi; = B &times; area.</> },
-        { term: 'Flux surface', definition: `The cyan line on the north face. Flux is counted through it. The picture is a flat slice, so the area is that line times an assumed depth of ${assumedDepthMm} mm.` },
-        { term: 'Return path', definition: 'The route the field takes from the north pole back to the south pole.' },
-        { term: 'Reluctance', definition: 'How hard a path is for flux to follow. Air is high; steel is far lower.' },
-        { term: 'Leakage', definition: 'Field that spreads far from the magnet instead of staying on a short path.' },
-      ]}
-    />
-  );
-  const goalCard = (
-    <LessonGoal step={currentStepNumber} total={lessonProgressSteps.length} title={currentGoal.title} detail={currentGoal.detail} />
+  // Bottom dock (motor-app style: 2D / FEA only / 3D depth + Show layers + Interactive Field Tools + Zoom)
+  const renderDock = (unsolved: boolean, isSplitOverride?: boolean) => {
+    const isSplit = isSplitOverride ?? splitCompare;
+    return (
+      <LessonDock
+        tabs={[
+          { id: '2d', label: '2D' },
+          { id: 'depth', label: '3D depth', disabled: unsolved, title: unsolved ? 'Solve the field first' : 'Extrude the 2D slice into stack depth' },
+        ]}
+        tab={!unsolved && showPhysicalDepth ? 'depth' : '2d'}
+        onTab={(tab) => {
+          setShowPhysicalDepth(tab === 'depth');
+          if (tab === 'depth') setSplitCompare(false);
+        }}
+        feaOnly={{ on: feaOnly, onChange: setFeaOnly, twoDId: '2d', disabled: unsolved }}
+        end={unsolved ? 'Solve to unlock' : isSplit ? 'Drag divider' : <span ref={setZoomSlot} />}
+      >
+        <LessonDockGroup label="Show">
+          <LessonDockToggle pressed={showFieldLines} onChange={setShowFieldLines} disabled={unsolved || showPhysicalDepth}>
+            Field lines
+          </LessonDockToggle>
+          <LessonDockToggle pressed={showFluxDensity} onChange={setShowFluxDensity} disabled={unsolved || showPhysicalDepth}>
+            Flux density |B|
+          </LessonDockToggle>
+          <LessonDockToggle pressed={meshEdgesVisible} onChange={setMeshEdgesVisible} disabled={unsolved || showPhysicalDepth}>
+            Mesh
+          </LessonDockToggle>
+        </LessonDockGroup>
+        <LessonDockGroup label="Tool">
+          <LessonSegmented
+            label="Field inspection tool"
+            value={unsolved || isSplit ? 'none' : fieldTool}
+            onChange={(tool) => {
+              setFieldTool(tool);
+              if (tool === 'trace' || tool === 'probe') setShowPhysicalDepth(false);
+            }}
+            options={[
+              { id: 'probe' as FieldTool, label: 'Probe', disabled: unsolved || isSplit || showPhysicalDepth },
+              { id: 'trace' as FieldTool, label: 'Trace', disabled: unsolved || isSplit || showPhysicalDepth },
+              { id: 'gate' as FieldTool, label: 'Gate', disabled: unsolved || isSplit },
+            ]}
+          />
+          {tracedLines.length > 0 && !unsolved && !showPhysicalDepth ? (
+            <button type="button" className="ff-dock-clear" onClick={() => setTracedLines([])}>
+              Clear ({tracedLines.length})
+            </button>
+          ) : null}
+        </LessonDockGroup>
+      </LessonDock>
+    );
+  };
+
+  // Live Probe / Gate / Trace readout card in the right panel
+  const renderLiveToolReadout = () => {
+    if (activeStepId === 'source') return null;
+    if (fieldTool === 'gate' && gateReading) {
+      return (
+        <section className="ff-readout-card is-gate" aria-label="Flux gate measurement">
+          <div className="ff-readout-card-head">
+            <span className="ff-dot is-emerald" />
+            <h3>Flux gate · Φ = B × A</h3>
+            <button
+              type="button"
+              className="ff-mini-link"
+              onClick={() => setShowPhysicalDepth((v) => !v)}
+            >
+              {showPhysicalDepth ? '2D view' : '3D window →'}
+            </button>
+          </div>
+          <div className="ff-metric-trio">
+            <div><span>Total Φ</span><strong className="is-emerald">{formatMicroWebers(Math.abs(gateReading.fluxWb))}</strong></div>
+            <div><span>Area</span><strong>{gateReading.areaMm2.toFixed(0)} mm²</strong></div>
+            <div><span>Mean |B|</span><strong>{formatSmartB(Math.abs(gateReading.meanNormalBT))}</strong></div>
+          </div>
+          <p className="ff-micro-note">
+            Drag the emerald window on canvas ({gateReading.lengthMm.toFixed(0)} × {assumedDepthMm} mm).
+          </p>
+        </section>
+      );
+    }
+    if (fieldTool === 'trace' && tracedLines.length > 0) {
+      const last = tracedLines[tracedLines.length - 1];
+      return (
+        <section className="ff-readout-card" aria-label="Traced field line reading">
+          <div className="ff-readout-card-head">
+            <span className="ff-dot is-amber" />
+            <h3>Traced loop #{tracedLines.length}</h3>
+            <button type="button" className="ff-mini-link" onClick={() => setTracedLines([])}>Clear</button>
+          </div>
+          <div className="ff-metric-pair">
+            <div><span>|B| at click</span><strong className="is-amber">{formatSmartB(last.bAtSeedT)}</strong></div>
+            <div><span>Seed (x, y)</span><strong>{last.seed[0].toFixed(0)}, {last.seed[1].toFixed(0)} mm</strong></div>
+          </div>
+        </section>
+      );
+    }
+    if (probeReading) {
+      return (
+        <section className="ff-readout-card" aria-label="Live field probe reading">
+          <div className="ff-readout-card-head">
+            <span className="ff-dot is-amber" />
+            <h3>Live cursor probe</h3>
+            <span className="ff-mono-dim">({probeReading.xMm.toFixed(0)}, {probeReading.yMm.toFixed(0)}) mm</span>
+          </div>
+          <div className="ff-metric-pair">
+            <div><span>Flux density |B|</span><strong className="is-amber">{formatSmartB(probeReading.magnitudeT)}</strong></div>
+            <div><span>Direction</span><strong>{Math.round(probeReading.angleDeg)}°</strong></div>
+          </div>
+        </section>
+      );
+    }
+    return null;
+  };
+
+  // Collapsible Reference at the foot of the right panel
+  const referenceDrawer = (
+    <details className="ff-ref-drawer">
+      <summary>Reference · M350-50A &amp; Terms</summary>
+      <div className="ff-ref-body">
+        <p className="ff-micro-note">
+          Magnet: 36 × 12 mm N42 (B<sub>r</sub> = 1.315 T). Steel: M350-50A electrical lamination steel (nonlinear B–H curve).
+        </p>
+        <a className="ff-units-refresher" href="/tutorials/units">
+          <span>New to tesla, weber, or A·turns?</span>
+          <em>0.5 What is a Tesla? →</em>
+        </a>
+        <LessonTerms terms={LESSON_TERMS} heading="Key terms" />
+      </div>
+    </details>
   );
 
+  // =========================================================================
+  // STEP 1: SOURCE (Magnet ↔ Wire Coil)
+  // =========================================================================
   if (lessonPhase === 'design') {
+    const matched = coilView === 'coil' && coilFraction === 1;
+    const ampereTurns = Math.round(MAGNET_EQUIVALENT_AMPERE_TURNS * coilFraction);
+    const shownLines = coilView === 'magnet' ? fieldLinesShown(1) : fieldLinesShown(coilFraction);
+    const maxLines = fieldLinesShown(1);
+    const coilDriveAPerM = fieldStrengthAPerM(ampereTurns, MAGNET_COIL_LENGTH_M);
+    const coilFluxDensityT = coilView === 'magnet' ? MU_0 * fieldStrengthAPerM(MAGNET_EQUIVALENT_AMPERE_TURNS, MAGNET_COIL_LENGTH_M) : MU_0 * coilDriveAPerM;
+
+    const goalCard = (
+      <LessonGoal step={1} total={4} title={STEP_META.source.title} detail={STEP_META.source.detail} />
+    );
+
+    const sourceSections: readonly LessonAccordionItem[] = [
+      {
+        id: 'predict',
+        label: 'What creates a magnet’s field?',
+        status: sourceCorrect ? 'done' : 'active',
+        summary: sourceCorrect ? 'Aligned atomic current loops' : undefined,
+        content: (
+          <>
+            <LessonQuestion kicker="Predict">Where does a magnet’s field come from?</LessonQuestion>
+            <LessonChoices
+              label="Source of a magnet's field"
+              options={SOURCE_OPTIONS}
+              value={sourceAnswer}
+              onChange={setSourceAnswer}
+              correctId="loops"
+            />
+            {sourceAnswer && !sourceCorrect ? (
+              <p className="ff-nudge">{SOURCE_FEEDBACK[sourceAnswer]}</p>
+            ) : null}
+          </>
+        ),
+      },
+      {
+        id: 'coil',
+        label: 'Match with a copper coil',
+        status: matched || sourceDone ? 'done' : sourceCorrect ? 'active' : 'locked',
+        summary: matched || sourceDone ? '36,000 A·t · exact match' : undefined,
+        content: coilView === 'magnet' && !sourceDone ? (
+          <>
+            <p className="lesson-lab-note">{SOURCE_FEEDBACK.loops}</p>
+            <button
+              type="button"
+              className="learning-primary-button"
+              onClick={() => { setCoilView('coil'); setCoilStop(0); }}
+            >
+              Swap magnet for a coil →
+            </button>
+          </>
+        ) : (
+          <section className="ff-control-card" aria-label="Magnet versus coil comparison">
+            <div className="ff-control-head">
+              <span>Compare source</span>
+              <strong>{coilView === 'magnet' ? 'N42 Bar Magnet' : 'Copper Solenoid'}</strong>
+            </div>
+            <LessonSegmented
+              stretch
+              label="Magnet or coil"
+              value={coilView}
+              onChange={setCoilView}
+              options={[
+                { id: 'magnet' as MagnetCoilView, label: 'Bar Magnet' },
+                { id: 'coil' as MagnetCoilView, label: 'Wire Coil' },
+              ]}
+            />
+            {coilView === 'coil' ? (
+              <div className="ff-coil-drive">
+                <div className="ff-coil-stops" role="group" aria-label="Coil current percentage">
+                  {COIL_CURRENT_STOPS.map((frac, idx) => (
+                    <button
+                      key={frac}
+                      type="button"
+                      className={coilStop === idx ? 'is-active' : ''}
+                      aria-pressed={coilStop === idx}
+                      onClick={() => {
+                        setCoilStop(idx);
+                        if (frac === 1) setSourceDone(true);
+                      }}
+                    >
+                      {Math.round(frac * 100)}%
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="follow-flux-coil-current"
+                  className="ff-range"
+                  type="range"
+                  min={0}
+                  max={COIL_CURRENT_STOPS.length - 1}
+                  step={1}
+                  value={coilStop}
+                  aria-label="Coil current level"
+                  aria-valuetext={`${ampereTurns.toLocaleString()} ampere-turns`}
+                  onChange={(event) => {
+                    const stop = Number(event.currentTarget.value);
+                    setCoilStop(stop);
+                    if (COIL_CURRENT_STOPS[stop] === 1) setSourceDone(true);
+                  }}
+                />
+                <div className="ff-coil-meta">
+                  <span>{ampereTurns.toLocaleString()} A·turns</span>
+                  <span>{shownLines}/{maxLines} loops</span>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ),
+      },
+      {
+        id: 'result',
+        label: 'Magnet ≡ 36,000 A·t coil',
+        status: matched || sourceDone ? 'done' : 'locked',
+        summary: matched || sourceDone ? 'Same open-air field · 0 W heat' : undefined,
+        content: (
+          <div className="ff-verdict is-correct" role="status">
+            <strong>Exact match · 36,000 A·t</strong>
+            <span>Aligned atomic loops act like a permanent copper solenoid with zero power draw.</span>
+          </div>
+        ),
+      },
+    ];
+
     return (
       <LessonLab className="follow-flux-lab">
+        {/* LEFT: Interact */}
         <LessonLabPanel
-          side="inspect"
-          kicker="Inspect"
-          title="Nothing solved yet"
-          summary="Make your prediction first. The solver's answer and its measurements appear here in the next step."
-          label="What this lesson covers"
-        >
-          <LessonOutline
-            steps={lessonProgressSteps.map((item) => ({
-              id: item.id,
-              label: item.label,
-              detail: LESSON_ONE_GOALS[item.id as LessonOneProgressStepId].detail,
-            }))}
-            currentId={activeProgressStepId}
-          />
-          {termsBox}
-        </LessonLabPanel>
-
-        <LessonLabStage>
-          <LessonLabViewport label="Bar magnet · not solved yet" className="is-centered">
-            <div className="follow-flux-predict-visual" aria-live="polite">
-              <FieldFixtureDiagram prediction={predictionCorrect ? null : prediction} />
-            </div>
-          </LessonLabViewport>
-        </LessonLabStage>
-
-        <LessonLabPanel
+          goal={goalCard}
           side="do"
-          kicker="Experiment · Predict"
-          title="Where does the field go?"
-          titleId="follow-flux-predict-title"
-          label="Prediction"
+          kicker="Lesson 1"
+          title="Source experiment"
+          label="Source experiment"
           footer={(
-            <LessonNextStep
-              tone={prediction ? (predictionCorrect ? 'good' : 'warn') : undefined}
-              hint={prediction
-                ? predictionCorrect
-                  ? 'That is the complete model. Now reveal what the solver sees.'
-                  : 'A magnetic field cannot have a loose end. Try a path that returns.'
-                : 'Make a prediction before seeing the solved field.'}
-            >
+            <LessonNextStep restart={false}>
               <button
                 type="button"
-                className="learning-primary-button follow-flux-reveal-button"
-                onClick={handlePrimary}
-                disabled={!predictionCorrect}
+                className="learning-primary-button"
+                disabled={!(matched || sourceDone)}
+                onClick={() => { setSourceDone(true); restoreLabRef.current(false); }}
               >
-                Reveal the field →
+                Next: Add steel →
               </button>
-              <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
+              <div className="lesson-lab-next-row">
+                <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
+                {!lessonComplete ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+              </div>
             </LessonNextStep>
           )}
         >
-          {goalCard}
-          <LessonChoices
-            label="Field path prediction"
-            options={PREDICTIONS}
-            value={prediction}
-            onChange={setPrediction}
-            correctId="closed-loop"
+          <LessonAccordion
+            label="Source steps"
+            resetKey="design"
+            recommendedId={!sourceCorrect ? 'predict' : !(matched || sourceDone) ? 'coil' : 'result'}
+            items={sourceSections}
           />
+        </LessonLabPanel>
+
+        {/* CENTER: Live 3D Visual */}
+        <LessonLabStage>
+          <LessonLabViewport
+            label={coilView === 'magnet' ? 'N42 Permanent Magnet · Open Air' : `Equivalent Copper Coil · ${ampereTurns.toLocaleString()} A·t`}
+          >
+            {coil3DUnavailable ? (
+              <div className="ff-empty-note">
+                WebGL is off. A 36 mm N42 magnet produces the same open-air field as a coil carrying {MAGNET_EQUIVALENT_AMPERE_TURNS.toLocaleString()} ampere-turns.
+              </div>
+            ) : (
+              <MagnetAsCoil3D view={coilView} currentFraction={coilFraction} onUnavailable={() => setCoil3DUnavailable(true)} />
+            )}
+          </LessonLabViewport>
+        </LessonLabStage>
+
+        {/* RIGHT: Live Readout Inspector */}
+        <LessonLabPanel
+          side="inspect"
+          kicker="Readout"
+          title={sourceAnswer ? 'Magnet = Coil' : 'Magnet Field'}
+          summary={sourceAnswer ? 'Current creates every magnetic field.' : 'Pick your prediction on the left to reveal the field source.'}
+          label="Source readout"
+        >
+          <section className="ff-readout-card" aria-label="Equivalent field metrics">
+            <div className="ff-readout-card-head">
+              <span className="ff-dot is-amber" />
+              <h3>Live field strength</h3>
+              <span className="ff-mono-dim">{coilView === 'magnet' ? 'Permanent' : `${Math.round(coilFraction * 100)}%`}</span>
+            </div>
+            <div className="ff-metric-trio">
+              <div>
+                <span>Drive</span>
+                <strong className="is-amber">
+                  {(coilView === 'magnet' ? MAGNET_EQUIVALENT_AMPERE_TURNS : ampereTurns).toLocaleString()} A·t
+                </strong>
+              </div>
+              <div>
+                <span>Field |B|</span>
+                <strong>{coilFluxDensityT.toFixed(2)} T</strong>
+              </div>
+              <div>
+                <span>Loops</span>
+                <strong>{shownLines}/{maxLines}</strong>
+              </div>
+            </div>
+            <div className="ff-density-bar" aria-hidden="true">
+              <div style={{ width: `${(shownLines / Math.max(1, maxLines)) * 100}%` }} />
+            </div>
+          </section>
+
+          {sourceAnswer ? (
+            <section className="ff-takeaway-card">
+              <span>Core idea</span>
+              <strong>No magnetic charges exist. Every field line is a closed loop driven by current, inside atoms or copper wire.</strong>
+            </section>
+          ) : null}
+
+          {referenceDrawer}
         </LessonLabPanel>
       </LessonLab>
     );
   }
 
+  // =========================================================================
+  // STEP 4: CHECK (Questions in LEFT panel, Live Solved Evidence in CENTER!)
+  // =========================================================================
+  if (quizOpen) {
+    const q = CHECK_QUESTIONS[activeCheckIndex];
+    const picked = checkAnswers[q.id];
+    const isAnswered = picked !== undefined;
+    const isRight = picked === q.correctIndex;
+    const correctCount = CHECK_QUESTIONS.filter((item) => checkAnswers[item.id] === item.correctIndex).length;
+    const goalCard = <LessonGoal step={4} total={4} title={STEP_META.check.title} detail={STEP_META.check.detail} />;
+
+    // Render live solved evidence matching the current question in the center canvas!
+    const renderCheckEvidence = () => {
+      if (q.evidence === 'air' && shownAirSolve) {
+        return (
+          <LessonLabCanvas className="follow-flux-viewer">
+            <LessonLabViewport label="Evidence · Open-air closed loops" hint={q.evidenceHint}>
+              {buildMeshViewer(shownAirSolve, true)}
+            </LessonLabViewport>
+            {renderDock(false, false)}
+          </LessonLabCanvas>
+        );
+      }
+      if (q.evidence === 'steel-split' && shownAirSolve && shownSteelSolve) {
+        return (
+          <LessonLabCanvas className="follow-flux-viewer">
+            <LessonLabViewport label="Evidence · Open Air vs. + Steel" hint={q.evidenceHint}>
+              <SplitFieldComparator
+                leftLabel="Open air"
+                rightLabel={`+ ${STEEL_SHAPES[shownSteelSolve.steel_shape].shortLabel}`}
+                leftNode={buildMeshViewer(shownAirSolve, false)}
+                rightNode={buildMeshViewer(shownSteelSolve, false)}
+              />
+            </LessonLabViewport>
+            {renderDock(false, true)}
+          </LessonLabCanvas>
+        );
+      }
+      if (q.evidence === 'depth-3d' && (shownSteelSolve || shownAirSolve)) {
+        const frame = shownSteelSolve ?? shownAirSolve!;
+        const frameMetrics = frame.metrics ? scaleFluxMetricsForDepth(frame.metrics, assumedDepthMm) : null;
+        return (
+          <LessonLabCanvas className="follow-flux-viewer">
+            <LessonLabViewport label="Evidence · Φ = B × Area (3D Stack Depth)" hint={q.evidenceHint}>
+              {frameMetrics && !depth3DUnavailable ? (
+                <FollowFluxDepth3D
+                  data={frame}
+                  depthMm={assumedDepthMm}
+                  metrics={frameMetrics}
+                  onDepthChange={setAssumedDepthMm}
+                  onUnavailable={() => setDepth3DUnavailable(true)}
+                />
+              ) : buildMeshViewer(frame, true)}
+            </LessonLabViewport>
+          </LessonLabCanvas>
+        );
+      }
+      if (q.evidence === 'pair-split' && shownPairAttractSolve && shownPairRepelSolve) {
+        return (
+          <LessonLabCanvas className="follow-flux-viewer">
+            <LessonLabViewport label="Evidence · N → S vs. N ↔ N" hint={q.evidenceHint}>
+              <SplitFieldComparator
+                leftLabel="N → S (Attract)"
+                rightLabel="N ↔ N (Repel)"
+                leftNode={buildMeshViewer(shownPairAttractSolve, false)}
+                rightNode={buildMeshViewer(shownPairRepelSolve, false)}
+              />
+            </LessonLabViewport>
+            {renderDock(false, true)}
+          </LessonLabCanvas>
+        );
+      }
+      return (
+        <LessonLabViewport label="Loading solved evidence…" className="is-centered">
+          <div className="ff-empty-note">Loading FEA evidence frame…</div>
+        </LessonLabViewport>
+      );
+    };
+
+    return (
+      <LessonLab className="follow-flux-lab">
+        {/* LEFT: 1 question at a time */}
+        <LessonLabPanel
+          goal={goalCard}
+          side="do"
+          kicker="Lesson 1"
+          title="Quick Check"
+          label="Knowledge check"
+          footer={(
+            <LessonNextStep
+              restart={false}
+              tone={quizPassed ? 'good' : isAnswered ? (isRight ? 'good' : 'bad') : undefined}
+              hint={
+                quizPassed
+                  ? 'All 4 concepts locked in! Lesson 1 complete.'
+                  : isRight
+                    ? q.explanation
+                    : isAnswered
+                      ? 'Not quite. Inspect the solved frame in the center and try again.'
+                      : `${correctCount} of ${CHECK_QUESTIONS.length} answered. Use the center view to check.`
+              }
+            >
+              {quizPassed ? (
+                <a className="learning-primary-button" href="/tutorials/airgap-tax">
+                  Next: Close the Loop →
+                </a>
+              ) : isRight && activeCheckIndex < CHECK_QUESTIONS.length - 1 ? (
+                <button
+                  type="button"
+                  className="learning-primary-button"
+                  onClick={() => setActiveCheckIndex((i) => Math.min(CHECK_QUESTIONS.length - 1, i + 1))}
+                >
+                  Next question ({activeCheckIndex + 2}/{CHECK_QUESTIONS.length}) →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="learning-primary-button"
+                  disabled={!isRight}
+                  onClick={() => {
+                    const nextMissing = CHECK_QUESTIONS.findIndex((item) => checkAnswers[item.id] !== item.correctIndex);
+                    if (nextMissing >= 0) setActiveCheckIndex(nextMissing);
+                  }}
+                >
+                  {isRight ? 'Finish check' : 'Pick the right answer ↑'}
+                </button>
+              )}
+                <div className="lesson-lab-next-row">
+                  <LessonLink variant="back" onClick={() => selectStep('pair')}>← Two magnets</LessonLink>
+                  <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+                  {!lessonComplete ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+                </div>
+            </LessonNextStep>
+          )}
+        >
+          <LessonAccordion
+            label="Quick check questions"
+            resetKey="check"
+            recommendedId={q.id}
+            onOpenChange={(openId) => {
+              if (!openId) return;
+              const idx = CHECK_QUESTIONS.findIndex((item) => item.id === openId);
+              if (idx >= 0) setActiveCheckIndex(idx);
+            }}
+            items={CHECK_QUESTIONS.map((item, idx) => {
+              const itemPicked = checkAnswers[item.id];
+              const solved = itemPicked === item.correctIndex;
+              return {
+                id: item.id,
+                label: item.shortLabel,
+                status: solved ? 'done' : idx === activeCheckIndex ? 'active' : 'pending',
+                summary: solved ? `${item.options[item.correctIndex]} ✓` : undefined,
+                content: (
+                  <>
+                    <LessonQuestion kicker={`Question ${idx + 1} of ${CHECK_QUESTIONS.length}`}>{item.prompt}</LessonQuestion>
+                    <LessonChoices
+                      label={item.prompt}
+                      options={item.options.map((label, optIdx) => ({ id: String(optIdx), label }))}
+                      value={itemPicked !== undefined ? String(itemPicked) : null}
+                      onChange={(id) => {
+                        const chosen = Number(id);
+                        setCheckAnswers((prev) => ({ ...prev, [item.id]: chosen }));
+                        if (chosen === item.correctIndex) {
+                          const nextUnsolved = CHECK_QUESTIONS.findIndex(
+                            (cand, cIdx) => cIdx > idx && checkAnswers[cand.id] !== cand.correctIndex,
+                          );
+                          if (nextUnsolved >= 0) setActiveCheckIndex(nextUnsolved);
+                        }
+                      }}
+                      correctId={String(item.correctIndex)}
+                    />
+                    {itemPicked !== undefined && !solved ? (
+                      <div className="ff-verdict is-shift" role="status">
+                        <strong>Check the center FEA frame</strong>
+                        <span>Compare the solved flux lines and try again.</span>
+                      </div>
+                    ) : null}
+                  </>
+                ),
+              };
+            })}
+          />
+
+          {quizPassed ? (
+            <div className="ff-complete-banner">
+              <strong>Lesson 1 complete</strong>
+              <span>You know where flux comes from, how steel guides it, and why cross-gap flux drives motors.</span>
+            </div>
+          ) : null}
+        </LessonLabPanel>
+
+        {/* CENTER: Live Solved Evidence */}
+        <LessonLabStage>{renderCheckEvidence()}</LessonLabStage>
+
+        {/* RIGHT: Evidence Metrics + Mastery Recap */}
+        <LessonLabPanel
+          side="inspect"
+          kicker="Evidence"
+          title={quizPassed ? 'Lesson 1 Mastery' : q.shortLabel}
+          summary={quizPassed ? 'Four principles every later lesson builds on.' : 'Measurements backing the frame on screen.'}
+          label="Check evidence readout"
+        >
+          {q.evidence === 'steel-split' && airMetrics && steelMetrics ? (
+            <section className="ff-readout-card">
+              <div className="ff-readout-card-head">
+                <span className="ff-dot is-amber" />
+                <h3>Air vs. + Steel</h3>
+              </div>
+              <CompareMetricRow label="Pole-end |B|" firstLabel="Air" secondLabel="+ Steel" firstValue={airMetrics.working_gap_mean_b_t} secondValue={steelMetrics.working_gap_mean_b_t} />
+              <CompareMetricRow label="North-face flux Φ" firstLabel="Air" secondLabel="+ Steel" firstValue={airMetrics.north_face_flux_wb} secondValue={steelMetrics.north_face_flux_wb} formatter={formatMicroWebers} />
+            </section>
+          ) : q.evidence === 'pair-split' && pairAttractMetrics && pairRepelMetrics ? (
+            <section className="ff-readout-card">
+              <div className="ff-readout-card-head">
+                <span className="ff-dot is-amber" />
+                <h3>N → S vs. N ↔ N</h3>
+              </div>
+              <CompareMetricRow label="Gap mean |B|" firstLabel="N → S" secondLabel="N ↔ N" firstValue={pairAttractMetrics.working_gap_mean_b_t} secondValue={pairRepelMetrics.working_gap_mean_b_t} />
+              <CompareMetricRow label="Far-field leakage" firstLabel="N → S" secondLabel="N ↔ N" firstValue={pairAttractMetrics.outside_field_mean_b_t} secondValue={pairRepelMetrics.outside_field_mean_b_t} lowerIsBetter />
+            </section>
+          ) : (
+            <section className="ff-readout-card">
+              <div className="ff-readout-card-head">
+                <span className="ff-dot is-amber" />
+                <h3>Lesson 1 takeaways</h3>
+              </div>
+              <ul className="ff-recap-list">
+                <li className={checkAnswers['flux-loop'] === 1 ? 'is-done' : ''}><span>1</span>Field lines always form closed loops.</li>
+                <li className={checkAnswers['steel-path'] === 2 ? 'is-done' : ''}><span>2</span>Steel lowers reluctance and concentrates flux.</li>
+                <li className={checkAnswers['density-vs-flux'] === 0 ? 'is-done' : ''}><span>3</span>Total flux Φ = |B| × area (stack depth matters).</li>
+                <li className={checkAnswers['gap-flux'] === 1 ? 'is-done' : ''}><span>4</span>N → S bridges the airgap to make motor torque.</li>
+              </ul>
+            </section>
+          )}
+
+          {referenceDrawer}
+        </LessonLabPanel>
+      </LessonLab>
+    );
+  }
+
+  // =========================================================================
+  // STEPS 2 & 3: STEEL LAB & TWO-MAGNET LAB
+  // =========================================================================
+  const stepNum = lessonPhase === 'pair' ? 3 : 2;
+  const goalCard = (
+    <LessonGoal
+      step={stepNum}
+      total={4}
+      title={STEP_META[activeStepId].title}
+      detail={STEP_META[activeStepId].detail}
+    />
+  );
+
+  const placementPreviewVisible = (solveView === 'pair' && !activePairSolve) || (solveView === 'steel' && !steelSolve) || (!airSolve && solveView === 'air');
+  const canSplitSteel = lessonPhase === 'solve' && Boolean(airSolve && steelSolve);
+  const canSplitPair = lessonPhase === 'pair' && Boolean(pairAttractSolve && pairRepelSolve);
+
+  const positionStepMm = webFlux && selectedFixtureObject === 'steel' ? webFlux.steelStepMm : 1;
+  const angleStepDeg = webFlux && selectedFixtureObject === 'steel' ? webFlux.angleStepDeg : 5;
+
+  const renderCenterStage = () => {
+    if (placementPreviewVisible) {
+      return (
+        <LessonLabCanvas>
+          <LessonLabViewport
+            label={lessonPhase === 'pair'
+              ? pairArrangement === 'repel' ? 'Setup · N ↔ N (Magnet 2 flipped)' : 'Setup · N → S (4 mm gap)'
+              : `Setup · Magnet + ${STEEL_SHAPES[steelPlacement.shape].label}`}
+            hint={lessonPhase === 'pair' ? 'Positions locked for controlled comparison' : 'Drag steel to move · Drag amber handle to rotate'}
+          >
+            <PlacementStageCanvas
+              magnet={magnetPlacement}
+              magnet2={lessonPhase === 'pair' ? magnet2Placement : undefined}
+              magnetLabel={activeMagnet.shortLabel}
+              steel={lessonPhase === 'solve' ? steelPlacement : undefined}
+              disabled={Boolean(busy) || (lessonPhase === 'pair' && Boolean(pairAttractSolve))}
+              fixedObjects={fixedObjects}
+              showGhostField={lessonPhase === 'solve'}
+              onObjectDrop={dropFixtureObject}
+              onObjectRotate={rotateFixtureObject}
+              onObjectSelect={setSelectedFixtureObject}
+            />
+          </LessonLabViewport>
+          {renderDock(true)}
+        </LessonLabCanvas>
+      );
+    }
+
+    // Interactive Split A|B view!
+    if (splitCompare && canSplitSteel && shownAirSolve && shownSteelSolve) {
+      return (
+        <LessonLabCanvas className="follow-flux-viewer">
+          <LessonLabViewport label={`Split Compare · ${activeMagnet.shortLabel} Open Air vs. + Steel`} hint="Drag the amber divider">
+            <SplitFieldComparator
+              leftLabel="Open air"
+              rightLabel={`+ ${STEEL_SHAPES[shownSteelSolve.steel_shape].shortLabel}`}
+              leftNode={buildMeshViewer(shownAirSolve, false)}
+              rightNode={buildMeshViewer(shownSteelSolve, false)}
+            />
+          </LessonLabViewport>
+          {renderDock(false)}
+        </LessonLabCanvas>
+      );
+    }
+    if (splitCompare && canSplitPair && shownPairAttractSolve && shownPairRepelSolve) {
+      return (
+        <LessonLabCanvas className="follow-flux-viewer">
+          <LessonLabViewport label={`Split Compare · ${activeMagnet.shortLabel} N → S vs. N ↔ N`} hint="Drag the amber divider">
+            <SplitFieldComparator
+              leftLabel="N → S (Attract)"
+              rightLabel="N ↔ N (Repel)"
+              leftNode={buildMeshViewer(shownPairAttractSolve, false)}
+              rightNode={buildMeshViewer(shownPairRepelSolve, false)}
+            />
+          </LessonLabViewport>
+          {renderDock(false)}
+        </LessonLabCanvas>
+      );
+    }
+
+    if (!activeData) {
+      return (
+        <LessonLabViewport label="Preparing FEA solve…" className="is-centered">
+          <div className="ff-empty-note">Solving baseline field…</div>
+        </LessonLabViewport>
+      );
+    }
+
+    const depthMetrics = activeData.metrics ? scaleFluxMetricsForDepth(activeData.metrics, assumedDepthMm) : null;
+    const viewIsStale = staleView[solveView];
+    const viewCanResolve = magnetPlacementValid
+      && (solveView !== 'steel' || steelPlacementValid)
+      && (solveView !== 'pair' || magnet2PlacementValid);
+    const stageTitle = activeData.magnet2_enabled
+      ? pairArrangement === 'repel'
+        ? `Two ${activeMagnet.shortLabel} Magnets · N ↔ N (Repel)`
+        : `Two ${activeMagnet.shortLabel} Magnets · N → S (Attract)`
+      : activeData.steel_return
+        ? `${activeMagnet.shortLabel} Magnet + ${STEEL_SHAPES[activeData.steel_shape].label}`
+        : `${activeMagnet.shortLabel} Magnet in Open Air`;
+
+    return (
+      <LessonLabCanvas className={`follow-flux-viewer${viewIsStale ? ' is-stale' : ''}`}>
+        <LessonLabViewport
+          label={stageTitle}
+          hint={!showPhysicalDepth && fieldTool === 'probe' ? 'Hover anywhere to probe |B|' : !showPhysicalDepth && fieldTool === 'trace' ? 'Click anywhere to trace a field line' : undefined}
+        >
+          {viewIsStale ? (
+            <p className={`ff-resolving-pill${viewCanResolve ? '' : ' is-blocked'}`} role="status">
+              {!viewCanResolve ? 'Overlapping: move clear to solve' : autoSolving ? 'Re-solving FEA…' : 'Updating field…'}
+            </p>
+          ) : null}
+
+          {showPhysicalDepth && depthMetrics?.north_face_flux_wb !== undefined && !depth3DUnavailable ? (
+            <FollowFluxDepth3D
+              data={activeData}
+              depthMm={assumedDepthMm}
+              metrics={depthMetrics}
+              onDepthChange={setAssumedDepthMm}
+              onUnavailable={() => setDepth3DUnavailable(true)}
+              gate={fieldTool === 'gate' ? fieldGate : undefined}
+            />
+          ) : (
+            buildMeshViewer(activeData, true)
+          )}
+
+          {/* Sleek floating live probe HUD pill */}
+          {!showPhysicalDepth && probeReading && (fieldTool === 'probe' || fieldTool === 'trace') ? (
+            <div className="ff-probe-hud" aria-hidden="true">
+              <span>|B|</span>
+              <strong>{formatSmartB(probeReading.magnitudeT)}</strong>
+              <em>({probeReading.xMm.toFixed(0)}, {probeReading.yMm.toFixed(0)}) mm</em>
+            </div>
+          ) : null}
+        </LessonLabViewport>
+        {renderDock(false)}
+      </LessonLabCanvas>
+    );
+  };
+
+  const renderMagnetStrengthCard = () => (
+    <section className="ff-control-card" aria-label="Magnet strength">
+      <div className="ff-control-head">
+        <span>Magnet grade</span>
+        <strong>{activeMagnet.label} · Br {activeMagnet.brLabel}</strong>
+      </div>
+      <div className="ff-shape-pills" role="group" aria-label="Magnet grade">
+        {MAGNET_GRADE_ORDER.map((gradeId) => {
+          const grade = MAGNET_GRADES[gradeId];
+          return (
+            <button
+              key={gradeId}
+              type="button"
+              className={magnetGrade === gradeId ? 'is-active' : ''}
+              aria-pressed={magnetGrade === gradeId}
+              onClick={() => setMagnetGrade(gradeId)}
+            >
+              {grade.shortLabel}
+            </button>
+          );
+        })}
+      </div>
+      <p className="ff-micro-note">
+        {activeMagnet.note}. Watch |B| shift on the fixed 0–2.0 T color scale.
+      </p>
+    </section>
+  );
+
+  const steelPredictionLabel = STEEL_PREDICTIONS.find((o) => o.id === steelPrediction)?.label;
+  const attractPredictionLabel = ATTRACT_PREDICTIONS.find((o) => o.id === attractPrediction)?.label;
+  const repelPredictionLabel = REPEL_PREDICTIONS.find((o) => o.id === repelPrediction)?.label;
+
+  const steelCompareControl = (
+    <div className="ff-compare-switch">
+      <LessonSegmented
+        stretch
+        label="Compare solved fields"
+        value={splitCompare ? 'split' : solveView}
+        onChange={(val) => {
+          if (val === 'split') {
+            setSplitCompare(true);
+            setShowPhysicalDepth(false);
+          } else {
+            setSplitCompare(false);
+            setSolveView(val as SolveView);
+          }
+        }}
+        options={[
+          { id: 'air', label: 'Open air' },
+          { id: 'steel', label: '+ Steel' },
+          { id: 'split', label: 'Split A|B', disabled: !canSplitSteel },
+        ]}
+      />
+    </div>
+  );
+
+  const steelSections: readonly LessonAccordionItem[] = [
+    {
+      id: 'predict',
+      label: 'Predict: steel beside N pole',
+      status: steelPrediction ? 'done' : 'active',
+      summary: steelPredictionLabel,
+      content: (
+        <>
+          <LessonQuestion kicker="Predict">
+            Steel sits beside the N pole. What will the field do?
+          </LessonQuestion>
+          <LessonChoices
+            label="Steel prediction"
+            options={STEEL_PREDICTIONS}
+            value={steelPrediction}
+            correctId={steelSolve ? 'into-steel' : undefined}
+            onChange={setSteelPrediction}
+          />
+        </>
+      ),
+    },
+    {
+      id: 'solve',
+      label: 'Solve field with steel',
+      status: steelSolve ? 'done' : steelPrediction ? 'active' : 'locked',
+      summary: steelSolve ? `${STEEL_SHAPES[steelPlacement.shape].shortLabel} · solved` : undefined,
+      content: !steelSolve ? (
+        <>
+          <p className="lesson-lab-note">Run Magneto2D with M350-50A steel beside the north pole.</p>
+          <button
+            type="button"
+            className="learning-primary-button"
+            disabled={Boolean(busy) || !magnetPlacementValid || !steelPlacementValid}
+            onClick={() => void solveSteel()}
+          >
+            {busy === 'steel-solve' ? 'Solving with steel…' : 'Solve with steel →'}
+          </button>
+        </>
+      ) : (
+        <>
+          {steelPrediction ? (
+            <div className={`ff-verdict${steelPrediction === 'into-steel' ? ' is-correct' : ' is-shift'}`} role="status">
+              <strong>{steelPrediction === 'into-steel' ? 'Predicted ✓' : 'Look at the loops'}</strong>
+              <span>Lines pull into steel, a far easier return path than air.</span>
+            </div>
+          ) : null}
+          {steelCompareControl}
+        </>
+      ),
+    },
+    {
+      id: 'insight',
+      label: 'Why did |B| rise at the pole?',
+      status: steelInsightCorrect ? 'done' : steelSolve ? 'active' : 'locked',
+      summary: steelInsightCorrect ? 'Lower reluctance → more flux' : undefined,
+      content: (
+        <>
+          {steelSolve && !steelInsightCorrect ? steelCompareControl : null}
+          <LessonQuestion kicker="Quick check">
+            Why did |B| rise at the pole face?
+          </LessonQuestion>
+          <LessonChoices
+            label="Why flux density rose"
+            options={STEEL_INSIGHT_OPTIONS}
+            value={steelInsightAnswer}
+            onChange={setSteelInsightAnswer}
+            correctId="lower-reluctance"
+          />
+          {steelInsightAnswer && !steelInsightCorrect ? (
+            <p className="ff-nudge">{STEEL_INSIGHT_FEEDBACK[steelInsightAnswer]}</p>
+          ) : null}
+        </>
+      ),
+    },
+    {
+      id: 'explore',
+      label: 'Explore steel & magnet grade',
+      status: steelInsightCorrect ? 'active' : 'pending',
+      summary: `${STEEL_SHAPES[steelPlacement.shape].shortLabel} · ${activeMagnet.shortLabel}`,
+      content: (
+        <>
+          {steelSolve ? steelCompareControl : null}
+          <section className="ff-control-card" aria-label="Steel shape and position">
+            <div className="ff-control-head">
+              <span>Steel piece</span>
+              <strong>{STEEL_SHAPES[steelPlacement.shape].label} · M350-50A</strong>
+            </div>
+            <div className="ff-shape-pills" role="group" aria-label="Steel shape">
+              {(Object.entries(STEEL_SHAPES) as Array<[SteelShape, typeof STEEL_SHAPES[SteelShape]]>).map(([shape, meta]) => (
+                <button
+                  key={shape}
+                  type="button"
+                  className={steelPlacement.shape === shape ? 'is-active' : ''}
+                  aria-pressed={steelPlacement.shape === shape}
+                  disabled={Boolean(busy)}
+                  onClick={() => selectSteelShape(shape)}
+                >
+                  {meta.shortLabel}
+                </button>
+              ))}
+            </div>
+            {!steelPlacementValid ? (
+              <p className="ff-error-inline">Steel overlaps the magnet. Drag it clear to solve.</p>
+            ) : (
+              <details className="ff-fine-pos">
+                <summary>
+                  <span>Position &amp; angle</span>
+                  <code>{steelPlacement.xMm}, {steelPlacement.yMm} mm · {steelPlacement.angleDeg}°</code>
+                </summary>
+                <div className="ff-fine-grid">
+                  <label>
+                    <span>X</span>
+                    <input
+                      type="number"
+                      step={positionStepMm}
+                      value={steelPlacement.xMm}
+                      disabled={Boolean(busy)}
+                      onChange={(e) => dropFixtureObject('steel', { xMm: Number(e.target.value), yMm: steelPlacement.yMm })}
+                    />
+                  </label>
+                  <label>
+                    <span>Y</span>
+                    <input
+                      type="number"
+                      step={positionStepMm}
+                      value={steelPlacement.yMm}
+                      disabled={Boolean(busy)}
+                      onChange={(e) => dropFixtureObject('steel', { xMm: steelPlacement.xMm, yMm: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    <span>Angle</span>
+                    <input
+                      type="number"
+                      step={angleStepDeg}
+                      value={steelPlacement.angleDeg}
+                      disabled={Boolean(busy) || steelPlacement.shape === 'puck'}
+                      onChange={(e) => rotateFixtureObject('steel', Number(e.target.value))}
+                    />
+                  </label>
+                </div>
+              </details>
+            )}
+          </section>
+          {renderMagnetStrengthCard()}
+        </>
+      ),
+    },
+  ];
+
+  const pairFlipped = Boolean(pairAttractSolve && (pairArrangement === 'repel' || pairRepelSolve));
+  const pairSections: readonly LessonAccordionItem[] = [
+    {
+      id: 'predict-attract',
+      label: 'Predict: N → S (Attract)',
+      status: attractPrediction ? 'done' : 'active',
+      summary: attractPredictionLabel,
+      content: (
+        <>
+          <LessonQuestion kicker="Predict · N → S">
+            N faces S across a 4 mm gap. What happens in the gap?
+          </LessonQuestion>
+          <LessonChoices
+            label="N facing S prediction"
+            options={ATTRACT_PREDICTIONS}
+            value={attractPrediction}
+            correctId={pairAttractSolve ? 'one-loop' : undefined}
+            onChange={setAttractPrediction}
+          />
+        </>
+      ),
+    },
+    {
+      id: 'solve-attract',
+      label: 'Solve N → S & flip magnet 2',
+      status: pairFlipped ? 'done' : attractPrediction ? 'active' : 'locked',
+      summary: pairFlipped ? 'Shared loop · flipped 180°' : undefined,
+      content: !pairAttractSolve ? (
+        <>
+          <p className="lesson-lab-note">Solve two N42 magnets with opposite poles across 4 mm.</p>
+          <button
+            type="button"
+            className="learning-primary-button"
+            disabled={Boolean(busy) || !magnetPlacementValid || !magnet2PlacementValid}
+            onClick={() => void solvePair()}
+          >
+            {busy === 'pair-solve' ? 'Solving N → S…' : 'Solve N → S →'}
+          </button>
+        </>
+      ) : (
+        <>
+          {attractPrediction ? (
+            <div className={`ff-verdict${attractPrediction === 'one-loop' ? ' is-correct' : ' is-shift'}`} role="status">
+              <strong>{attractPrediction === 'one-loop' ? 'Predicted ✓' : 'One shared loop'}</strong>
+              <span>Lines bridge straight across the 4 mm gap from N into S.</span>
+            </div>
+          ) : null}
+          {!pairFlipped ? (
+            <button type="button" className="learning-primary-button" onClick={flipMagnet2}>
+              Flip magnet 2 (180°) →
+            </button>
+          ) : null}
+        </>
+      ),
+    },
+    {
+      id: 'predict-repel',
+      label: 'Predict: N ↔ N (Repel)',
+      status: repelPrediction ? 'done' : pairFlipped ? 'active' : 'locked',
+      summary: repelPredictionLabel,
+      content: (
+        <>
+          <LessonQuestion kicker="Predict · N ↔ N">
+            Magnet 2 is flipped: N now faces N. What happens in the gap?
+          </LessonQuestion>
+          <LessonChoices
+            label="N facing N prediction"
+            options={REPEL_PREDICTIONS}
+            value={repelPrediction}
+            correctId={pairRepelSolve ? 'quiet-gap' : undefined}
+            onChange={setRepelPrediction}
+          />
+        </>
+      ),
+    },
+    {
+      id: 'solve-repel',
+      label: 'Solve & compare both',
+      status: pairRepelSolve ? 'done' : repelPrediction ? 'active' : 'locked',
+      summary: pairRepelSolve ? 'N → S vs. N ↔ N ready' : undefined,
+      content: !pairRepelSolve ? (
+        <>
+          <p className="lesson-lab-note">Solve with N facing N at the exact same 4 mm gap.</p>
+          <button
+            type="button"
+            className="learning-primary-button"
+            disabled={Boolean(busy) || !magnetPlacementValid || !magnet2PlacementValid}
+            onClick={() => void solvePair()}
+          >
+            {busy === 'pair-solve' ? 'Solving N ↔ N…' : 'Solve N ↔ N →'}
+          </button>
+        </>
+      ) : (
+        <>
+          {repelPrediction ? (
+            <div className={`ff-verdict${repelPrediction === 'quiet-gap' ? ' is-correct' : ' is-shift'}`} role="status">
+              <strong>{repelPrediction === 'quiet-gap' ? 'Predicted ✓' : 'The gap went quiet'}</strong>
+              <span>Like poles push lines sideways, so gap center |B| drops near zero.</span>
+            </div>
+          ) : null}
+          <div className="ff-compare-switch">
+            <LessonSegmented
+              stretch
+              label="Compare two-magnet orientations"
+              value={splitCompare ? 'split' : pairArrangement === 'repel' ? 'repel' : 'attract'}
+              onChange={(val) => showPairMode(val as 'attract' | 'repel' | 'split')}
+              options={[
+                { id: 'attract', label: 'N → S' },
+                { id: 'repel', label: 'N ↔ N' },
+                { id: 'split', label: 'Split A|B', disabled: !canSplitPair },
+              ]}
+            />
+          </div>
+          {renderMagnetStrengthCard()}
+        </>
+      ),
+    },
+  ];
+
+  const stepComplete = lessonPhase === 'pair' ? Boolean(pairRepelSolve) : steelInsightCorrect;
+  const nextStepLabel = lessonPhase === 'pair' ? 'Next: Quick check →' : 'Next: Two magnets →';
+  const handleNextStep = () => {
+    if (lessonPhase === 'pair') {
+      setSplitCompare(false);
+      setQuizOpen(true);
+    } else {
+      setLessonPhase('pair');
+    }
+  };
+
   return (
     <LessonLab className={`follow-flux-lab is-${lessonPhase}-stage`}>
+      {/* LEFT PANEL: Linear collapsible steps */}
       <LessonLabPanel
-        ref={inspectorRef}
-        side="inspect"
-        kicker="Inspect"
-        title={inspectorTitle}
-        summary={inspectorSummary}
-        label="Solve evidence and lesson explanation"
-        flash={inspectorFlash}
+        goal={goalCard}
+        side="do"
+        kicker="Lesson 1"
+        title={lessonPhase === 'pair' ? 'Two-magnet lab' : 'Steel return path'}
+        label="Lesson controls"
+        footer={(
+          <LessonNextStep restart={false} hint={busy ? 'Solving FEA…' : undefined}>
+            <button
+              type="button"
+              className="learning-primary-button"
+              onClick={handleNextStep}
+              disabled={!stepComplete || Boolean(busy)}
+            >
+              {nextStepLabel}
+            </button>
+            <div className="lesson-lab-next-row">
+              <LessonLink
+                variant="back"
+                onClick={() => selectStep(lessonPhase === 'pair' ? 'steel' : 'source')}
+              >
+                ← {lessonPhase === 'pair' ? 'Add steel' : 'Source'}
+              </LessonLink>
+              <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+              {!lessonComplete ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+            </div>
+          </LessonNextStep>
+        )}
       >
-        {solveView === 'pair' && pairAttractMetrics && pairRepelMetrics ? (
-          <section className="follow-flux-status-comparison is-pair" aria-label="Opposite and like pole field comparison">
-            <div className="follow-flux-comparison-metrics">
-              <ComparisonMetric
-                label="Facing-pole mean |B|"
-                air={pairAttractMetrics.working_gap_mean_b_t}
-                steel={pairRepelMetrics.working_gap_mean_b_t}
+        {lessonPhase === 'solve' ? (
+          <LessonAccordion
+            label="Steel return path steps"
+            resetKey="solve"
+            recommendedId={!steelPrediction ? 'predict' : !steelSolve ? 'solve' : !steelInsightCorrect ? 'insight' : 'explore'}
+            items={steelSections}
+          />
+        ) : (
+          <LessonAccordion
+            label="Two-magnet steps"
+            resetKey="pair"
+            recommendedId={!attractPrediction ? 'predict-attract' : !pairFlipped ? 'solve-attract' : !repelPrediction ? 'predict-repel' : 'solve-repel'}
+            items={pairSections}
+          />
+        )}
+
+        {!magnet2PlacementValid && lessonPhase === 'pair' ? (
+          <p className="ff-error-inline">Magnets overlap. Move them apart before solving.</p>
+        ) : null}
+        {error ? <p className="lesson-lab-error">{error}</p> : null}
+      </LessonLabPanel>
+
+      {/* CENTER PANEL: Live FEA Visuals / Placement / Split Compare / 3D Depth */}
+      <LessonLabStage>{renderCenterStage()}</LessonLabStage>
+
+      {/* RIGHT PANEL: Live Readout & Evidence Inspector */}
+      <LessonLabPanel
+        side="inspect"
+        kicker="Readout"
+        title={
+          lessonPhase === 'pair' && pairAttractMetrics && pairRepelMetrics
+            ? 'N → S vs. N ↔ N'
+            : airMetrics && steelMetrics && lessonPhase === 'solve'
+              ? 'Open Air vs. + Steel'
+              : activeMetrics
+                ? 'Live Measurements'
+                : 'Awaiting Solve'
+        }
+        summary={
+          lessonPhase === 'pair' && pairAttractMetrics && pairRepelMetrics
+                ? `Same ${activeMagnet.label} magnets, fixed 4 mm gap, polarity flipped 180°.`
+            : airMetrics && steelMetrics && lessonPhase === 'solve'
+              ? `Same ${activeMagnet.label} magnet, lower-reluctance return path.`
+              : 'Run the solve on the left to measure |B| and flux Φ.'
+        }
+        label="Live measurements and readout"
+      >
+        {/* Comparison Readout */}
+        {lessonPhase === 'pair' && pairAttractMetrics && pairRepelMetrics ? (
+          <section className="ff-readout-card" aria-label="Opposite vs like poles readout">
+            <CompareMetricRow
+              label="Gap mean |B|"
+              sublabel="Beside the facing pole"
+              firstLabel="N → S"
+              secondLabel="N ↔ N"
+              firstValue={pairAttractMetrics.working_gap_mean_b_t}
+              secondValue={pairRepelMetrics.working_gap_mean_b_t}
+            />
+            {pairAttractMetrics.north_face_flux_wb !== undefined && pairRepelMetrics.north_face_flux_wb !== undefined ? (
+              <CompareMetricRow
+                label="N-face flux Φ"
+                sublabel={`12 × ${assumedDepthMm} mm surface`}
                 firstLabel="N → S"
                 secondLabel="N ↔ N"
-                detail="Field sampled beside the facing pole"
+                firstValue={pairAttractMetrics.north_face_flux_wb}
+                secondValue={pairRepelMetrics.north_face_flux_wb}
+                formatter={formatMicroWebers}
               />
-              {pairAttractMetrics.north_face_flux_wb !== undefined && pairRepelMetrics.north_face_flux_wb !== undefined ? (
-                <ComparisonMetric
-                  label="Flux through magnet 1 N face"
-                  air={pairAttractMetrics.north_face_flux_wb}
-                  steel={pairRepelMetrics.north_face_flux_wb}
-                  formatter={formatMicroWebers}
-                  firstLabel="N → S"
-                  secondLabel="N ↔ N"
-                  detail={`Across the 12 x ${assumedDepthMm} mm surface`}
-                />
-              ) : null}
-              <ComparisonMetric
-                label="Far-field leakage"
-                air={pairAttractMetrics.outside_field_mean_b_t}
-                steel={pairRepelMetrics.outside_field_mean_b_t}
-                firstLabel="N → S"
-                secondLabel="N ↔ N"
-                detail="Near the outer boundary"
-              />
-            </div>
-            <div className="follow-flux-inspector-takeaway">
-              <span>Takeaway</span>
-              <strong>N→S sends more useful flux across the air gap.</strong>
-            </div>
+            ) : null}
+            <CompareMetricRow
+              label="Far-field leakage"
+              sublabel="Outer boundary"
+              firstLabel="N → S"
+              secondLabel="N ↔ N"
+              firstValue={pairAttractMetrics.outside_field_mean_b_t}
+              secondValue={pairRepelMetrics.outside_field_mean_b_t}
+              formatter={(v) => formatTesla(v, 4)}
+              lowerIsBetter
+            />
           </section>
-        ) : airMetrics && steelMetrics && solveView !== 'pair' ? (
-          <section className="follow-flux-status-comparison" aria-label="Air and steel field comparison">
-            <div className="follow-flux-comparison-metrics">
-              <ComparisonMetric
-                label="Magnet-end mean |B|"
-                air={airMetrics.working_gap_mean_b_t}
-                steel={steelMetrics.working_gap_mean_b_t}
+        ) : airMetrics && steelMetrics && lessonPhase === 'solve' ? (
+          <section className="ff-readout-card" aria-label="Air vs steel readout">
+            <CompareMetricRow
+              label="Pole-end |B|"
+              firstLabel="Air"
+              secondLabel="+ Steel"
+              firstValue={airMetrics.working_gap_mean_b_t}
+              secondValue={steelMetrics.working_gap_mean_b_t}
+            />
+            {airMetrics.north_face_flux_wb !== undefined && steelMetrics.north_face_flux_wb !== undefined ? (
+              <CompareMetricRow
+                label="N-face flux Φ"
+                sublabel={`12 × ${assumedDepthMm} mm surface`}
+                firstLabel="Air"
+                secondLabel="+ Steel"
+                firstValue={airMetrics.north_face_flux_wb}
+                secondValue={steelMetrics.north_face_flux_wb}
+                formatter={formatMicroWebers}
               />
-              {airMetrics.north_face_flux_wb !== undefined && steelMetrics.north_face_flux_wb !== undefined ? (
-                <ComparisonMetric
-                  label="Flux through N face"
-                  air={airMetrics.north_face_flux_wb}
-                  steel={steelMetrics.north_face_flux_wb}
-                  formatter={formatMicroWebers}
-                  detail={`Across the 12 x ${assumedDepthMm} mm surface`}
-                />
-              ) : null}
-              <ComparisonMetric
-                label="Far-field leakage"
-                air={airMetrics.outside_field_mean_b_t}
-                steel={steelMetrics.outside_field_mean_b_t}
-                lowerIsBetter
-              />
-            </div>
-            <div className="follow-flux-inspector-takeaway">
-              <span>{steelInsightCorrect ? 'Why' : 'Notice'}</span>
-              <strong>{steelInsightCorrect ? 'Lower reluctance. More flux. Same area.' : 'Same magnet. More flux.'}</strong>
-            </div>
+            ) : null}
+            <CompareMetricRow
+              label="Far-field leakage"
+              sublabel="Lower = tighter loop"
+              firstLabel="Air"
+              secondLabel="+ Steel"
+              firstValue={airMetrics.outside_field_mean_b_t}
+              secondValue={steelMetrics.outside_field_mean_b_t}
+              formatter={(v) => formatTesla(v, 4)}
+              lowerIsBetter
+            />
           </section>
         ) : activeMetrics ? (
-          <section className="follow-flux-status-results" aria-label="Current field measurements">
-            <dl className="follow-flux-live-metrics">
-              <div><dt>Magnet-end mean |B|</dt><dd>{formatTesla(activeMetrics.working_gap_mean_b_t)}</dd></div>
-              <div><dt>Far-field leakage</dt><dd>{formatTesla(activeMetrics.outside_field_mean_b_t, 4)}</dd></div>
-              <div><dt>Peak |B|</dt><dd>{formatTesla(activeMetrics.peak_b_t)}</dd></div>
-            </dl>
+          <section className="ff-readout-card" aria-label="Active frame readout">
+            <div className="ff-metric-trio">
+              <div><span>Pole |B|</span><strong className="is-amber">{formatTesla(activeMetrics.working_gap_mean_b_t)}</strong></div>
+              <div><span>Flux Φ</span><strong>{formatMicroWebers(activeMetrics.north_face_flux_wb)}</strong></div>
+              <div><span>Peak |B|</span><strong>{formatTesla(activeMetrics.peak_b_t, 2)}</strong></div>
+            </div>
           </section>
         ) : (
-          <section className="follow-flux-status-results is-awaiting" aria-label="Solve status">
-            <h2>Awaiting field solve</h2>
-            <p>
-              {solveView === 'pair'
-                ? magnet2PlacementValid
-                  ? pairAttractSolve && pairArrangement === 'repel'
-                    ? 'Magnet 2 is flipped. Solve N facing N to capture the comparison frame.'
-                    : 'Start with N facing S and solve the attraction baseline.'
-                  : 'Move the magnets apart before solving.'
-                : solveView === 'steel'
-                  ? steelPlacementValid
-                    ? 'Place the steel return path, then solve the comparison frame.'
-                    : 'Move the steel clear of the magnet before solving.'
-                  : magnetPlacementValid
-                    ? 'Place the magnet, then solve the open-air baseline.'
-                    : 'Keep the magnet inside the field domain before solving.'}
+          <section className="ff-readout-card is-muted">
+            <p className="ff-micro-note">
+              {lessonPhase === 'pair'
+                ? 'Solve N → S first, then flip magnet 2 to compare N ↔ N.'
+                : 'Make your prediction on the left and click Solve with steel.'}
             </p>
           </section>
         )}
 
-        {termsBox}
+        {/* Dynamic Live Probe / Gate / Trace Card */}
+        {renderLiveToolReadout()}
 
-        <details className="follow-flux-inspector-details">
-          <summary>Details · electrical steel</summary>
-          <div>
-            <p>The steel is M350-50A, a common electrical steel, with the same curve the motor projects use.</p>
-            {activeMetrics ? <FluxGateReadout metrics={activeMetrics} /> : null}
-          </div>
-        </details>
+        {/* Concise Motor Connection Takeaway */}
+        <section className="ff-takeaway-card">
+          <span>Why motors care</span>
+          <strong>
+            {lessonPhase === 'pair'
+                ? 'Motor torque depends on useful flux bridging the airgap; pole orientation decides whether flux crosses or leaks.'
+              : 'Stator steel gives magnet flux a low-reluctance highway: more flux from the exact same magnet.'}
+          </strong>
+        </section>
+
+        {referenceDrawer}
       </LessonLabPanel>
-
-      <LessonLabStage className={quizOpen ? 'is-tall' : ''}>
-        {quizOpen ? (
-          <LessonLabViewport label={`Knowledge check · ${QUIZ.length} questions`} className="is-scroll">
-            <KnowledgeCheck questions={QUIZ} onPassedChange={setQuizPassed} />
-          </LessonLabViewport>
-        ) : !airSolve ? (
-          <LessonLabCanvas>
-            <div className="follow-flux-geometry-preview lesson-lab-viewport">
-                <UnmeshedFieldDomain
-                  magnet={magnetPlacement}
-                  disabled={Boolean(busy)}
-                  onObjectDrop={dropFixtureObject}
-                  onObjectRotate={rotateFixtureObject}
-                  onObjectSelect={setSelectedFixtureObject}
-                />
-            </div>
-            {renderViewDock(true)}
-          </LessonLabCanvas>
-        ) : solveView === 'pair' && !activePairSolve ? (
-          <LessonLabCanvas>
-            <div className="follow-flux-geometry-preview lesson-lab-viewport">
-                <UnmeshedFieldDomain
-                  magnet={magnetPlacement}
-                  magnet2={magnet2Placement}
-                  disabled={Boolean(busy) || Boolean(pairAttractSolve)}
-                  onObjectDrop={dropFixtureObject}
-                  onObjectRotate={rotateFixtureObject}
-                  onObjectSelect={setSelectedFixtureObject}
-                />
-            </div>
-            {renderViewDock(true)}
-          </LessonLabCanvas>
-        ) : solveView === 'steel' && !steelSolve ? (
-          <LessonLabCanvas>
-            <div className="follow-flux-geometry-preview lesson-lab-viewport">
-                <UnmeshedFieldDomain
-                  magnet={magnetPlacement}
-                  steel={steelPlacement}
-                  disabled={Boolean(busy)}
-                  onObjectDrop={dropFixtureObject}
-                  onObjectRotate={rotateFixtureObject}
-                  onObjectSelect={setSelectedFixtureObject}
-                />
-            </div>
-            {renderViewDock(true)}
-          </LessonLabCanvas>
-        ) : activeData ? (
-          renderViewer(activeData)
-        ) : (
-          <div className="follow-flux-empty-stage"><div className="follow-flux-solve-icon" aria-hidden="true">B</div><h2>Ready to solve open air</h2><p>The first solve establishes the baseline. The second changes only the return path.</p></div>
-        )}
-      </LessonLabStage>
-
-      {quizOpen ? (
-      <LessonLabPanel
-        side="do"
-        kicker="Experiment · Check"
-        title="Knowledge check"
-        label="Knowledge check"
-        footer={(
-          <LessonNextStep hint={quizPassed ? 'Lesson complete. Continue when you are ready.' : `Answer all ${QUIZ.length} questions to complete Lesson 1.`}>
-            {quizPassed ? (
-              <a className="learning-primary-button" href="/tutorials/lesson-2">Next: Close the Loop</a>
-            ) : null}
-            <div className="lesson-lab-next-row">
-              <LessonLink onClick={() => { setQuizOpen(false); setSolveView('pair'); }}>← Review experiment</LessonLink>
-              <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
-            </div>
-          </LessonNextStep>
-        )}
-      >
-        {goalCard}
-        <p className="lesson-lab-note">Use the solved frames and the measurements on the right, not memorized vocabulary.</p>
-        {quizPassed ? (
-          <div className="follow-flux-completion-card">
-            <strong>Lesson 1 complete</strong>
-            <span>You can now distinguish local B from total flux and explain how return paths and pole orientation control useful air-gap flux.</span>
-          </div>
-        ) : null}
-      </LessonLabPanel>
-      ) : (
-      <LessonLabPanel
-        side="do"
-        kicker={`Experiment · ${lessonProgressSteps.find((item) => item.id === activeProgressStepId)?.label ?? ''}`}
-        title={lessonPhase === 'pair' ? 'Two-magnet lab' : 'Field lab'}
-        label="Experiment setup"
-        footer={(
-          <LessonNextStep hint={stageInsight}>
-            {!lessonComplete ? (
-              <button
-                type="button"
-                className="learning-primary-button"
-                onClick={() => {
-                  if (dockNeedsControls) {
-                    quickCheckRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                    quickCheckRef.current?.focus({ preventScroll: true });
-                  } else {
-                    handlePrimary();
-                  }
-                }}
-                disabled={dockNeedsControls ? false : primaryDisabled}
-              >
-                {primaryLabel}
-              </button>
-            ) : (
-              <a className="learning-primary-button" href="/tutorials/lesson-2">Next lesson</a>
-            )}
-          </LessonNextStep>
-        )}
-      >
-          {goalCard}
-          {lessonPhase === 'pair' ? (
-            <ol className="follow-flux-pair-sequence" aria-label="Two-magnet comparison steps">
-              <li className={pairAttractSolve ? 'is-complete' : 'is-active'}>
-                <span>{pairAttractSolve ? '✓' : '1'}</span>
-                <div><strong>N facing S</strong><small>Capture the attraction baseline</small></div>
-              </li>
-              <li className={pairRepelSolve ? 'is-complete' : pairAttractSolve ? 'is-active' : ''}>
-                <span>{pairRepelSolve ? '✓' : '2'}</span>
-                <div><strong>N facing N</strong><small>Flip magnet 2 and solve again</small></div>
-              </li>
-            </ol>
-          ) : null}
-          <>
-              <LessonSegmented
-                stretch
-                label="Solved fixture view"
-                value={solveView}
-                onChange={(view) => {
-                  setSolveView(view);
-                  setSelectedFixtureObject(view === 'air' ? 'magnet' : view === 'steel' ? 'steel' : 'magnet2');
-                }}
-                options={[
-                  { id: 'air' as SolveView, label: 'Open air', disabled: !airSolve },
-                  { id: 'steel' as SolveView, label: 'Steel object', disabled: !airSolve },
-                  ...(lessonPhase === 'pair' ? [{ id: 'pair' as SolveView, label: 'Two magnets' }] : []),
-                ]}
-              />
-              {lessonPhase === 'solve' && steelSolve ? (
-                steelInsightCorrect ? (
-                  <section className="follow-flux-insight-complete" aria-label="Steel comparison quick check complete">
-                    <span aria-hidden="true">✓</span>
-                    <div><small>Quick check complete</small><strong>Lower reluctance redirects more flux through steel.</strong></div>
-                  </section>
-                ) : (
-                  <section ref={quickCheckRef} tabIndex={-1} className="follow-flux-steel-insight-check" aria-label="Steel comparison quick check">
-                    <p className="learning-kicker">Quick check · required</p>
-                    <h3>Why did |B| rise near the magnet?</h3>
-                    <p>The magnet and its pole-face area did not change. Choose the explanation that matches the two solved frames.</p>
-                    <div className="follow-flux-predictions">
-                      {STEEL_INSIGHT_OPTIONS.map((option) => (
-                        <button
-                          key={option.id}
-                          type="button"
-                          className={`${steelInsightAnswer === option.id ? 'is-selected' : ''}`}
-                          onClick={() => setSteelInsightAnswer(option.id)}
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                    {steelInsightAnswer ? <p className="follow-flux-feedback">{STEEL_INSIGHT_FEEDBACK[steelInsightAnswer]}</p> : null}
-                  </section>
-                )
-              ) : null}
-              {!quizOpen ? (
-                <section className="follow-flux-steel-controls" aria-label="Fixture position and angle controls">
-                  <div className="follow-flux-steel-controls-heading">
-                    <strong>{lessonPhase === 'pair' && pairAttractSolve ? 'Comparison geometry locked' : 'Selected object'}</strong>
-                    <span>{selectedObjectLabel}</span>
-                  </div>
-
-                  {!selectedControlsLocked && !hasManipulatedFixture ? (
-                    <div className="follow-flux-direct-manipulation-hint">
-                      <span aria-hidden="true">↔</span>
-                      <div>
-                        <strong>Move it on the canvas</strong>
-                        <small>Drag an object to move it. Drag its cyan handle to rotate.</small>
-                      </div>
-                    </div>
-                  ) : selectedControlsLocked ? (
-                    <p className="follow-flux-drag-note">Positions stay fixed after the baseline so the 180° polarity flip is the only changed variable.</p>
-                  ) : null}
-
-                  {solveView === 'steel' || solveView === 'pair' ? (
-                    <div className="follow-flux-object-selector" role="group" aria-label="Object to position">
-                      <button
-                        type="button"
-                        className={selectedFixtureObject === 'magnet' ? 'is-active' : ''}
-                        aria-pressed={selectedFixtureObject === 'magnet'}
-                        onClick={() => setSelectedFixtureObject('magnet')}
-                      >
-                        {lessonPhase === 'pair' ? 'Magnet 1' : 'Magnet'}
-                      </button>
-                      <button
-                        type="button"
-                        className={selectedFixtureObject === (solveView === 'pair' ? 'magnet2' : 'steel') ? 'is-active' : ''}
-                        aria-pressed={selectedFixtureObject === (solveView === 'pair' ? 'magnet2' : 'steel')}
-                        onClick={() => setSelectedFixtureObject(solveView === 'pair' ? 'magnet2' : 'steel')}
-                      >
-                        {solveView === 'pair' ? 'Magnet 2' : 'Steel'}
-                      </button>
-                    </div>
-                  ) : null}
-
-                  {solveView === 'steel' && selectedFixtureObject === 'steel' ? (
-                    <div className="follow-flux-shape-control">
-                      <span>Steel shape</span>
-                      <div className="follow-flux-shape-selector" role="group" aria-label="Steel shape">
-                        {(Object.entries(STEEL_SHAPES) as Array<[SteelShape, typeof STEEL_SHAPES[SteelShape]]>).map(([shape, metadata]) => (
-                          <button
-                            key={shape}
-                            type="button"
-                            className={steelPlacement.shape === shape ? 'is-active' : ''}
-                            aria-pressed={steelPlacement.shape === shape}
-                            onClick={() => selectSteelShape(shape)}
-                            disabled={Boolean(busy)}
-                            title={metadata.description}
-                          >
-                            {metadata.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <details className="follow-flux-precision-controls">
-                    <summary>
-                      <span>Precise positioning</span>
-                      <strong>{selectedPlacement.xMm.toFixed(0)}, {selectedPlacement.yMm.toFixed(0)} mm · {selectedPlacement.angleDeg.toFixed(0)}°</strong>
-                    </summary>
-                    <div className="follow-flux-precision-grid">
-                      <label>
-                        <span>X</span>
-                        <div><input type="number" min={-selectedXLimit} max={selectedXLimit} step={1} value={selectedPlacement.xMm} onChange={(event) => updateSelectedPlacement('xMm', Number(event.target.value))} disabled={selectedControlsLocked} aria-label={`${selectedObjectLabel} horizontal position in millimeters`} /><em>mm</em></div>
-                      </label>
-                      <label>
-                        <span>Y</span>
-                        <div><input type="number" min={-selectedYLimit} max={selectedYLimit} step={1} value={selectedPlacement.yMm} onChange={(event) => updateSelectedPlacement('yMm', Number(event.target.value))} disabled={selectedControlsLocked} aria-label={`${selectedObjectLabel} vertical position in millimeters`} /><em>mm</em></div>
-                      </label>
-                      <label>
-                        <span>Angle</span>
-                        <div><input type="number" min={-180} max={180} step={5} value={selectedPlacement.angleDeg} onChange={(event) => updateSelectedPlacement('angleDeg', Number(event.target.value))} disabled={selectedControlsLocked || (selectedFixtureObject === 'steel' && steelPlacement.shape === 'puck')} aria-label={`${selectedObjectLabel} angle in degrees`} /><em>°</em></div>
-                      </label>
-                    </div>
-                    <button type="button" className="follow-flux-reset-position" onClick={resetSelectedPlacement} disabled={selectedControlsLocked}>Reset {selectedObjectLabel.toLowerCase()}</button>
-                  </details>
-
-                  {solveView === 'pair' && pairAttractSolve && !pairRepelSolve ? (
-                    <div className={`follow-flux-pair-flip-prompt${pairArrangement === 'repel' ? ' is-flipped' : ''}`}>
-                      <strong>{pairArrangement === 'repel' ? 'N now faces N' : 'Next: flip magnet 2'}</strong>
-                      <p>{pairArrangement === 'repel' ? 'The positions stayed fixed. Solve this orientation next.' : 'Use the orange action below for the controlled 180° flip.'}</p>
-                    </div>
-                  ) : null}
-                  {solveView === 'pair' && !magnet2PlacementValid ? (
-                    <p className="follow-flux-placement-error">The two magnets overlap. Move one apart before solving.</p>
-                  ) : solveView === 'pair' && pairFacing ? (
-                    <div className={`follow-flux-pair-readout is-${pairFacing.arrangement}`}>
-                      <strong>{pairFacing.firstFacingPole} facing {pairFacing.secondFacingPole} · {pairFacing.arrangement === 'attract' ? 'they attract' : 'they repel'}</strong>
-                      <p>{pairFacing.arrangement === 'attract' ? 'Opposite poles create one shared loop across the gap.' : 'Like poles squeeze the field sideways and quiet the gap.'}</p>
-                      <span>{pairFacing.separationMm.toFixed(0)} mm between centres</span>
-                    </div>
-                  ) : solveView === 'pair' ? (
-                    <p className="follow-flux-placement-note">The magnets are broadside. Turn their pole faces toward the gap for a clear comparison.</p>
-                  ) : null}
-                  {solveView === 'steel' && !steelPlacementValid ? <p className="follow-flux-placement-error">Move the steel clear of the magnet and keep both objects inside the domain before solving.</p> : null}
-                </section>
-              ) : null}
-          </>
-        {error ? <p className="lesson-lab-error">{error}</p> : null}
-      </LessonLabPanel>
-      )}
     </LessonLab>
   );
+};
+
+export const LearningLessonOneFollowFlux: React.FC<LearningLessonOneFollowFluxProps> = (props) => {
+  const [run, setRun] = React.useState(0);
+  const { onStageChange } = props;
+  const { setLessonComplete } = useLearningProgress();
+  const restart = React.useCallback(() => {
+    if (!window.confirm('Restart Lesson 1 from the beginning? Your answers will be cleared.')) return;
+    clearLessonSession(LESSON_ID);
+    setLessonComplete(LESSON_ID, false);
+    onStageChange?.('design');
+    setRun((value) => value + 1);
+  }, [onStageChange, setLessonComplete]);
+  return <LessonOneLab key={run} {...props} onRestart={restart} />;
 };

@@ -1,0 +1,1750 @@
+/* Chapter 3 revamp (Lessons 10, 11, 12): visual-first dark-lab styling.
+   Scoped strictly to `.ch3-lab` so Lessons 13–21 stay untouched. */
+
+.ch3-lab .lesson-lab-panel-scroll {
+  overflow-x: hidden;
+}
+
+/* Prevent implicit grid tracks in centered viewports from expanding past narrow center stages */
+.ch3-lab .lesson-lab-viewport.is-centered {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  align-content: safe center;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.ch3-lab .lesson-lab-dock:has(.public-dock-more[open]) {
+  overflow: visible;
+}
+
+.ch3-lab .lesson-lab-dock-strip {
+  flex-wrap: nowrap;
+  height: 44px;
+  min-height: 44px;
+  gap: 6px 10px;
+  padding: 0 12px;
+}
+
+.ch3-lab .lesson-lab-dock-tabs {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ch3-lab .lesson-lab-dock-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ch3-lab .lesson-lab-dock-tabs button {
+  padding: 0 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.ch3-lab .lesson-lab-dock-end {
+  flex: none;
+}
+
+.ch3-lab .lesson-lab-dock-controls {
+  min-height: 0;
+  padding: 8px 14px;
+  gap: 6px 14px;
+}
+
+.ch3-lab .ch3-3d-dock-slot {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+
+.ch3-lab .ch3-3d-dock-slot .vc-group,
+.ch3-lab .lesson-lab-dock-controls .vc-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ch3-lab .ch3-3d-dock-slot .public-dock-peel > input,
+.ch3-lab .lesson-lab-dock-controls .public-dock-peel > input {
+  width: 112px;
+}
+
+.ch3-lab .ch3-3d-dock-slot .public-dock-peel > output,
+.ch3-lab .lesson-lab-dock-controls .public-dock-peel > output {
+  min-width: 54px;
+  font: 600 12px var(--font-ui);
+}
+
+.ch3-lab .ch3-3d-dock-slot .public-dock-more > summary,
+.ch3-lab .lesson-lab-dock-controls .public-dock-more > summary {
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(10, 12, 17, 0.62);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* ── Compact 2x2 Hero KPI Grid (Inspect rail top & board summaries) ── */
+.ch3-lab .ch3-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ch3-lab .ch3-kpi-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ch3-lab .ch3-kpi {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.015));
+  overflow: hidden;
+}
+
+.ch3-lab .ch3-kpi::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: rgba(148, 163, 184, 0.25);
+}
+
+.ch3-lab .ch3-kpi.tone-amber::before { background: #f59e0b; }
+.ch3-lab .ch3-kpi.tone-cyan::before { background: #22d3ee; }
+.ch3-lab .ch3-kpi.tone-emerald::before { background: #34d399; }
+.ch3-lab .ch3-kpi.tone-rose::before { background: #f87171; }
+
+.ch3-lab .ch3-kpi-label {
+  color: var(--text-muted);
+  font: 700 9.5px var(--font-mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.ch3-lab .ch3-kpi-value {
+  color: var(--text-primary);
+  font: 700 15px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.ch3-lab .ch3-kpi.tone-amber .ch3-kpi-value { color: #fbbf24; }
+.ch3-lab .ch3-kpi.tone-cyan .ch3-kpi-value { color: #67e8f9; }
+.ch3-lab .ch3-kpi.tone-emerald .ch3-kpi-value { color: #6ee7b7; }
+.ch3-lab .ch3-kpi.tone-rose .ch3-kpi-value { color: #fca5a5; }
+.ch3-lab .ch3-kpi.is-pending .ch3-kpi-value { color: var(--text-muted); }
+
+.ch3-lab .ch3-kpi-sub {
+  color: var(--text-secondary);
+  font: 500 10.5px var(--font-ui);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+/* ── Compact Collapsible Chapter Recap & Concept Intro Bridge ── */
+.ch3-lab .ch3-recap {
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(15, 19, 28, 0.6));
+  overflow: hidden;
+}
+
+.ch3-lab .ch3-recap-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ch3-lab .ch3-recap-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ch3-lab .ch3-recap-summary:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ch3-lab .ch3-recap-summary-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ch3-lab .ch3-recap-summary-title {
+  color: var(--text-primary);
+  font: 600 11.5px var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ch3-lab .ch3-recap-summary-toggle {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font: 600 10px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch3-recap-summary-toggle::after {
+  content: ' ▸';
+}
+
+.ch3-lab .ch3-recap[open] .ch3-recap-summary-toggle::after {
+  content: ' ▾';
+}
+
+.ch3-lab .ch3-recap-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px 11px 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.ch3-lab .ch3-recap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ch3-lab .ch3-recap-kicker {
+  color: var(--text-muted);
+  font: 700 9.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch3-recap-steps {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch3-lab .ch3-recap-item {
+  display: grid;
+  gap: 4px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.ch3-lab .ch3-recap-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.ch3-lab .ch3-recap-item.is-new {
+  margin-top: 2px;
+  padding: 8px 9px;
+  border-top: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.ch3-lab .ch3-recap-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ch3-lab .ch3-recap-title {
+  color: var(--text-primary);
+  font: 700 11.5px var(--font-ui);
+}
+
+.ch3-lab .ch3-recap-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font: 700 9px var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
+}
+
+.ch3-lab .ch3-recap-pill.tone-cyan {
+  background: rgba(34, 211, 238, 0.16);
+  color: #67e8f9;
+}
+
+.ch3-lab .ch3-recap-pill.tone-amber {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+.ch3-lab .ch3-recap-pill.tone-emerald {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.ch3-lab .ch3-recap-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 500 11.5px/1.45 var(--font-ui);
+}
+
+.ch3-lab .ch3-recap-text strong {
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch3-recap-text code {
+  color: var(--text-primary);
+  font: 600 11px var(--font-mono);
+  white-space: nowrap;
+}
+
+/* ── Structured Verdict Callouts (replaces walls of text in left panel) ── */
+.ch3-lab .ch3-verdict {
+  display: grid;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-left: 3px solid #f59e0b;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ch3-lab .ch3-verdict.is-good {
+  border-left-color: #34d399;
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.ch3-lab .ch3-verdict.is-bad {
+  border-left-color: #f87171;
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.ch3-lab .ch3-verdict.is-info {
+  border-left-color: #22d3ee;
+  background: rgba(34, 211, 238, 0.07);
+}
+
+.ch3-lab .ch3-verdict-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ch3-lab .ch3-verdict-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: 700 12.5px var(--font-ui);
+  line-height: 1.35;
+}
+
+.ch3-lab .ch3-verdict.is-good .ch3-verdict-title { color: #6ee7b7; }
+.ch3-lab .ch3-verdict.is-bad .ch3-verdict-title { color: #fca5a5; }
+.ch3-lab .ch3-verdict.is-info .ch3-verdict-title { color: #67e8f9; }
+
+.ch3-lab .ch3-verdict-tag {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 9.5px var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-secondary);
+}
+
+.ch3-lab .ch3-verdict.is-good .ch3-verdict-tag {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+.ch3-lab .ch3-verdict.is-bad .ch3-verdict-tag {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.ch3-lab .ch3-verdict.is-info .ch3-verdict-tag {
+  background: rgba(34, 211, 238, 0.16);
+  color: #67e8f9;
+}
+
+.ch3-lab .ch3-verdict-body {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 500 12.5px/1.5 var(--font-ui);
+}
+
+.ch3-lab .ch3-verdict-list {
+  display: grid;
+  gap: 5px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch3-lab .ch3-verdict-list li {
+  position: relative;
+  padding-left: 14px;
+  color: var(--text-secondary);
+  font: 500 12px/1.45 var(--font-ui);
+}
+
+.ch3-lab .ch3-verdict-list li::before {
+  content: '▸';
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: #fbbf24;
+  font-size: 11px;
+}
+
+.ch3-lab .ch3-verdict-list strong {
+  color: var(--text-primary);
+}
+
+/* ── Highlighted Governing Equation Pill ── */
+.ch3-lab .ch3-formula-box {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.11), rgba(34, 211, 238, 0.05));
+}
+
+.ch3-lab .ch3-formula-box.is-cyan {
+  border-color: rgba(34, 211, 238, 0.3);
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.11), rgba(16, 185, 129, 0.05));
+}
+
+.ch3-lab .ch3-formula-box.is-emerald {
+  border-color: rgba(52, 211, 153, 0.3);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.11), rgba(34, 211, 238, 0.05));
+}
+
+.ch3-lab .ch3-formula-kicker {
+  color: var(--text-muted);
+  font: 700 9.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch3-formula-eq {
+  color: var(--text-primary);
+  font: 700 14.5px var(--font-mono);
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.ch3-lab .ch3-formula-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 500 11.5px/1.4 var(--font-ui);
+}
+
+/* ── Compact Step Roadmap Pill Strip (Inspect Panel) ── */
+.ch3-lab .ch3-roadmap {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ch3-lab .ch3-roadmap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-secondary);
+  font: 600 10.5px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.ch3-lab .ch3-roadmap-pill:hover:not(:disabled) {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch3-roadmap-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ch3-lab .ch3-roadmap-pill.is-done {
+  border-color: rgba(52, 211, 153, 0.3);
+  background: rgba(16, 185, 129, 0.08);
+  color: #a7f3d0;
+}
+
+.ch3-lab .ch3-roadmap-pill.is-active {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.ch3-lab .ch3-roadmap-num {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font: 700 9.5px var(--font-mono);
+}
+
+.ch3-lab .ch3-roadmap-pill.is-done .ch3-roadmap-num {
+  background: rgba(52, 211, 153, 0.25);
+  color: #6ee7b7;
+}
+
+.ch3-lab .ch3-roadmap-pill.is-active .ch3-roadmap-num {
+  background: #f59e0b;
+  color: #0b0b0f;
+}
+
+.ch3-lab .ch3-roadmap-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Collapsible Disclosures (Derivations, Glossary, Model) ── */
+.ch3-lab .ch3-disclosure {
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(255, 255, 255, 0.02);
+  overflow: hidden;
+}
+
+.ch3-lab .ch3-disclosure summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-secondary);
+  font: 600 11.5px var(--font-ui);
+  user-select: none;
+}
+
+.ch3-lab .ch3-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.ch3-lab .ch3-disclosure summary::after {
+  content: '▸';
+  color: var(--text-muted);
+  font-size: 11px;
+  transition: transform 160ms ease;
+}
+
+.ch3-lab .ch3-disclosure[open] summary::after {
+  transform: rotate(90deg);
+}
+
+.ch3-lab .ch3-disclosure[open] summary {
+  color: var(--text-primary);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.ch3-lab .ch3-disclosure-body {
+  display: grid;
+  gap: 8px;
+  padding: 10px 11px;
+}
+
+.ch3-lab .ch3-disclosure-badge {
+  margin-left: auto;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-muted);
+  font: 600 10px var(--font-mono);
+}
+
+/* ── Floating Viewport HUD Chip (Top-right readout over 2D/FEA/3D stage) ── */
+.ch3-lab .mc-field-viewport {
+  container-type: inline-size;
+}
+
+.ch3-lab .ch3-stage-hud {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: min(360px, calc(100% - 24px));
+  pointer-events: none;
+}
+
+@container (max-width: 600px) {
+  .ch3-lab .ch3-stage-hud {
+    top: 48px;
+    left: 16px;
+    right: 16px;
+    justify-content: flex-start;
+    max-width: calc(100% - 32px);
+  }
+
+  .ch3-lab .mc-playback canvas {
+    top: 84px;
+    height: calc(100% - 124px);
+  }
+}
+
+.ch3-lab .ch3-hud-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(11, 13, 19, 0.84);
+  backdrop-filter: blur(8px);
+  font: 600 11px var(--font-mono);
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch3-hud-chip span {
+  color: var(--text-muted);
+  font: 600 10px var(--font-ui);
+}
+
+.ch3-lab .ch3-hud-chip.tone-amber { border-color: rgba(245, 158, 11, 0.42); color: #fde68a; }
+.ch3-lab .ch3-hud-chip.tone-cyan { border-color: rgba(34, 211, 238, 0.42); color: #a5f3fc; }
+.ch3-lab .ch3-hud-chip.tone-emerald { border-color: rgba(52, 211, 153, 0.42); color: #a7f3d0; }
+
+/* ── 3D Motor Viewport Wrapper ── */
+.ch3-lab .ch3-three-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 300px;
+}
+
+/* ── Stage Visual Boards (Power Flow, Motor Compare, Battery Job, Slot Zoom, Wye/Delta, Stall Arm) ── */
+.ch3-lab .ch3-visual-board {
+  display: grid;
+  width: min(100%, 760px);
+  max-width: 100%;
+  min-width: 0;
+  gap: 14px;
+  box-sizing: border-box;
+}
+
+.ch3-lab .ch3-visual-board > * {
+  min-width: 0;
+}
+
+.ch3-lab .ch3-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.ch3-lab .ch3-board-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: 700 15px var(--font-ui);
+}
+
+.ch3-lab .ch3-board-sub {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 500 12px var(--font-ui);
+}
+
+.ch3-lab .ch3-svg-frame {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: radial-gradient(ellipse 80% 70% at 50% 40%, rgba(255, 255, 255, 0.03), rgba(7, 10, 16, 0.92));
+}
+
+.ch3-lab .ch3-svg-frame.is-slot-hero {
+  max-height: 230px;
+}
+
+/* Side-by-side comparison cards (Two motors, Motor A vs B, 36t vs 18t) */
+.ch3-lab .ch3-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .ch3-lab .ch3-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ch3-lab .ch3-compare-card {
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 19, 28, 0.8);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.ch3-lab .ch3-compare-card.is-active {
+  border-color: rgba(245, 158, 11, 0.55);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
+}
+
+.ch3-lab .ch3-compare-card.is-ok {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.ch3-lab .ch3-compare-card.is-bad {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.ch3-lab .ch3-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ch3-lab .ch3-compare-name {
+  margin: 0;
+  color: var(--text-primary);
+  font: 700 13.5px var(--font-ui);
+}
+
+.ch3-lab .ch3-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: rgba(148, 163, 184, 0.15);
+  color: var(--text-secondary);
+}
+
+.ch3-lab .ch3-badge.is-amber { background: rgba(245, 158, 11, 0.18); color: #fde68a; }
+.ch3-lab .ch3-badge.is-cyan { background: rgba(34, 211, 238, 0.16); color: #a5f3fc; }
+.ch3-lab .ch3-badge.is-ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+.ch3-lab .ch3-badge.is-bad { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+
+.ch3-lab .ch3-metric-rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.ch3-lab .ch3-metric-rows > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.ch3-lab .ch3-metric-rows > div:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.ch3-lab .ch3-metric-rows dt {
+  color: var(--text-secondary);
+  font: 500 12px var(--font-ui);
+}
+
+.ch3-lab .ch3-metric-rows dd {
+  margin: 0;
+  color: var(--text-primary);
+  font: 700 12.5px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch3-metric-rows dd.is-amber { color: #fbbf24; }
+.ch3-lab .ch3-metric-rows dd.is-cyan { color: #67e8f9; }
+.ch3-lab .ch3-metric-rows dd.is-ok { color: #6ee7b7; }
+.ch3-lab .ch3-metric-rows dd.is-bad { color: #fca5a5; }
+
+/* Invariant highlight strip across bottom of comparison boards */
+.ch3-lab .ch3-invariant-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.12), rgba(34, 211, 238, 0.08));
+}
+
+.ch3-lab .ch3-invariant-strip strong {
+  color: #6ee7b7;
+  font: 700 13.5px var(--font-mono);
+}
+
+.ch3-lab .ch3-invariant-strip span {
+  color: var(--text-secondary);
+  font: 500 12px var(--font-ui);
+}
+
+/* Visual threshold bar (with target/limit vertical hairline marker) */
+.ch3-lab .ch3-limit-bars {
+  display: grid;
+  gap: 11px;
+}
+
+.ch3-lab .ch3-limit-row {
+  display: grid;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.ch3-lab .ch3-limit-row.is-selected {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.ch3-lab .ch3-limit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ch3-lab .ch3-limit-head span {
+  color: var(--text-primary);
+  font: 600 12.5px var(--font-ui);
+}
+
+.ch3-lab .ch3-limit-head strong {
+  color: var(--text-primary);
+  font: 700 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch3-limit-head strong.is-ok { color: #6ee7b7; }
+.ch3-lab .ch3-limit-head strong.is-bad { color: #fca5a5; }
+.ch3-lab .ch3-limit-head strong.is-warn { color: #fde68a; }
+
+.ch3-lab .ch3-limit-track {
+  position: relative;
+  height: 12px;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: visible;
+}
+
+.ch3-lab .ch3-limit-fill {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  transition: width 220ms ease;
+}
+
+.ch3-lab .ch3-limit-fill.is-ok { background: linear-gradient(90deg, #10b981, #34d399); }
+.ch3-lab .ch3-limit-fill.is-bad { background: linear-gradient(90deg, #ef4444, #f87171); }
+.ch3-lab .ch3-limit-fill.is-amber { background: linear-gradient(90deg, #d97706, #fbbf24); }
+.ch3-lab .ch3-limit-fill.is-cyan { background: linear-gradient(90deg, #0891b2, #22d3ee); }
+
+.ch3-lab .ch3-limit-marker {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: #f8fafc;
+  border-radius: 1px;
+  box-shadow: 0 0 6px rgba(248, 250, 252, 0.65);
+}
+
+.ch3-lab .ch3-limit-note {
+  color: var(--text-muted);
+  font: 500 11px var(--font-ui);
+}
+
+/* Compact Slot Zoom card inside Inspect panel */
+.ch3-lab .ch3-inspect-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(7, 10, 16, 0.86);
+}
+
+/* Compact 3-column mini-stats under Torque waveform */
+.ch3-lab .ch3-wave-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ch3-lab .ch3-wave-stat {
+  display: grid;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.ch3-lab .ch3-wave-stat span {
+  color: var(--text-muted);
+  font: 600 9px var(--font-mono);
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch3-wave-stat strong {
+  color: var(--text-primary);
+  font: 700 11px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Chapter 4 helpers (scoped inside .ch3-lab) ── */
+.ch3-lab .ch4-iron-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .ch3-lab .ch4-iron-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ch3-lab .ch4-iron-card {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 19, 28, 0.78);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ch3-lab .ch4-iron-card.is-winner {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.08);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.2);
+}
+
+.ch3-lab .ch4-iron-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ch3-lab .ch4-iron-head h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font: 700 13px var(--font-ui);
+}
+
+.ch3-lab .ch4-iron-meta {
+  color: var(--text-muted);
+  font: 500 10.5px var(--font-mono);
+}
+
+.ch3-lab .ch4-sat-stack {
+  display: grid;
+  gap: 8px;
+}
+
+.ch3-lab .ch4-cooling-list {
+  display: grid;
+  gap: 8px;
+}
+
+.ch3-lab .ch4-cooling-row {
+  display: grid;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  background: rgba(15, 19, 28, 0.72);
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.ch3-lab .ch4-cooling-row:hover {
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+.ch3-lab .ch4-cooling-row.is-active {
+  border-color: rgba(245, 158, 11, 0.52);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.ch3-lab .ch4-cooling-row.is-disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.ch3-lab .ch4-cooling-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.ch3-lab .ch4-cooling-row-head strong {
+  color: var(--text-primary);
+  font: 700 12.5px var(--font-ui);
+}
+
+.ch3-lab .ch4-cooling-meta {
+  color: var(--text-secondary);
+  font: 600 11px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch4-cooling-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .ch3-lab .ch4-cooling-bars {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ch3-lab .ch4-heat-board {
+  display: grid;
+  width: min(100%, 720px);
+  max-width: 100%;
+  min-width: 0;
+  gap: 12px;
+}
+
+/* ── Chapter 5 scoped visual boards (Lessons 16–18) ──────────────────────── */
+.ch3-lab .ch5-showdown-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.ch3-lab .ch5-showdown-row {
+  display: grid;
+  grid-template-columns: minmax(118px, 0.9fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 19, 28, 0.72);
+}
+
+.ch3-lab .ch5-showdown-row.is-locked {
+  opacity: 0.56;
+}
+
+.ch3-lab .ch5-showdown-axis {
+  display: grid;
+  gap: 2px;
+}
+
+.ch3-lab .ch5-showdown-axis strong {
+  color: var(--text-primary);
+  font: 700 12px var(--font-ui);
+}
+
+.ch3-lab .ch5-showdown-axis span {
+  color: var(--text-muted);
+  font: 500 10.5px var(--font-mono);
+}
+
+.ch3-lab .ch5-showdown-cell {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(2, 6, 23, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.ch3-lab .ch5-showdown-cell.is-win {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.09);
+}
+
+.ch3-lab .ch5-showdown-cell span {
+  color: var(--text-muted);
+  font: 600 9.5px var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch5-showdown-cell strong {
+  color: var(--text-primary);
+  font: 700 12.5px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch5-skew-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ch3-lab .ch5-skew-pill {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 19, 28, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.15);
+}
+
+.ch3-lab .ch5-skew-pill span {
+  color: var(--text-muted);
+  font: 600 10px var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch5-skew-pill strong {
+  color: var(--text-primary);
+  font: 700 14px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch5-skew-pill.is-emerald strong { color: #6ee7b7; }
+.ch3-lab .ch5-skew-pill.is-amber strong { color: #fcd34d; }
+.ch3-lab .ch5-skew-pill.is-cyan strong { color: #67e8f9; }
+
+@media (max-width: 720px) {
+  .ch3-lab .ch5-showdown-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ch3-lab .ch5-skew-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Chapter 6 scoped visual boards (Lessons 19–21) ──────────────────────── */
+.ch3-lab .ch6-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 19, 28, 0.85);
+}
+
+.ch3-lab .ch6-pill-toggle button {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 600 11px var(--font-mono);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.ch3-lab .ch6-pill-toggle button:hover {
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-pill-toggle button[aria-pressed='true'] {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.ch3-lab .ch6-chart-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 30px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 19, 28, 0.86);
+  font: 500 11px var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.ch3-lab .ch6-readout-live,
+.ch3-lab .ch6-readout-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  width: 100%;
+}
+
+.ch3-lab .ch6-readout-rpm {
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.ch3-lab .ch6-readout-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.ch3-lab .ch6-readout-item i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.ch3-lab .ch6-readout-item strong {
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-readout-item small {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.ch3-lab .ch6-scrub-hint {
+  margin-left: auto;
+  color: var(--text-muted);
+  font: 500 10.5px var(--font-ui);
+}
+
+.ch3-lab .ch6-interactive-svg {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.ch3-lab .ch6-band-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ch3-lab .ch6-band-swatches {
+  display: inline-flex;
+  height: 10px;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.ch3-lab .ch6-band-swatches i {
+  display: block;
+  width: 14px;
+  height: 100%;
+}
+
+.ch3-lab .ch6-flow-list {
+  display: grid;
+  gap: 8px;
+}
+
+.ch3-lab .ch6-flow-row {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  background: rgba(15, 19, 28, 0.76);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.ch3-lab .ch6-flow-row:hover {
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+.ch3-lab .ch6-flow-row.is-active {
+  border-color: rgba(245, 158, 11, 0.56);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.ch3-lab .ch6-flow-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.ch3-lab .ch6-flow-row-head strong {
+  color: var(--text-primary);
+  font: 700 12.5px var(--font-ui);
+}
+
+.ch3-lab .ch6-flow-meta {
+  color: var(--text-secondary);
+  font: 600 11px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch6-flow-track {
+  display: flex;
+  height: 14px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.12);
+  overflow: hidden;
+}
+
+.ch3-lab .ch6-flow-track i {
+  display: block;
+  height: 100%;
+  transition: width 200ms ease;
+}
+
+.ch3-lab .ch6-flow-track i.is-work,
+.ch3-lab .ch6-flow-legend i.is-work { background: #10b981; }
+.ch3-lab .ch6-flow-track i.is-copper,
+.ch3-lab .ch6-flow-legend i.is-copper { background: #f59e0b; }
+.ch3-lab .ch6-flow-track i.is-hyst,
+.ch3-lab .ch6-flow-legend i.is-hyst { background: #38bdf8; }
+.ch3-lab .ch6-flow-track i.is-eddy,
+.ch3-lab .ch6-flow-legend i.is-eddy { background: #818cf8; }
+
+.ch3-lab .ch6-flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  color: var(--text-secondary);
+  font: 500 11px var(--font-mono);
+}
+
+.ch3-lab .ch6-flow-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ch3-lab .ch6-flow-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.ch3-lab .ch6-loss-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ch3-lab .ch6-loss-card {
+  display: grid;
+  gap: 2px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 19, 28, 0.8);
+}
+
+.ch3-lab .ch6-loss-card.is-selected {
+  border-color: rgba(245, 158, 11, 0.58);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.ch3-lab .ch6-loss-card span {
+  color: var(--text-muted);
+  font: 600 9.5px var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch6-loss-card strong {
+  color: var(--text-primary);
+  font: 700 15px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch6-loss-card.is-work strong { color: #6ee7b7; }
+.ch3-lab .ch6-loss-card.is-copper strong { color: #fde68a; }
+.ch3-lab .ch6-loss-card.is-iron strong { color: #a5f3fc; }
+
+.ch3-lab .ch6-loss-card small {
+  color: var(--text-secondary);
+  font: 500 10.5px var(--font-ui);
+}
+
+.ch3-lab .ch6-subtotal-note {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: rgba(14, 165, 233, 0.07);
+  color: var(--text-secondary);
+  font: 500 11.5px/1.45 var(--font-ui);
+}
+
+.ch3-lab .ch6-subtotal-note strong {
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-zones-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.ch3-lab .ch6-zones-detail {
+  display: grid;
+  gap: 10px;
+}
+
+/* ── Live Stall / Operating-Point Energy HUD cleanly docked at foot of 2D/3D motor viewport ── */
+.ch3-lab .ch6-motor-energy-hud {
+  margin: 0 12px 10px;
+  display: grid;
+  gap: 6px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  background: rgba(9, 13, 21, 0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+}
+
+.ch3-lab .ch6-motor-energy-hud.is-spin {
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.ch3-lab .ch6-motor-hud-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 700 10.5px/1.2 var(--font-mono);
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-motor-hud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.85);
+  flex: 0 0 auto;
+}
+
+.ch3-lab .ch6-motor-energy-hud.is-spin .ch6-motor-hud-dot {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
+}
+
+.ch3-lab .ch6-motor-hud-eta {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  color: #fde68a;
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch6-motor-energy-hud.is-spin .ch6-motor-hud-eta {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+}
+
+.ch3-lab .ch6-motor-hud-bar {
+  display: flex;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.ch3-lab .ch6-motor-hud-bar i {
+  display: block;
+  height: 100%;
+  transition: width 220ms ease;
+}
+
+.ch3-lab .ch6-motor-hud-bar i.is-work { background: #10b981; }
+.ch3-lab .ch6-motor-hud-bar i.is-copper { background: #f59e0b; }
+.ch3-lab .ch6-motor-hud-bar i.is-iron { background: #38bdf8; }
+
+.ch3-lab .ch6-motor-hud-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font: 600 10.5px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch3-lab .ch6-motor-hud-stats strong {
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-motor-hud-stats .is-work strong { color: #6ee7b7; }
+.ch3-lab .ch6-motor-hud-stats .is-copper strong { color: #fdba74; }
+.ch3-lab .ch6-motor-hud-stats .is-iron strong { color: #7dd3fc; }
+.ch3-lab .ch6-motor-hud-stats .is-muted { color: var(--text-muted); }
+
+/* ── Compact motor overlay & operating-point dock chips ── */
+.ch3-lab .ch6-motor-dock-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  width: 100%;
+}
+
+.ch3-lab .ch6-motor-dock-bar.is-3d {
+  justify-content: flex-start;
+  gap: 10px 16px;
+}
+
+.ch3-lab .ch6-motor-dock-bar.is-3d .ch3-3d-dock-slot {
+  width: auto;
+  flex: 1 1 auto;
+}
+
+.ch3-lab .ch6-motor-dock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ch3-lab .ch6-motor-dock-label {
+  color: var(--text-muted);
+  font: 600 9.5px/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch6-dock-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 19, 28, 0.72);
+  color: var(--text-secondary);
+  font: 600 10.5px/1 var(--font-mono);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.ch3-lab .ch6-dock-chip:hover {
+  border-color: rgba(245, 158, 11, 0.42);
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-dock-chip.is-active {
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
+/* Lesson 21 · Dedicated Holding Heat (1/N²) list & Compact Tradeoff comparison table */
+.ch3-lab .ch6-hold-list {
+  display: grid;
+  gap: 10px;
+}
+
+.ch3-lab .ch6-hold-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 12px;
+  background: rgba(14, 18, 28, 0.86);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ch3-lab .ch6-hold-row:hover {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.ch3-lab .ch6-hold-row.is-active {
+  border-color: rgba(245, 158, 11, 0.72);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.ch3-lab .ch6-hold-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ch3-lab .ch6-hold-row-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ch3-lab .ch6-hold-row-id strong {
+  font: 700 14px var(--font-mono);
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-hold-row-id span {
+  font: 500 12px var(--font-ui);
+  color: var(--text-secondary);
+}
+
+.ch3-lab .ch6-hold-drop {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+  font: 700 10.5px var(--font-mono);
+  font-style: normal;
+}
+
+.ch3-lab .ch6-hold-watts {
+  font: 700 14px var(--font-mono);
+}
+
+.ch3-lab .ch6-hold-watts.is-ok { color: #34d399; }
+.ch3-lab .ch6-hold-watts.is-amber { color: #fbbf24; }
+.ch3-lab .ch6-hold-watts.is-bad { color: #f87171; }
+
+.ch3-lab .ch6-tradeoff-table {
+  display: grid;
+  gap: 6px;
+}
+
+.ch3-lab .ch6-tradeoff-head,
+.ch3-lab .ch6-tradeoff-row {
+  display: grid;
+  grid-template-columns: 54px minmax(110px, 1.35fr) 76px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+}
+
+.ch3-lab .ch6-tradeoff-table[data-cols='4'] .ch6-tradeoff-head,
+.ch3-lab .ch6-tradeoff-table[data-cols='4'] .ch6-tradeoff-row {
+  grid-template-columns: 54px minmax(110px, 1.35fr) 76px 90px;
+}
+
+.ch3-lab .ch6-tradeoff-table[data-cols='6'] .ch6-tradeoff-head,
+.ch3-lab .ch6-tradeoff-table[data-cols='6'] .ch6-tradeoff-row {
+  grid-template-columns: 52px minmax(110px, 1.3fr) 78px 82px 84px 72px;
+}
+
+.ch3-lab .ch6-tradeoff-head {
+  padding-top: 2px;
+  padding-bottom: 4px;
+  color: var(--text-muted);
+  font: 600 10px var(--font-ui);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.ch3-lab .ch6-tradeoff-row {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 10px;
+  background: rgba(14, 18, 28, 0.88);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ch3-lab .ch6-tradeoff-row:hover {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.ch3-lab .ch6-tradeoff-row.is-active {
+  border-color: rgba(245, 158, 11, 0.72);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.ch3-lab .ch6-tradeoff-row.is-fail {
+  opacity: 0.78;
+}
+
+.ch3-lab .ch6-tr-ratio {
+  font: 700 13.5px var(--font-mono);
+  color: var(--text-primary);
+}
+
+.ch3-lab .ch6-tr-motor {
+  font: 500 11.5px var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.ch3-lab .ch6-tr-num {
+  font: 700 12px var(--font-mono);
+}
+
+.ch3-lab .ch6-tr-num.is-ok { color: #34d399; }
+.ch3-lab .ch6-tr-num.is-amber { color: #fbbf24; }
+.ch3-lab .ch6-tr-num.is-bad { color: #f87171; }
+.ch3-lab .ch6-tr-num.is-cyan { color: #38bdf8; }
+
+@media (max-width: 720px) {
+  .ch3-lab .ch6-loss-cards,
+  .ch3-lab .ch6-zones-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ch3-lab .ch3-limit-fill,
+  .ch3-lab .ch6-flow-track i,
+  .ch3-lab .ch3-disclosure summary::after,
+  .ch3-lab .ch3-roadmap-pill {
+    transition: none;
+  }
+}

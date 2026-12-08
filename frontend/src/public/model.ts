@@ -119,6 +119,8 @@ export interface MotorConfig {
     coil_span?: number | null;
     /** Conductor of each turn (#136); the backend refuses it until phase resistance ships. */
     wire?: WireSpec | null;
+    /** How the windings connect to the drive; absent means wye (the historical connection). */
+    connection?: 'wye' | 'delta';
   };
   materials: {
     stator_steel: string;

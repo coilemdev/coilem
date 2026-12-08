@@ -798,6 +798,7 @@ def _slim_progress_field_frame(frame: dict[str, Any]) -> dict[str, Any]:
         "element_b_mag_t",
         "element_bx_t",
         "element_by_t",
+        "az_nodal",
     }
     payload = {key: value for key, value in frame.items() if key not in drop_keys}
     noload_plot = payload.get("noload_plot")

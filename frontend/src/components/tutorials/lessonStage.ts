@@ -14,7 +14,9 @@ export interface LearningLessonProgressStep {
 }
 
 export interface LearningLessonHeaderProgress {
-  /** Overrides the default "Lesson n of total" label for chapter reviews. */
+  /** Optional catalog lesson id for exact matching of unnumbered lessons (e.g. Chapter 0, Primer). */
+  lessonId?: string;
+  /** Overrides the default "Lesson n of total" label for chapter reviews, foundations, and primers. */
   eyebrow?: string;
   lessonNumber: number;
   lessonCount: number;

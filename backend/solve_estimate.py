@@ -242,11 +242,11 @@ def estimate_map(
 
     from backend.flux_linkage_map import map_grid, map_positions_per_point, map_solve_count
 
-    currents, gammas = map_grid(settings.limits.peak_current_A, settings.preset)
+    currents, gammas = map_grid(settings.limits.peak_winding_current_A, settings.preset)
     solves = map_solve_count(currents, gammas)
     remaining = solves
     if store is not None:
-        remaining = 0 if store.covering_map(settings.limits.peak_current_A) is not None else (
+        remaining = 0 if store.covering_map(settings.limits.peak_winding_current_A) is not None else (
             solves - stored_map_points(store, currents, gammas, require_rotor_loss=rotor_positions > 0)
         )
     positions = map_positions_per_point(settings.preset)

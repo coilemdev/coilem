@@ -309,3 +309,35 @@ assert.deepEqual(recordedThermalInputs({inputs: {ambient_C: 1}, result: {inputs:
 assert.deepEqual(recordedThermalInputs({result: {inputs: {ambient_C: 2}}}), {ambient_C: 2});
 assert.equal(recordedThermalInputs(null), null);
 console.log('thermal held-speed and stale-input contracts passed');
+
+// Recorded inputs read as the setup names them: labels and units, shares as percentages, nothing for an unset input.
+{
+  const { recordedInputRows, hotMapDefaultC } = await importTypeScriptModule(new URL('../src/public/thermal.ts', import.meta.url));
+  const rows = Object.fromEntries(recordedInputRows({
+    cooling: 'still_air', ambient_C: 25, housing_h_W_m2K: 10, contact_m2K_W: 0.001, hotspot_allowance_K: 15,
+    mechanical_split: { bearings: 0.25, housing: 0.75, rotor: 0 }, mount_to_ambient_K_W: null, calibration_source: null,
+    extra_rotor_heat_to_magnets_fraction: 0.5, coefficient_source: 'Measured on the bench', insulation_class: 'F',
+    impregnation_k_W_mK: 0.2, liner_k_W_mK: 0.2, end_winding_exposed_fraction: 1,
+  }));
+  assert.equal(rows['Impregnation conductivity'], '0.2 W/mK');
+  assert.equal(rows['Slot liner conductivity'], '0.2 W/mK');
+  assert.equal(rows['Exposed end-winding share'], '100%');
+  assert.equal(rows.Cooling, 'Still air');
+  assert.equal(rows['Ambient or coolant temperature'], '25 °C');
+  assert.equal(rows['Housing to surroundings'], '10 W/m²K');
+  assert.equal(rows['Stator-to-housing contact'], '0.001 m²K/W');
+  assert.equal(rows['Hotspot allowance'], '15 °C');
+  assert.equal(rows['Mechanical loss goes to'], 'bearings 25%, housing 75%');
+  assert.equal(rows['Share of that heat in the magnets'], '50%');
+  assert.equal(rows['Where these values come from'], 'Measured on the bench');
+  assert.ok(!Object.keys(rows).some((label) => /_|null/.test(label)) && !Object.values(rows).some((value) => /null|\{/.test(value)), 'No raw names, null or JSON');
+  assert.equal(Object.keys(rows).length, 12, 'An input that was not set has no row');
+  const outer = Object.fromEntries(recordedInputRows({ housing_h_W_m2K: 30, mount_to_ambient_K_W: 10, ambient_C: 25, mechanical_split: { bearings: 0, housing: 1, rotor: 0 } }, 'F'));
+  assert.equal(outer['Rotor shell to surroundings'], '30 W/m²K');
+  assert.equal(outer['Mount to surroundings'], '10 K/W');
+  assert.equal(outer['Ambient or coolant temperature'], '77 °F');
+  assert.equal(outer['Mechanical loss goes to'], 'mount 100%');
+  // The hot map starts at the magnet grade's highest operating temperature.
+  assert.deepEqual(['N42', 'N52', 'N48SH', 'unknown'].map(hotMapDefaultC), [80, 60, 150, 80]);
+}
+console.log('thermal recorded-input and hot-map contracts passed');

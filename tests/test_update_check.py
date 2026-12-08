@@ -405,6 +405,35 @@ def test_a_first_run_says_install_until_a_check_is_answered() -> None:
     assert _asked(tuesday + timedelta(days=7)) == ("week",)
 
 
+def test_a_second_data_folder_on_the_same_computer_is_not_a_new_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    tuesday = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    update_check.arm(first_run=True)
+    assert update_check.install_marker().exists()
+    assert _asked(tuesday)[0] == "install"
+
+    monkeypatch.setenv("COILEM_USER_DATA_ROOT", str(tmp_path / "second-folder"))
+    update_check.arm(first_run=True)
+
+    assert _asked(tuesday) == ("week", "month")
+
+
+def test_the_marker_is_left_only_where_the_check_may_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(update_check.SWITCH, "0")
+    update_check.arm(first_run=True)
+
+    assert not update_check.install_marker().exists()
+
+
+def test_a_marker_that_cannot_be_read_does_not_claim_a_new_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreadable() -> Path:
+        raise PermissionError("no access")
+
+    monkeypatch.setattr(update_check, "install_marker", unreadable)
+    update_check.arm(first_run=True)
+
+    assert _asked(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)) == ("week", "month")
+
+
 def test_a_copy_that_found_an_earlier_coilem_never_says_install() -> None:
     update_check.arm(first_run=False)
 

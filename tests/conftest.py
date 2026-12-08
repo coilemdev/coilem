@@ -10,3 +10,5 @@ def isolated_user_data(monkeypatch, tmp_path):
     # Python-client solves set their own cache folder for the process; this
     # resets it to "unset" (empty) for every test.
     monkeypatch.setenv('COILEM_SOLVE_CACHE_ROOT', '')
+    # The update check's "coilEM has run here" marker, kept out of the real default data folder.
+    monkeypatch.setenv('COILEM_INSTALL_MARKER_DIR', str(tmp_path / 'install-marker'))

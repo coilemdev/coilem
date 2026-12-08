@@ -21,20 +21,20 @@ const MATCH_TOLERANCE = 0.05;
 
 const diagnoseMiss = (ratio: number): string => {
   if (ratio > 0.4 && ratio < 0.6) {
-    return 'That is about half the model value — did you count both magnets and both airgaps? The loop crosses two of each.';
+    return 'That is about half the model value. Did you count both magnets and both airgaps? The loop crosses two of each.';
   }
   if (ratio > 1.7 && ratio < 2.4) {
-    return 'That is about double the model value — the MMF source already includes both magnets, so divide by the full path only once.';
+    return 'That is about double the model value. The MMF source already includes both magnets, so divide by the full path only once.';
   }
   if (ratio < 0.1 || ratio > 10) {
-    return 'That is orders of magnitude off — keep every length in mm so the units cancel, and divide magnet thickness by mu_r = 1.05.';
+    return 'That is orders of magnitude off. Keep every length in mm so the units cancel, and divide magnet thickness by mu_r = 1.05.';
   }
-  return 'Check the air-equivalence conversions: magnets 2*h_m/1.05, gaps 2*g, iron 150/2000 — then B_gap = 1.30 x (magnet mm) / (total mm).';
+  return 'Check the air-equivalence conversions: magnets 2*h_m/1.05, gaps 2*g, iron 150/2000; then B_gap = 1.30 x (magnet mm) / (total mm).';
 };
 
 // Crash-course Day 1 lab: the student hand-calcs the series-reluctance budget
 // of the Lesson-1 motor from the givens below, enters their predicted airgap
-// flux, and only then sees the worked model answer and the FEM comparison.
+// flux, and only then sees the worked model answer and the FEA comparison.
 export const ReluctanceBudget: React.FC<ReluctanceBudgetProps> = ({
   airgapMm,
   magnetThicknessMm,
@@ -98,7 +98,7 @@ export const ReluctanceBudget: React.FC<ReluctanceBudgetProps> = ({
       </dl>
 
       <div className="tutorial-budget-formula">
-        <span>Recipe — convert each element to mm of equivalent air, then:</span>
+        <span>Recipe: convert each element to mm of equivalent air, then:</span>
         <div
           className="tutorial-budget-equation"
           role="img"
@@ -154,7 +154,7 @@ export const ReluctanceBudget: React.FC<ReluctanceBudgetProps> = ({
           {studentBT !== null ? (
             <p className={`tutorial-budget-feedback ${studentMatched ? 'is-match' : 'is-miss'}`}>
               {studentMatched
-                ? `${formatTesla(studentBT)} — within ${Math.abs(studentErrPct ?? 0).toFixed(1)}% of the circuit model. Nailed it.`
+                  ? `${formatTesla(studentBT)} (within ${Math.abs(studentErrPct ?? 0).toFixed(1)}% of the circuit model). Nailed it.`
                 : `${formatTesla(studentBT)} is ${Math.abs(studentErrPct ?? 0).toFixed(0)}% ${(studentErrPct ?? 0) > 0 ? 'over' : 'under'} the model. ${diagnoseMiss(studentBT / budget.predictedAirgapBT)}`}
             </p>
           ) : null}
@@ -205,7 +205,7 @@ export const ReluctanceBudget: React.FC<ReluctanceBudgetProps> = ({
               <dd>{solvedPeakT !== null ? formatTesla(solvedPeakT) : '—'}</dd>
             </div>
             <div>
-              <dt>Model vs. FEM</dt>
+              <dt>Model vs. FEA</dt>
               <dd className={modelVsFemPct !== null ? (modelVsFemPct >= 0 ? 'is-up' : 'is-down') : ''}>
                 {modelVsFemPct !== null ? `${modelVsFemPct >= 0 ? '+' : ''}${modelVsFemPct.toFixed(0)}%` : '—'}
               </dd>
@@ -215,7 +215,7 @@ export const ReluctanceBudget: React.FC<ReluctanceBudgetProps> = ({
           <p className="tutorial-budget-hint">
             {modelVsFemPct === null
               ? 'Run the balanced solve to compare your hand-calc against a solved frame.'
-              : 'The 1-D loop overshoots because it ignores fringing at the 74%-embrace magnet edges, inter-pole leakage, and slotting — that gap is the honest error of a circuit model.'}
+              : 'The 1-D loop overshoots because it ignores fringing at the 74%-embrace magnet edges, inter-pole leakage, and slotting. That gap is the honest error of a circuit model.'}
           </p>
         </>
       ) : (

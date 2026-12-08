@@ -59,4 +59,29 @@ assert.equal(lab.backEmfLabReducer(crossed, { type: 'match', inputs: { ...recove
 reduce({ type: 'reset' });
 assert.deepEqual(progress, lab.createBackEmfLabProgress());
 assert.equal(lab.backEmfLabComplete(progress), false);
-console.log('Lesson 10 physics, thresholds, ordered exercises, playback exclusion, recovery, and reset passed.');
+
+// Periodic linear interpolation and FEA reference extraction checks.
+const feaAngles = [0, 90, 180, 270];
+const feaPhaseA = [10, 0, -10, 0];
+const feaPhaseB = [-5, -10, 5, 10];
+const feaPhaseC = [-5, 10, 5, -10];
+near(lab.samplePeriodicWaveformLinear(feaAngles, feaPhaseA, 0), 10);
+near(lab.samplePeriodicWaveformLinear(feaAngles, feaPhaseA, 45), 5);
+near(lab.samplePeriodicWaveformLinear(feaAngles, feaPhaseA, 315), 5);
+near(lab.samplePeriodicWaveformLinear(feaAngles, feaPhaseA, -45), 5);
+const feaRef = lab.extractFeaBackEmfReference({
+  reference_speed_rpm: 1000,
+  turns_per_coil: 36,
+  Ke_V_per_krpm: 9.23,
+  back_emf: {
+    electrical_angle_deg: feaAngles,
+    phase_a_V: feaPhaseA,
+    phase_b_V: feaPhaseB,
+    phase_c_V: feaPhaseC,
+  },
+});
+assert.ok(feaRef !== null);
+near(feaRef.lineLinePeakVPerKrpm, 15);
+near(feaRef.phasePeakVPerKrpm, 10);
+near(feaRef.lineLineRmsVPerKrpm, Math.sqrt((15 ** 2 + 10 ** 2 + 15 ** 2 + 10 ** 2) / 4));
+console.log('Lesson 10 physics, thresholds, ordered exercises, playback exclusion, recovery, FEA helpers, and reset passed.');

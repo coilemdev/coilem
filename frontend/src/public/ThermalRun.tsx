@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
+import { windingConnection } from './windingConnection';
 import { cancelPublicSolve, computeThermalPoint, getLatestThermalAnalysis, getThermalAnalysis } from './api';
 import { validationErrorMessage } from './apiErrors';
 import type { MotorConfig, SolveResult } from './model';
 import type { DriveControl, DriveLimits, TorqueSpeedEnvelope } from './performance';
 import { currentUnits, defaultDriveLimits } from './performanceView';
 import { asPublicConfig } from './publicRequest';
-import { isHeldSpeed, legacyThermalKey, recordedThermalInputs, rotorLayoutOf, sameThermalInputs, thermalFieldMeta, thermalInputs, thermalKey, unavailableEstimateReason, type RotorLayout, type ThermalAnalysis } from './thermal';
+import { hotMapDefaultC, isHeldSpeed, legacyThermalKey, recordedThermalInputs, rotorLayoutOf, sameThermalInputs, thermalFieldMeta, thermalInputs, thermalKey, unavailableEstimateReason, type RotorLayout, type ThermalAnalysis } from './thermal';
 import { currentThermalJob, rememberThermal, startThermalJob, subscribeThermalJob, thermalSlot } from './thermalJob';
 import { TemperatureInput } from './TemperatureInput';
 import { useThermalSetup } from './ThermalSetup';
@@ -78,6 +79,7 @@ export function thermalDriveSettings(config: MotorConfig, result: SolveResult): 
     backEmfRmsV: result.summary.back_emf_fundamental_V,
     dcBusV: designDcBusV(config),
     shownUnitPeakA: units.toPeak(1),
+    connection: windingConnection(config),
   });
   return { limits, control: analysis?.settings.control ?? 'mtpa', envelope: analysis?.envelope ?? null };
 }
@@ -146,7 +148,9 @@ export function useThermalRun(config: MotorConfig, result: SolveResult | null, d
   const high = previous?.highC ?? rating?.bracket?.high.magnet_temperature_C;
   const differs = (draft: string, saved: number | undefined) => saved != null && (!draft.trim() || Number(draft) !== saved);
   const curveInputsChanged = differs(values.curve_low_C ?? '20', low)
-    || differs(values.curve_high_C ?? '80', high)
+    // An untouched hot map stands for the saved curve's own temperature, so a curve from before the
+    // grade-based default is not called out of date by the new default alone.
+    || differs(values.curve_high_C ?? String(high ?? hotMapDefaultC(config.materials.magnet_grade)), high)
     || (!!previous && (values.curve_user_C?.trim() ? Number(values.curve_user_C) : null) !== previous.userMagnetC);
   return { analysis, rating, loadingPoint: savedPoint === undefined, values, mechanicalW, layout, validation, blocked, busy, running, ready, message, finishedAt,
     // The saved estimate, or the torque curve, was computed with other thermal inputs than the setup now holds.
@@ -285,7 +289,9 @@ export function ThermalRunMonitor({ run, solving = false, onOpenReport }: { run:
 export function ThermalRatingControls({ config, result, designName }: { config: MotorConfig; result: SolveResult | null; designName: string | null }) {
   const run = useThermalRun(config, result, designName);
   const [values, setValues] = useThermalSetup(config);
-  const {curve_low_C: low = '20', curve_high_C: high = '80', curve_user_C: userMagnet = ''} = values;
+  // An untouched hot map shows the saved curve's temperature when there is one, else the magnet grade's limit.
+  const savedHigh = run.rating?.curve_options?.highC ?? run.rating?.bracket?.high.magnet_temperature_C;
+  const {curve_low_C: low = '20', curve_high_C: high = String(savedHigh ?? hotMapDefaultC(config.materials.magnet_grade)), curve_user_C: userMagnet = ''} = values;
   const change = (key: string) => (value: string) => setValues({...values, [key]: value});
   const numbersOk = [low, high].every((text) => text.trim() !== '' && Number.isFinite(Number(text))) && Number(low) < Number(high);
   const [unit] = useTemperatureUnit();

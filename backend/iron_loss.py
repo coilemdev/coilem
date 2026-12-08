@@ -140,6 +140,54 @@ LOSS_GRADES = {
 
 
 @dataclass(frozen=True)
+class TableLossGrade(LossGrade):
+    """A custom steel's coefficients, fitted to its own loss table (public issue 309)."""
+
+    validated_max_frequency_hz: float = VALIDATED_MAX_FREQUENCY_HZ
+    validated_max_flux_density_t: float = VALIDATED_MAX_FLUX_DENSITY_T
+    fit_mean_error: float = 0.0
+    fit_max_error: float = 0.0
+    fit_warning: str | None = None
+
+
+def loss_grade(config: MotorConfig) -> LossGrade | None:
+    """The loss coefficients for the configured stator steel, or None when it has none."""
+
+    steel = _stator_steel(config)
+    if steel in LOSS_GRADES:
+        return LOSS_GRADES[steel]
+    custom = config.materials.custom_steels.get(steel) if config.materials else None
+    table = custom.core_loss if custom is not None else None
+    if table is None:
+        return None
+    return TableLossGrade(
+        grade=custom.name,
+        coefficients=SteinmetzCoefficients(kh=table.kh, alpha=table.alpha, kc=table.kc, density_kg_m3=table.density_kg_m3),
+        validated_max_frequency_hz=table.max_frequency_hz,
+        validated_max_flux_density_t=table.max_flux_density_t,
+        fit_mean_error=table.fit_mean_error,
+        fit_max_error=table.fit_max_error,
+        fit_warning=table.fit_warning,
+    )
+
+
+def _status_reason(grade: LossGrade) -> str:
+    if not isinstance(grade, TableLossGrade):
+        return iron_loss_status_reason(grade.grade)
+    reason = (
+        f"Fitted to the loss table imported with {grade.grade} (mean error {grade.fit_mean_error:.1%}, "
+        f"largest {grade.fit_max_error:.1%}); not checked against a measured motor."
+    )
+    return f"{reason} {grade.fit_warning}" if grade.fit_warning else reason
+
+
+def _validated_range(grade: LossGrade | None) -> tuple[float, float]:
+    if isinstance(grade, TableLossGrade):
+        return grade.validated_max_frequency_hz, grade.validated_max_flux_density_t
+    return VALIDATED_MAX_FREQUENCY_HZ, VALIDATED_MAX_FLUX_DENSITY_T
+
+
+@dataclass(frozen=True)
 class FieldFrame:
     """One rotor position's mesh and element flux density."""
 
@@ -278,6 +326,8 @@ def harmonic_iron_loss(
     machine_scale: float,
     coefficients: SteinmetzCoefficients = M350_50A_LOSS,
     half_wave: bool = False,
+    validated_max_frequency_hz: float = VALIDATED_MAX_FREQUENCY_HZ,
+    validated_max_flux_density_t: float = VALIDATED_MAX_FLUX_DENSITY_T,
 ) -> IronLossEstimate:
     """Harmonic Steinmetz loss over one electrical period sampled uniformly.
 
@@ -309,8 +359,8 @@ def harmonic_iron_loss(
     eddy = coefficients.kc * frequency**2 * amplitude**2 * mass_kg
     loss = hysteresis + eddy
     total = float(loss.sum())
-    above_frequency = float(loss[frequency[:, 0] > VALIDATED_MAX_FREQUENCY_HZ].sum())
-    above_flux_density = float(loss[amplitude > VALIDATED_MAX_FLUX_DENSITY_T].sum())
+    above_frequency = float(loss[frequency[:, 0] > validated_max_frequency_hz].sum())
+    above_flux_density = float(loss[amplitude > validated_max_flux_density_t].sum())
     element_w = loss.sum(axis=0)
 
     def per_kg(watts: np.ndarray) -> np.ndarray:
@@ -364,20 +414,22 @@ def estimate_iron_loss_and_density(
 
     steel = _stator_steel(config)
     speed_rpm = float(config.solve_params.rated_speed_rpm) if config.solve_params else 0.0
+    grade = loss_grade(config)
+    max_frequency_hz, max_flux_density_t = _validated_range(grade)
 
     def unavailable(reason: str) -> IronLoss:
         return IronLoss(
             status="unavailable",
             status_reason=reason,
             steel=steel,
-            validated_max_frequency_Hz=VALIDATED_MAX_FREQUENCY_HZ,
-            validated_max_flux_density_T=VALIDATED_MAX_FLUX_DENSITY_T,
+            validated_max_frequency_Hz=max_frequency_hz,
+            validated_max_flux_density_T=max_flux_density_t,
         )
 
     reason = iron_loss_unavailable_reason(config, angles_elec_deg)
     if reason is not None:
         return unavailable(reason), None
-    grade = LOSS_GRADES[steel]
+    assert grade is not None  # iron_loss_unavailable_reason refuses a steel without loss data
     if coefficients is None:
         coefficients = grade.coefficients
     if len(samples) != len(angles_elec_deg) or any(sample is None for sample in samples):
@@ -394,6 +446,8 @@ def estimate_iron_loss_and_density(
             machine_scale=pole_count / pole_pitches,
             coefficients=coefficients,
             half_wave=not _is_full_uniform_cycle(angles_elec_deg),
+            validated_max_frequency_hz=max_frequency_hz,
+            validated_max_flux_density_t=max_flux_density_t,
         )
     except ValueError as exc:
         return unavailable(f"Iron loss could not be computed: {exc}."), None
@@ -412,7 +466,7 @@ def estimate_iron_loss_and_density(
                 density[key] = [float(value) for value in values]
     record = IronLoss(
         status="experimental",
-        status_reason=iron_loss_status_reason(grade.grade),
+        status_reason=_status_reason(grade),
         steel=steel,
         electrical_frequency_Hz=frequency,
         iron_loss_W=estimate.total_w,
@@ -423,8 +477,8 @@ def estimate_iron_loss_and_density(
         stator_iron_mass_kg=estimate.stator_iron_mass_kg,
         share_above_validated_frequency=min(1.0, estimate.share_above_validated_frequency),
         share_above_validated_flux_density=min(1.0, estimate.share_above_validated_flux_density),
-        validated_max_frequency_Hz=VALIDATED_MAX_FREQUENCY_HZ,
-        validated_max_flux_density_T=VALIDATED_MAX_FLUX_DENSITY_T,
+        validated_max_frequency_Hz=max_frequency_hz,
+        validated_max_flux_density_T=max_flux_density_t,
     )
     return record, density
 
@@ -433,10 +487,10 @@ def iron_loss_unavailable_reason(config: MotorConfig, angles_elec_deg: Sequence[
     """Why a sweep cannot have iron loss, checked before any field is collected."""
 
     steel = _stator_steel(config)
-    if steel not in LOSS_GRADES:
+    if loss_grade(config) is None:
         return (
-            f"No cited loss data for {steel}; iron loss is available for {IRON_LOSS_STEEL}, "
-            "and for M400-50A in the pinned Pyleecan Prius."
+            f"No loss data for {steel}; iron loss is available for {IRON_LOSS_STEEL}, for M400-50A in the "
+            "pinned Pyleecan Prius, and for a custom steel imported with a loss table."
         )
     if config.solve_params is None or config.solve_params.rated_speed_rpm <= 0:
         return "Iron loss needs a nonzero speed."

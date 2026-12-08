@@ -12,11 +12,23 @@ from backend.benchmark_suite.temperature_metrics import InterpolationAcceptance,
 from backend.drive_performance import MapModel
 from backend.flux_linkage_map import point_config
 from backend.loss_breakdown import operating_point_losses
+from backend.magnet_temperature import GRADE_TEMPERATURE
 from backend.models import DriveLimits, IronLoss
 from backend.models.thermal import ThermalInputs, ThermalModel, ThermalResult
 from backend.solver_contract import SolveCancelledError
 from backend.temperature_maps import TemperatureMapBracket, at_temperature, interpolate_temperature_map
 from backend.thermal_network import thermal_estimate
+
+
+def hot_map_default_C(magnet_grade: str) -> float:
+    """The hot map's temperature when none is given: the grade's highest operating temperature.
+
+    A hot map below the grade's limit ends the curve at the map instead of at
+    the magnets' own limit; one above it solves temperatures the magnets may
+    not reach. 80 C for a grade without a recorded limit.
+    """
+    grade = GRADE_TEMPERATURE.get(magnet_grade)
+    return float(grade.max_operating_C) if grade else 80.0
 
 
 class CouplingSettings(ThermalModel):
@@ -165,7 +177,7 @@ def _constraints(point: CoupledPoint, limits: DriveLimits):
     if point.status == "unavailable":
         return [point.status_reason]
     violated = []
-    if point.phase_voltage_peak_V > limits.dc_bus_V * limits.modulation_index_max / 2:
+    if point.phase_voltage_peak_V > limits.winding_voltage_limit_peak_V:
         violated.append("voltage")
     for name in ("winding", "end_winding", "magnets"):
         node = point.thermal.nodes[name]
@@ -194,9 +206,9 @@ def thermal_rating(
     if control not in ("mtpa", "least_loss") or min(speed_samples, current_samples, angle_samples) < 2:
         raise ValueError("Invalid control strategy or search grid")
     coupling = coupling or CouplingSettings()
-    current_caps = {"drive peak": limits.peak_current_A, "map domain": bracket.low.current_peak_A[-1]}
-    if limits.continuous_current_A is not None:
-        current_caps["drive continuous"] = limits.continuous_current_A
+    current_caps = {"drive peak": limits.peak_winding_current_A, "map domain": bracket.low.current_peak_A[-1]}
+    if limits.continuous_winding_current_A is not None:
+        current_caps["drive continuous"] = limits.continuous_winding_current_A
     cap = min(current_caps.values())
     current_limit = "current: " + " + ".join(name for name, value in current_caps.items() if value == cap)
     rows = []
@@ -254,7 +266,7 @@ def thermal_rating(
             best = max(feasible, key=score)
             # Name the closest active constraint in normalized headroom units.
             margins = {current_limit: (cap - best.current_peak_A) / max(cap, 1e-9),
-                       "voltage": 1 - best.phase_voltage_peak_V / (limits.dc_bus_V * limits.modulation_index_max / 2)}
+                       "voltage": 1 - best.phase_voltage_peak_V / (limits.winding_voltage_limit_peak_V)}
             for name in ("winding", "end_winding", "magnets"):
                 node = best.thermal.nodes[name]
                 margins["temperature: " + name] = node.margin_K / max(abs(node.limit_C - inputs.ambient_C), 1)
@@ -334,7 +346,7 @@ def verify_limiting_point(bracket, inputs, limits, point, solve):
         if abs(voltage - point.phase_voltage_peak_V) > pass_band("voltage", voltage):
             failures.append("voltage")
         violations = []
-        if voltage > limits.dc_bus_V * limits.modulation_index_max / 2:
+        if voltage > limits.winding_voltage_limit_peak_V:
             violations.append("voltage limit")
         for name in ("winding", "end_winding", "magnets"):
             node = thermal.nodes[name]

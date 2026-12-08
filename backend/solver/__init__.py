@@ -3629,10 +3629,12 @@ class Magneto2DSolver(Solver):
                     if solve_params.excitation_mode == "ideal_six_step_120"
                     else None
                 ),
+                # Six-step records its wye terminal convention; a sinusoidal run records
+                # only a delta winding, so wye runs stay as they were.
                 phase_connection=(
                     solve_params.phase_connection
                     if solve_params.excitation_mode == "ideal_six_step_120"
-                    else None
+                    else "delta" if config.winding.connection == "delta" else None
                 ),
                 excitation_convention_version=(
                     "openem.bldc_six_step/v1"

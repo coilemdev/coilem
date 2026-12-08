@@ -114,3 +114,19 @@ assert.equal(hasMotorConstants({ Kt_Nm_per_A: null, Ke_Vs_per_rad_mech: Number.N
 assert.equal(hasMotorConstants({ lambda_pm_Wb: 0.05 }), true);
 
 console.log('motor constants: conversions, formatting and the consistency check pass');
+
+// A delta winding (0.5.11): the stored constants are per winding. At the terminals the
+// line current is √3 × the winding current, so Kt per rms line ampere is ÷√3, and the
+// line-to-line voltage is the winding voltage, so Ke L-L is ÷√3 of the wye reading.
+{
+  const wyeView = motorConstantsView({ Kt_Nm_per_A: kt, Ke_Vs_per_rad_mech: ke, lambda_pm_Wb: 0.0501 }, 'wye');
+  const deltaView = motorConstantsView({ Kt_Nm_per_A: kt, Ke_Vs_per_rad_mech: ke, lambda_pm_Wb: 0.0501 }, 'delta');
+  close(deltaView.kt.value, (kt * Math.SQRT2) / Math.sqrt(3), 'delta Kt per rms line A');
+  close(deltaView.ke.value, wyeView.ke.value / Math.sqrt(3), 'delta Ke from the line-to-line voltage');
+  close(deltaView.kv.value, wyeView.kv.value * Math.sqrt(3), 'delta Kv');
+  // The per-winding consistency check does not depend on the connection.
+  assert.equal(deltaView.consistency.text, wyeView.consistency.text, 'consistency per winding');
+  assert.equal(deltaView.kt.siHint, '0.288 N·m/A per peak winding ampere (SI)');
+  assert.deepEqual(motorConstantsView({ Kt_Nm_per_A: kt, Ke_Vs_per_rad_mech: ke }), motorConstantsView({ Kt_Nm_per_A: kt, Ke_Vs_per_rad_mech: ke }, 'wye'), 'wye is the default');
+}
+console.log('motor constants delta checks passed');

@@ -12,6 +12,8 @@ import {
   type MeshViewerDirectionVector,
   type MeshViewerPointLabel,
 } from './MeshViewer';
+import { BACK_EMF_PHASE_COLORS } from './phaseColors';
+import { FLUX_SCALE_MAX_T } from '../../public/fluxColorScale';
 import type {
   LearningLessonHeaderProgress,
   LearningLessonProgressStep,
@@ -21,6 +23,8 @@ import { KnowledgeCheck } from './KnowledgeCheck';
 import type { KnowledgeCheckQuestion } from './magneticCircuit';
 import { ThreePhaseMotor3D } from './ThreePhaseMotor3D';
 import {
+  LessonAccordion,
+  LessonChoices,
   LessonDock,
   LessonDockGroup,
   LessonDockToggle,
@@ -32,7 +36,8 @@ import {
   LessonLabViewport,
   LessonLink,
   LessonNextStep,
-  LessonOutline,
+  LessonQuestion,
+  LessonRestartContext,
   LessonSegmented,
   LessonTerms,
   type LessonTerm,
@@ -51,34 +56,78 @@ interface LearningLessonEightThreePhaseMotorProps {
 
 const LESSON_ID = 'three-phase-motor';
 type RotationDirection = 1 | -1;
-type SweepKey = ThreePhaseMotorFieldComponent | `${ThreePhaseMotorFieldComponent}:reverse`;
-// The open-phase drive (B = −A, C off) is the same in both sequences.
-const sweepKey = (mode: ThreePhaseMotorFieldComponent, direction: RotationDirection): SweepKey => (
-  direction === 1 || mode === 'open_c' ? mode : `${mode}:reverse`
-);
+type CanvasView = '2d' | '3d';
+type ThreePhaseStepId = 'connect' | 'spin' | 'stress' | 'check';
+type FieldSource = 'stator' | 'rotor' | 'combined';
+type DesignPreviewMode = 'two-phase' | 'three-phase';
 
 const PEAK_CURRENT_A = 8;
-const FRAME_STEP_DEG = 11.25;
-const FRAME_COUNT = 32;
-const PLAY_INTERVAL_MS = 240;
-const FIELD_VECTOR_LENGTH_MM = 16;
+const MIN_PEAK_CURRENT_A = 2;
+const MAX_PEAK_CURRENT_A = 16;
+const FRAME_STEP_DEG = 2.5;
+const FRAME_COUNT = Math.round(360 / FRAME_STEP_DEG);
+const PLAY_INTERVAL_MS = 50;
+const REFERENCE_STATOR_B_AT_8A_T = 0.169;
+const REFERENCE_VECTOR_LENGTH_MM = 7.6;
+const RESULTANT_FIELD_COLOR = '#67e8f9';
+const FAULT_FIELD_COLOR = '#f59e0b';
+const MOTOR_FLUX_DENSITY_RANGE = { low: 0, high: FLUX_SCALE_MAX_T } as const;
+const DEFAULT_COIL_RADII_MM = [16.2, 19.2, 22.2, 25.2] as const;
 
-const PHASE_COLORS = {
-  A: '#22d3ee',
-  B: '#f59e0b',
-  C: '#a78bfa',
-} as const;
+const PHASE_COLORS = BACK_EMF_PHASE_COLORS;
 
-const STATOR_POLE_PHASES = ['A', 'C', 'B', 'A', 'C', 'B'] as const;
+const sweepKeyOf = (
+  mode: ThreePhaseMotorFieldComponent,
+  direction: RotationDirection,
+  peakCurrentA: number,
+) => {
+  const effectiveDirection: RotationDirection = mode === 'open_c' ? 1 : direction;
+  return `${mode}:${effectiveDirection === 1 ? 'forward' : 'reverse'}:${peakCurrentA}`;
+};
 
 const FIELD_MODES: Array<{ mode: ThreePhaseMotorFieldComponent; label: string }> = [
   { mode: 'phase_a', label: 'Phase A' },
   { mode: 'phase_b', label: 'Phase B' },
   { mode: 'phase_c', label: 'Phase C' },
-  { mode: 'stator', label: 'Stator only' },
-  { mode: 'rotor', label: 'Rotor only' },
+  { mode: 'stator', label: 'Stator' },
+  { mode: 'rotor', label: 'Rotor' },
   { mode: 'combined', label: 'Combined' },
 ];
+
+const FIELD_SOURCES: Array<{ id: FieldSource; label: string }> = [
+  { id: 'stator', label: 'Stator' },
+  { id: 'rotor', label: 'Rotor' },
+  { id: 'combined', label: 'Combined' },
+];
+
+const SINGLE_PHASE_MODES: Array<{ id: 'phase_a' | 'phase_b' | 'phase_c'; label: string; phase: 'A' | 'B' | 'C' }> = [
+  { id: 'phase_a', label: 'Phase A', phase: 'A' },
+  { id: 'phase_b', label: 'Phase B', phase: 'B' },
+  { id: 'phase_c', label: 'Phase C', phase: 'C' },
+];
+
+const ANGLE_PRESETS = [0, 120, 240] as const;
+
+const CONNECT_PREDICTIONS = [
+  {
+    id: 'three-wires',
+    label: '3 external wires (U, V, W): balanced currents return through the other two phases',
+    correct: true,
+    feedback: 'Exact. Because Iₐ + Iᵦ + I꜀ = 0 at every instant, the internal star point N* needs no fourth wire.',
+  },
+  {
+    id: 'four-wires',
+    label: '4 external wires: one neutral wire must carry the return current back to the drive',
+    correct: false,
+    feedback: 'Not needed for a balanced three-phase load: at every instant Iₐ + Iᵦ + I꜀ = 0, so zero current would flow in a neutral lead.',
+  },
+  {
+    id: 'six-wires',
+    label: '6 external wires: every phase needs its own isolated return lead',
+    correct: false,
+    feedback: 'Joining one end of each winding internally at N* eliminates the three separate return leads, leaving just U, V, and W.',
+  },
+] as const;
 
 const QUIZ: KnowledgeCheckQuestion[] = [
   {
@@ -101,7 +150,7 @@ const QUIZ: KnowledgeCheckQuestion[] = [
       'One rotating two-pole field',
     ],
     correctIndex: 2,
-    explanation: 'The six teeth are grouped into three opposing phase pairs. Their 120°-shifted currents combine into one rotating two-pole field.',
+    explanation: 'The six teeth are grouped into three opposing phase pairs around one circular back-iron ring. Their 120°-shifted currents combine into one rotating two-pole field.',
   },
   {
     id: 'three-phase-reverse',
@@ -112,19 +161,48 @@ const QUIZ: KnowledgeCheckQuestion[] = [
       'Increasing all three currents equally',
     ],
     correctIndex: 0,
-    explanation: 'Swapping any two phases reverses phase sequence, so the field advances in the opposite direction.',
+    explanation: 'Swapping any two phases (A–B–C → A–C–B) reverses the phase sequence, so the rotating field and PM rotor turn in the opposite direction.',
   },
   {
     id: 'three-phase-open',
     prompt: 'What changes when Phase C is opened?',
     options: [
       'The remaining phases automatically become an ideal balanced set',
-      'The balanced rotating field collapses into an unbalanced, pulsating field',
+      'The balanced rotating field collapses into a pulsating single-axis field',
       'The rotor becomes a six-pole permanent magnet',
     ],
     correctIndex: 1,
-    explanation: 'With one line open, the floating-star winding carries equal and opposite current in the two remaining phases. The smooth three-phase rotating field is lost.',
+    explanation: 'With one line open, the floating star forces Iᵦ = −Iₐ and I꜀ = 0. The smooth rotating field collapses into a pulsating field along one fixed axis.',
   },
+];
+
+const STEP_GOALS: Record<ThreePhaseStepId, { title: string; detail: string }> = {
+  connect: {
+    title: 'Connect the three windings',
+    detail: 'Compare 2-phase (4 wires) against 3-phase Wye (3 wires around one internal star point N*).',
+  },
+  spin: {
+    title: 'Spin the balanced field',
+    detail: 'Play one balanced A–B–C cycle from 0° to 360° and watch Iₐ + Iᵦ + I꜀ stay at 0 A.',
+  },
+  stress: {
+    title: 'Fault and reverse the drive',
+    detail: 'Open Phase C to observe single-phasing, then swap B/C (A–C–B) to reverse rotation.',
+  },
+  check: {
+    title: 'Explain the practical three-phase motor',
+    detail: 'Connect Wye wiring, balanced currents, open-phase faults, and sequence reversal.',
+  },
+};
+
+const LESSON_TERMS: LessonTerm[] = [
+  { term: 'Phase', definition: 'One of the three windings (A, B, or C). Each phase owns two opposite teeth wound with distributed copper turns.' },
+  { term: 'Back-iron ring', definition: 'The circular M350-50A steel outer ring linking all six teeth so magnetic flux closes smoothly inside the stator.' },
+  { term: <>Electrical angle, θ<sub>e</sub></>, definition: 'Position through one AC current cycle, from 0° to 360°. In this 2-pole motor, one electrical cycle turns the field one full revolution.' },
+  { term: 'Wye connection', definition: 'One end of each winding meets at an internal star point N*. The other three ends are the motor leads U, V, and W.' },
+  { term: 'Balanced currents', definition: 'Three equal-amplitude sine waves spaced 120° apart. At every instant they sum to 0 A, so no fourth neutral wire is needed.' },
+  { term: 'Phase sequence', definition: 'The firing order of phase peaks (A–B–C for CCW, A–C–B for CW). Swapping any two leads reverses direction.' },
+  { term: 'Open phase', definition: 'A fault where one supply lead breaks (I꜀ = 0). The remaining two phases carry equal and opposite current (Iᵦ = −Iₐ), collapsing rotation into a single-axis pulse.' },
 ];
 
 const normalizeAngle = (angleDeg: number) => ((angleDeg % 360) + 360) % 360;
@@ -133,25 +211,191 @@ const displayCycleAngle = (angleDeg: number) => (
   Math.abs(angleDeg - 360) < 0.1 ? '360' : displayAngle(angleDeg)
 );
 const signedCurrent = (currentA: number) => (
-  `${currentA > 0.04 ? '+' : ''}${Math.abs(currentA) < 0.04 ? '0.00' : currentA.toFixed(2)} A`
+  `${currentA > 0.04 ? '+' : ''}${Math.abs(currentA) < 0.04 ? '0.0' : currentA.toFixed(1)} A`
 );
+const fieldMilliTesla = (tesla: number) => `${(tesla * 1000).toFixed(1)} mT`;
 const currentGlyph = (currentA: number) => (
-  currentA > 0.05 ? '⊙' : currentA < -0.05 ? '⊗' : '○'
+  currentA > 0.08 ? '⊙' : currentA < -0.08 ? '⊗' : '○'
 );
+const currentSymbol = (currentA: number): 'current-out' | 'current-in' | 'current-zero' => (
+  currentA > 0.08 ? 'current-out' : currentA < -0.08 ? 'current-in' : 'current-zero'
+);
+
+/** Clean Step 1 schematic comparing Lesson 6's 4-pole 2-phase stator with Lesson 7's 6-tooth 3-phase Wye stator. */
+const ThreePhaseSetupDiagram: React.FC<{ mode: DesignPreviewMode }> = ({ mode }) => {
+  const isThreePhase = mode === 'three-phase';
+  const cx = 430;
+  const cy = 250;
+  const phaseSpecs = isThreePhase
+    ? [
+      { phase: 'A' as const, deg: 0, color: PHASE_COLORS.A },
+      { phase: 'B' as const, deg: 120, color: PHASE_COLORS.B },
+      { phase: 'C' as const, deg: 240, color: PHASE_COLORS.C },
+    ]
+    : [
+      { phase: 'A' as const, deg: 0, color: PHASE_COLORS.A },
+      { phase: 'B' as const, deg: 90, color: PHASE_COLORS.B },
+    ];
+  const coilRadii = isThreePhase ? [88, 105, 122, 139] : [92, 110, 128, 146];
+  const toothInner = 74;
+  const toothOuter = 160;
+  const toothHalfW = isThreePhase ? 21 : 27;
+  const coilSide = toothHalfW + 10;
+
+  return (
+    <svg
+      className="three-phase-setup-diagram"
+      viewBox="0 0 860 500"
+      role="img"
+      aria-label={isThreePhase
+        ? 'Six wound M350-50A teeth fused to a circular steel back-iron ring with three-phase Wye windings A, B, and C around a permanent-magnet rotor'
+        : 'Lesson 6 recap: four wound steel teeth in a circular back-iron ring driven by two isolated phases A and B'}
+    >
+      <defs>
+        <marker id="threePhaseSetupArrowCyan" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+          <path d="M0,0 L9,4.5 L0,9 Z" fill="#67e8f9" />
+        </marker>
+      </defs>
+
+      {/* Circular M350-50A steel back-iron ring (proportional 10.5 mm wall) */}
+      <circle cx={cx} cy={cy} r="186" className="three-phase-setup-yoke" />
+      <circle cx={cx} cy={cy} r="212" className="three-phase-setup-yoke-edge" />
+      <circle cx={cx} cy={cy} r="160" className="three-phase-setup-yoke-edge" />
+
+      {/* Wound steel teeth */}
+      {phaseSpecs.map(({ phase, deg, color }) => {
+        const rad = deg * Math.PI / 180;
+        const ux = Math.cos(rad);
+        const uy = -Math.sin(rad); // SVG +Y is downward, physics +Y is upward
+        const nx = -uy;
+        const ny = ux;
+        return (
+          <React.Fragment key={phase}>
+            {[1, -1].map((poleSign) => {
+              const rotDeg = poleSign > 0 ? -deg : -(deg + 180);
+              return (
+                <g key={`${phase}-${poleSign}`}>
+                  <rect
+                    x={cx + toothInner}
+                    y={cy - toothHalfW}
+                    width={toothOuter - toothInner + 4}
+                    height={toothHalfW * 2}
+                    rx="2"
+                    transform={`rotate(${rotDeg} ${cx} ${cy})`}
+                    className="three-phase-setup-tooth"
+                  />
+                  {coilRadii.map((rPx) => {
+                    const px = cx + poleSign * rPx * ux;
+                    const py = cy + poleSign * rPx * uy;
+                    const plusX = px + coilSide * nx;
+                    const plusY = py + coilSide * ny;
+                    const minusX = px - coilSide * nx;
+                    const minusY = py - coilSide * ny;
+                    return (
+                      <React.Fragment key={`${phase}-${poleSign}-${rPx}`}>
+                        <circle cx={plusX} cy={plusY} r="6.4" fill="rgba(15, 23, 42, 0.85)" stroke={color} strokeWidth="2.4" />
+                        <circle cx={plusX} cy={plusY} r="2.1" fill="#f8fafc" />
+                        <circle cx={minusX} cy={minusY} r="6.4" fill="rgba(15, 23, 42, 0.85)" stroke={color} strokeWidth="2.4" />
+                        <path
+                          d={`M${minusX - 2.6} ${minusY - 2.6} L${minusX + 2.6} ${minusY + 2.6} M${minusX + 2.6} ${minusY - 2.6} L${minusX - 2.6} ${minusY + 2.6}`}
+                          stroke="#f8fafc"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                        />
+                      </React.Fragment>
+                    );
+                  })}
+                  <text
+                    x={cx + poleSign * 186 * ux}
+                    y={cy + poleSign * 186 * uy + 5}
+                    fill={color}
+                    fontSize="13"
+                    fontWeight="900"
+                    fontFamily="var(--font-mono)"
+                    textAnchor="middle"
+                  >
+                    {phase}{poleSign > 0 ? '+' : '−'}
+                  </text>
+                </g>
+              );
+            })}
+          </React.Fragment>
+        );
+      })}
+
+      {/* Solid circular diametral N42 PM rotor */}
+      <g className="rotating-field-motor-rotor" transform={`rotate(-18 ${cx} ${cy})`}>
+        <circle cx={cx} cy={cy} r="56" />
+        <path d={`M${cx - 56} ${cy} A56 56 0 0 1 ${cx} ${cy - 56} L${cx} ${cy + 56} A56 56 0 0 1 ${cx - 56} ${cy}Z`} className="is-south" />
+        <path d={`M${cx} ${cy - 56} A56 56 0 0 1 ${cx + 56} ${cy} A56 56 0 0 1 ${cx} ${cy + 56}Z`} className="is-north" />
+        <circle cx={cx} cy={cy} r="11" fill="#1e293b" stroke="#cbd5e1" strokeWidth="2" />
+        <text x={cx - 30} y={cy + 5}>S</text>
+        <text x={cx + 30} y={cy + 5}>N</text>
+      </g>
+
+      {/* Smooth rotating B cue — sized cleanly inside the bore airgap */}
+      <line x1={cx} y1={cy} x2={cx + 46} y2={cy - 23} stroke="#67e8f9" strokeWidth="4" markerEnd="url(#threePhaseSetupArrowCyan)" />
+      <path d={`M ${cx + 66} ${cy - 4} A 66 66 0 0 0 ${cx + 50} ${cy - 44}`} fill="none" stroke="#67e8f9" strokeWidth="2.4" strokeDasharray="4 4" markerEnd="url(#threePhaseSetupArrowCyan)" />
+
+      {/* Compact lead count callout badge on the left */}
+      <g transform="translate(24, 152)">
+        <rect width="154" height="196" rx="10" fill="rgba(10, 15, 28, 0.86)" stroke="rgba(148, 163, 184, 0.28)" />
+        <text x="14" y="24" fill="#94a3b8" fontSize="10" fontWeight="800" fontFamily="var(--font-mono)">
+          {isThreePhase ? '3-PHASE WYE' : '2-PHASE (LESSON 6)'}
+        </text>
+        {isThreePhase ? (
+          <>
+            <line x1="16" y1="56" x2="108" y2="96" stroke={PHASE_COLORS.A} strokeWidth="3" strokeLinecap="round" />
+            <line x1="16" y1="96" x2="108" y2="96" stroke={PHASE_COLORS.B} strokeWidth="3" strokeLinecap="round" />
+            <line x1="16" y1="136" x2="108" y2="96" stroke={PHASE_COLORS.C} strokeWidth="3" strokeLinecap="round" />
+            <circle cx="116" cy="96" r="15" fill="#111827" stroke="#e2e8f0" strokeWidth="2" />
+            <text x="116" y="100" fill="#f8fafc" fontSize="11" fontWeight="900" fontFamily="var(--font-mono)" textAnchor="middle">N*</text>
+            <text x="16" y="48" fill={PHASE_COLORS.A} fontSize="11" fontWeight="800" fontFamily="var(--font-mono)">U (A)</text>
+            <text x="16" y="88" fill={PHASE_COLORS.B} fontSize="11" fontWeight="800" fontFamily="var(--font-mono)">V (B)</text>
+            <text x="16" y="150" fill={PHASE_COLORS.C} fontSize="11" fontWeight="800" fontFamily="var(--font-mono)">W (C)</text>
+            <text x="14" y="170" fill="#86efac" fontSize="11" fontWeight="800" fontFamily="var(--font-mono)">3 leads · 6 switches</text>
+            <text x="14" y="185" fill="#94a3b8" fontSize="10" fontWeight="700" fontFamily="var(--font-mono)">Iₐ + Iᵦ + I꜀ = 0</text>
+          </>
+        ) : (
+          <>
+            <line x1="16" y1="62" x2="136" y2="62" stroke={PHASE_COLORS.A} strokeWidth="3" strokeLinecap="round" />
+            <line x1="16" y1="118" x2="136" y2="118" stroke={PHASE_COLORS.B} strokeWidth="3" strokeLinecap="round" />
+            <text x="16" y="52" fill={PHASE_COLORS.A} fontSize="11" fontWeight="800" fontFamily="var(--font-mono)">A+ ──── A−</text>
+            <text x="16" y="108" fill={PHASE_COLORS.B} fontSize="11" fontWeight="800" fontFamily="var(--font-mono)">B+ ──── B−</text>
+            <text x="14" y="166" fill="#fbbf24" fontSize="11" fontWeight="800" fontFamily="var(--font-mono)">4 leads · 8 switches</text>
+            <text x="14" y="182" fill="#94a3b8" fontSize="10" fontWeight="700" fontFamily="var(--font-mono)">2 isolated returns</text>
+          </>
+        )}
+      </g>
+
+      <text x={cx} y="24" className="rotating-field-motor-geometry-title">
+        {isThreePhase
+          ? 'LESSON 7 · SIX WOUND TEETH + CIRCULAR BACK-IRON RING (3-PHASE WYE)'
+          : 'LESSON 6 RECAP · FOUR WOUND TEETH + CIRCULAR BACK-IRON RING (2-PHASE)'}
+      </text>
+      <text x={cx} y="486" className="rotating-field-motor-geometry-caption">
+        {isThreePhase
+          ? 'PHASE A (AMBER) · 0°  PHASE B (GREEN) · 120°  PHASE C (VIOLET) · 240°'
+          : 'TWO PHASES AT 90° ALREADY ROTATE SMOOTHLY · THREE-PHASE WYE REMOVES 1 LEAD & 2 SWITCHES'}
+      </text>
+    </svg>
+  );
+};
 
 interface ThreePhaseWaveformProps {
   angleDeg: number;
+  peakCurrentA: number;
   phaseACurrentA: number;
   phaseBCurrentA: number;
   phaseCCurrentA: number;
   phaseCOpen: boolean;
-  /** 1: A-B-C (B lags A by 120°). -1: A-C-B (B and C traded). */
   direction: RotationDirection;
   onSelectAngle: (angleDeg: number) => void;
 }
 
 const ThreePhaseWaveform: React.FC<ThreePhaseWaveformProps> = ({
   angleDeg,
+  peakCurrentA,
   phaseACurrentA,
   phaseBCurrentA,
   phaseCCurrentA,
@@ -159,40 +403,45 @@ const ThreePhaseWaveform: React.FC<ThreePhaseWaveformProps> = ({
   direction,
   onSelectAngle,
 }) => {
-  // Drawn at about the width of the Inspect card, so the axis text is not
-  // scaled down to an unreadable size.
   const width = 264;
-  const height = 170;
-  const margin = { top: 10, right: 10, bottom: 26, left: 30 };
+  const height = 166;
+  const margin = { top: 10, right: 16, bottom: 24, left: 32 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
-  const xFor = (angle: number) => margin.left + angle / 360 * plotWidth;
+  const xFor = (angle: number) => margin.left + (angle / 360) * plotWidth;
   const yFor = (current: number) => (
-    margin.top + plotHeight / 2 - current / PEAK_CURRENT_A * plotHeight * 0.42
+    margin.top + plotHeight / 2 - (current / MAX_PEAK_CURRENT_A) * (plotHeight * 0.44)
   );
   const angles = Array.from({ length: 145 }, (_, index) => index * 2.5);
   const phasePath = (offsetDeg: number) => angles.map((angle) => (
-    `${xFor(angle)},${yFor(PEAK_CURRENT_A * Math.cos((angle + offsetDeg) * Math.PI / 180))}`
+    `${xFor(angle)},${yFor(peakCurrentA * Math.cos((angle + offsetDeg) * Math.PI / 180))}`
   )).join(' ');
   const selectedX = xFor(Math.abs(angleDeg - 360) < 0.1 ? 360 : normalizeAngle(angleDeg));
 
   return (
     <div className="three-phase-waveform-wrap">
       <div className="three-phase-waveform-legend">
-        <span style={{ color: PHASE_COLORS.A }}>Phase A · cos θ</span>
+        <span style={{ color: PHASE_COLORS.A }}>A · {peakCurrentA} A cos θ</span>
         <span style={{ color: PHASE_COLORS.B }}>
-          Phase B · {phaseCOpen ? '−cos θ' : direction === 1 ? 'cos(θ − 120°)' : 'cos(θ + 120°)'}
+          B · {phaseCOpen ? '−Iₐ' : direction === 1 ? 'cos(θ − 120°)' : 'cos(θ + 120°)'}
         </span>
         <span className={phaseCOpen ? 'is-open' : ''} style={{ color: PHASE_COLORS.C }}>
-          Phase C · {phaseCOpen ? 'OPEN' : direction === 1 ? 'cos(θ + 120°)' : 'cos(θ − 120°)'}
+          C · {phaseCOpen ? 'OPEN' : direction === 1 ? 'cos(θ + 120°)' : 'cos(θ − 120°)'}
         </span>
       </div>
       <svg className="three-phase-waveform" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Three phase currents separated by 120 electrical degrees">
         <g className="three-phase-waveform-grid">
-          {[-PEAK_CURRENT_A, 0, PEAK_CURRENT_A].map((current) => (
-            <line key={current} x1={margin.left} y1={yFor(current)} x2={width - margin.right} y2={yFor(current)} />
+          {[-MAX_PEAK_CURRENT_A, -PEAK_CURRENT_A, 0, PEAK_CURRENT_A, MAX_PEAK_CURRENT_A].map((current) => (
+            <line
+              key={current}
+              x1={margin.left}
+              y1={yFor(current)}
+              x2={width - margin.right}
+              y2={yFor(current)}
+              opacity={Math.abs(current) === PEAK_CURRENT_A ? 0.42 : undefined}
+            />
           ))}
-          {[0, 90, 180, 270, 360].map((angle) => (
+          {[0, 120, 240, 360].map((angle) => (
             <line key={angle} x1={xFor(angle)} y1={margin.top} x2={xFor(angle)} y2={height - margin.bottom} />
           ))}
         </g>
@@ -204,12 +453,14 @@ const ThreePhaseWaveform: React.FC<ThreePhaseWaveformProps> = ({
         <circle className="is-b" cx={selectedX} cy={yFor(phaseBCurrentA)} r="4" />
         {!phaseCOpen ? <circle className="is-c" cx={selectedX} cy={yFor(phaseCCurrentA)} r="4" /> : null}
         <g className="three-phase-waveform-ticks">
-          {[0, 90, 180, 270, 360].map((angle) => (
-            <text key={angle} x={xFor(angle)} y={height - 8} textAnchor="middle">{angle}°</text>
+          {[0, 120, 240, 360].map((angle) => (
+            <text key={angle} x={xFor(angle)} y={height - 6} textAnchor={angle === 360 ? 'end' : 'middle'}>{angle}°</text>
           ))}
+          <text x={margin.left - 6} y={yFor(MAX_PEAK_CURRENT_A) + 4} textAnchor="end">+16</text>
           <text x={margin.left - 6} y={yFor(PEAK_CURRENT_A) + 4} textAnchor="end">+8</text>
           <text x={margin.left - 6} y={yFor(0) + 4} textAnchor="end">0</text>
           <text x={margin.left - 6} y={yFor(-PEAK_CURRENT_A) + 4} textAnchor="end">−8</text>
+          <text x={margin.left - 6} y={yFor(-MAX_PEAK_CURRENT_A) + 4} textAnchor="end">−16</text>
         </g>
         {Array.from({ length: FRAME_COUNT + 1 }, (_, index) => index * FRAME_STEP_DEG).map((angle) => (
           <rect
@@ -233,43 +484,39 @@ const ThreePhaseWaveform: React.FC<ThreePhaseWaveformProps> = ({
   );
 };
 
-type DriveComparisonMode = 'two-phase' | 'three-phase';
-
 interface DriveComparisonProps {
   angleDeg: number;
+  peakCurrentA: number;
   phaseACurrentA: number;
   phaseBCurrentA: number;
   phaseCCurrentA: number;
 }
 
-const currentPathOpacity = (currentA: number) => 0.34 + Math.abs(currentA) / PEAK_CURRENT_A * 0.66;
-
 const DriveComparison: React.FC<DriveComparisonProps> = ({
   angleDeg,
+  peakCurrentA,
   phaseACurrentA,
   phaseBCurrentA,
   phaseCCurrentA,
 }) => {
-  const [mode, setMode] = React.useState<DriveComparisonMode>('three-phase');
+  const [mode, setMode] = React.useState<DesignPreviewMode>('three-phase');
   const angleRad = normalizeAngle(angleDeg) * Math.PI / 180;
-  const twoPhaseCurrentA = PEAK_CURRENT_A * Math.cos(angleRad);
-  const twoPhaseCurrentB = PEAK_CURRENT_A * Math.sin(angleRad);
-  const normalizedAngle = Math.abs(angleDeg - 360) < 0.1 ? 360 : normalizeAngle(angleDeg);
-  const cursorX = 18 + normalizedAngle / 360 * 404;
+  const twoPhaseCurrentA = peakCurrentA * Math.cos(angleRad);
+  const twoPhaseCurrentB = peakCurrentA * Math.sin(angleRad);
   const isTwoPhase = mode === 'two-phase';
   const leadCount = isTwoPhase ? 4 : 3;
   const switchCount = isTwoPhase ? 8 : 6;
+  const pathOpacity = (currentA: number) => 0.34 + (Math.abs(currentA) / Math.max(peakCurrentA, 0.1)) * 0.66;
 
   return (
     <section className="three-phase-drive-comparison">
       <header>
         <div>
           <span>WHY ADD PHASE C?</span>
-          <h3>The third phase makes smooth rotation practical.</h3>
+          <h3>Same smooth rotation, less drive hardware.</h3>
         </div>
-        <strong>same ideal field · less hardware</strong>
       </header>
-      <p>Two ideal phases at 90° already rotate smoothly. Three-phase Wye reaches the same magnetic outcome with a simpler power connection.</p>
+      <p>Lesson 6 proved two phases at 90° rotate smoothly. Three-phase Wye achieves the same constant field with one fewer lead and two fewer switches.</p>
 
       <div className="three-phase-comparison-tabs" role="tablist" aria-label="Compare two-phase and three-phase drives">
         <button
@@ -281,7 +528,7 @@ const DriveComparison: React.FC<DriveComparisonProps> = ({
         >
           <span>2-phase</span>
           <strong>4 leads · 8 switches</strong>
-          <small>Lesson 7</small>
+          <small>Lesson 6</small>
         </button>
         <button
           type="button"
@@ -297,46 +544,46 @@ const DriveComparison: React.FC<DriveComparisonProps> = ({
       </div>
 
       <div className={`three-phase-comparison-topology is-${mode}`} role="tabpanel">
-        <svg viewBox="0 0 320 164" role="img" aria-label={isTwoPhase
+        <svg viewBox="0 0 320 156" role="img" aria-label={isTwoPhase
           ? 'Two isolated phase windings with four external motor leads'
           : 'Three phase windings joined at an internal Wye point with three external motor leads'}>
           {isTwoPhase ? (
             <>
-              <g className="three-phase-comparison-path is-a" style={{ opacity: currentPathOpacity(twoPhaseCurrentA) }}>
-                <path d="M 34 48 H 88 C 96 28 108 68 116 48 C 124 28 136 68 144 48 C 152 28 164 68 172 48 H 286" />
-                <circle cx="30" cy="48" r="5" /><circle cx="290" cy="48" r="5" />
-                <text x="17" y="30">A+</text><text x="278" y="30">A−</text>
-                <text x="126" y="26">Iₐ {signedCurrent(twoPhaseCurrentA)}</text>
+              <g className="three-phase-comparison-path is-a" style={{ opacity: pathOpacity(twoPhaseCurrentA) }}>
+                <path d="M 34 46 H 88 C 96 26 108 66 116 46 C 124 26 136 66 144 46 C 152 26 164 66 172 46 H 286" />
+                <circle cx="30" cy="46" r="5" /><circle cx="290" cy="46" r="5" />
+                <text x="17" y="28">A+</text><text x="278" y="28">A−</text>
+                <text x="122" y="24">Iₐ {signedCurrent(twoPhaseCurrentA)}</text>
               </g>
-              <g className="three-phase-comparison-path is-b" style={{ opacity: currentPathOpacity(twoPhaseCurrentB) }}>
-                <path d="M 34 116 H 88 C 96 96 108 136 116 116 C 124 96 136 136 144 116 C 152 96 164 136 172 116 H 286" />
-                <circle cx="30" cy="116" r="5" /><circle cx="290" cy="116" r="5" />
-                <text x="17" y="146">B+</text><text x="278" y="146">B−</text>
-                <text x="126" y="94">Iᵦ {signedCurrent(twoPhaseCurrentB)}</text>
+              <g className="three-phase-comparison-path is-b" style={{ opacity: pathOpacity(twoPhaseCurrentB) }}>
+                <path d="M 34 110 H 88 C 96 90 108 130 116 110 C 124 90 136 130 144 110 C 152 90 164 130 172 110 H 286" />
+                <circle cx="30" cy="110" r="5" /><circle cx="290" cy="110" r="5" />
+                <text x="17" y="138">B+</text><text x="278" y="138">B−</text>
+                <text x="122" y="88">Iᵦ {signedCurrent(twoPhaseCurrentB)}</text>
               </g>
-              <text className="three-phase-comparison-note" x="160" y="157" textAnchor="middle">two isolated return paths</text>
+              <text className="three-phase-comparison-note" x="160" y="149" textAnchor="middle">two isolated return paths</text>
             </>
           ) : (
             <>
-              <g className="three-phase-comparison-path is-a" style={{ opacity: currentPathOpacity(phaseACurrentA) }}>
-                <path d="M 34 34 H 82 C 90 16 100 52 108 34 C 116 16 126 52 134 34 H 164 L 236 82" />
-                <circle cx="30" cy="34" r="5" /><text x="17" y="18">U</text>
-                <text x="82" y="22">Iₐ {signedCurrent(phaseACurrentA)}</text>
+              <g className="three-phase-comparison-path is-a" style={{ opacity: pathOpacity(phaseACurrentA) }}>
+                <path d="M 34 32 H 82 C 90 14 100 50 108 32 C 116 14 126 50 134 32 H 164 L 236 78" />
+                <circle cx="30" cy="32" r="5" /><text x="17" y="16">U</text>
+                <text x="80" y="20">Iₐ {signedCurrent(phaseACurrentA)}</text>
               </g>
-              <g className="three-phase-comparison-path is-b" style={{ opacity: currentPathOpacity(phaseBCurrentA) }}>
-                <path d="M 34 82 H 82 C 90 64 100 100 108 82 C 116 64 126 100 134 82 H 236" />
-                <circle cx="30" cy="82" r="5" /><text x="17" y="70">V</text>
-                <text x="82" y="70">Iᵦ {signedCurrent(phaseBCurrentA)}</text>
+              <g className="three-phase-comparison-path is-b" style={{ opacity: pathOpacity(phaseBCurrentA) }}>
+                <path d="M 34 78 H 82 C 90 60 100 96 108 78 C 116 60 126 96 134 78 H 236" />
+                <circle cx="30" cy="78" r="5" /><text x="17" y="66">V</text>
+                <text x="80" y="66">Iᵦ {signedCurrent(phaseBCurrentA)}</text>
               </g>
-              <g className="three-phase-comparison-path is-c" style={{ opacity: currentPathOpacity(phaseCCurrentA) }}>
-                <path d="M 34 130 H 82 C 90 112 100 148 108 130 C 116 112 126 148 134 130 H 164 L 236 82" />
-                <circle cx="30" cy="130" r="5" /><text x="17" y="151">W</text>
-                <text x="82" y="118">I꜀ {signedCurrent(phaseCCurrentA)}</text>
+              <g className="three-phase-comparison-path is-c" style={{ opacity: pathOpacity(phaseCCurrentA) }}>
+                <path d="M 34 124 H 82 C 90 106 100 142 108 124 C 116 106 126 142 134 124 H 164 L 236 78" />
+                <circle cx="30" cy="124" r="5" /><text x="17" y="146">W</text>
+                <text x="80" y="112">I꜀ {signedCurrent(phaseCCurrentA)}</text>
               </g>
-              <circle className="three-phase-comparison-star" cx="238" cy="82" r="17" />
-              <text className="three-phase-comparison-star-label" x="238" y="86" textAnchor="middle">N*</text>
-              <text className="three-phase-comparison-note" x="268" y="116" textAnchor="middle">internal</text>
-              <text className="three-phase-comparison-note is-sum" x="238" y="145" textAnchor="middle">Iₐ + Iᵦ + I꜀ = 0</text>
+              <circle className="three-phase-comparison-star" cx="238" cy="78" r="16" />
+              <text className="three-phase-comparison-star-label" x="238" y="82" textAnchor="middle">N*</text>
+              <text className="three-phase-comparison-note" x="268" y="112" textAnchor="middle">internal</text>
+              <text className="three-phase-comparison-note is-sum" x="238" y="142" textAnchor="middle">Iₐ + Iᵦ + I꜀ = 0</text>
             </>
           )}
         </svg>
@@ -357,90 +604,36 @@ const DriveComparison: React.FC<DriveComparisonProps> = ({
           </article>
         </div>
       </div>
-
-      <div className="three-phase-comparison-field">
-        <header><span>Normalized rotating-field magnitude</span><strong>both constant</strong></header>
-        <svg viewBox="0 0 440 70" role="img" aria-label="Overlapping flat traces show constant ideal rotating field magnitude for both two-phase and three-phase drives">
-          <line className="is-grid" x1="18" y1="34" x2="422" y2="34" />
-          <line className="is-two" x1="18" y1="34" x2="422" y2="34" />
-          <line className="is-three" x1="18" y1="34" x2="422" y2="34" />
-          <line className="is-cursor" x1={cursorX} y1="14" x2={cursorX} y2="52" />
-          <circle className="is-cursor-dot" cx={cursorX} cy="34" r="4" />
-          <text x="18" y="64">0°</text><text x="400" y="64">360°</text>
-        </svg>
-        <div><span className="is-two">2φ ideal</span><span className="is-three">3φ ideal</span></div>
-      </div>
-
-      <footer><strong>The third phase doesn’t make rotation possible.</strong> It removes one motor lead and two power switches.</footer>
     </section>
   );
 };
 
 const WyeConnectionCard: React.FC = () => (
   <section className="three-phase-wye-card">
-    <header><span>THREE EXTERNAL WIRES</span><strong>Internal Wye connection</strong></header>
+    <header><span>THREE EXTERNAL WIRES</span><strong>Internal Wye star point</strong></header>
     <svg
       className="three-phase-wye-diagram"
-      viewBox="0 0 320 144"
+      viewBox="0 0 320 136"
       role="img"
       aria-label="Three motor phase windings connected to one internal star point with no external neutral"
     >
       <g className="three-phase-wye-labels">
-        <text className="is-a" x="16" y="32">L1 → U</text>
-        <text className="is-b" x="16" y="76">L2 → V</text>
-        <text className="is-c" x="16" y="120">L3 → W</text>
+        <text className="is-a" x="16" y="30">L1 → U</text>
+        <text className="is-b" x="16" y="72">L2 → V</text>
+        <text className="is-c" x="16" y="114">L3 → W</text>
       </g>
       <g className="three-phase-wye-paths">
-        <path className="is-a" d="M 90 28 L 226 72" />
-        <path className="is-b" d="M 90 72 L 226 72" />
-        <path className="is-c" d="M 90 116 L 226 72" />
+        <path className="is-a" d="M 90 26 L 226 68" />
+        <path className="is-b" d="M 90 68 L 226 68" />
+        <path className="is-c" d="M 90 110 L 226 68" />
       </g>
-      <circle className="three-phase-wye-node" cx="238" cy="72" r="22" />
-      <text className="three-phase-wye-node-label" x="238" y="77" textAnchor="middle">N*</text>
+      <circle className="three-phase-wye-node" cx="238" cy="68" r="20" />
+      <text className="three-phase-wye-node-label" x="238" y="73" textAnchor="middle">N*</text>
     </svg>
-    <p><strong>N*</strong> is the motor’s internal star point—not a fourth supply wire.</p>
+    <p><strong>N*</strong> stays sealed inside the stator. Balanced current leaving one lead returns through the other two:</p>
     <code>I<sub>A</sub> + I<sub>B</sub> + I<sub>C</sub> = 0</code>
-    <small>Balanced current leaving one phase returns through the other two, so no external neutral conductor is required.</small>
   </section>
 );
-
-type CanvasView = '2d' | '3d';
-type ThreePhaseStepId = 'connect' | 'spin' | 'stress' | 'check';
-type FieldSource = 'stator' | 'rotor' | 'combined';
-
-const FIELD_SOURCES: Array<{ id: FieldSource; label: string }> = FIELD_MODES.flatMap(({ mode, label }) => (
-  mode === 'stator' || mode === 'rotor' || mode === 'combined' ? [{ id: mode, label }] : []
-));
-
-const STEP_GOALS: Record<ThreePhaseStepId, { title: string; detail: string }> = {
-  connect: {
-    title: 'Connect the three windings',
-    detail: 'Connect three windings around one internal neutral.',
-  },
-  spin: {
-    title: 'Spin the balanced field',
-    detail: 'Run one balanced cycle from 0° to 360°.',
-  },
-  stress: {
-    title: 'Break and reverse the drive',
-    detail: 'Open Phase C, then swap B/C to reverse the sequence.',
-  },
-  check: {
-    title: 'Explain the practical three-phase motor',
-    detail: 'Explain why three wires can create one smooth rotating field.',
-  },
-};
-
-const LESSON_TERMS: LessonTerm[] = [
-  { term: 'Phase', definition: 'One of the three windings, A, B or C. Here each phase is a pair of opposite teeth, and each carries its own alternating current in amperes (A).' },
-  { term: <>Electrical angle, θ<sub>e</sub></>, definition: 'How far the currents are through one cycle, in degrees (°). 360° is one full cycle, and in this motor one cycle turns the field once.' },
-  { term: 'Wye connection', definition: 'One end of each winding is joined at a single point inside the motor, the star point N*. The other three ends are the leads U, V and W.' },
-  { term: 'Balanced currents', definition: 'Three currents of the same size (8 A peak here) spaced 120° apart. At every instant they add up to 0 A, so no fourth wire is needed.' },
-  { term: 'Phase sequence', definition: 'The order in which the phases reach their peak: A–B–C or A–C–B. It sets which way the field turns.' },
-  { term: 'Rotating field', definition: 'The combined magnetic field of the windings. Its strength stays the same while its direction turns.' },
-  { term: 'Flux density, |B|', definition: 'How strong the magnetic field is at one spot, in tesla (T).' },
-  { term: 'Open phase', definition: 'A fault where one lead carries no current. The other two phases then carry equal and opposite currents, and the field pulses instead of turning smoothly.' },
-];
 
 export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThreePhaseMotorProps> = ({
   onBackToCatalog,
@@ -451,51 +644,50 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
 }) => {
   const lessonStage: 'design' | 'solve' = stage === 'design' ? 'design' : 'solve';
   const [geometry, setGeometry] = React.useState<ThreePhaseMotorFrameData | null>(null);
-  // One solved cycle per field source and phase sequence (see sweepKey).
-  const [sweeps, setSweeps] = React.useState<Partial<Record<SweepKey, ThreePhaseMotorSweepData>>>({});
+  const [sweeps, setSweeps] = React.useState<Record<string, ThreePhaseMotorSweepData>>({});
+  const lastSolvedByModeRef = React.useRef<Partial<Record<ThreePhaseMotorFieldComponent, ThreePhaseMotorSweepData>>>({});
   const [fieldMode, setFieldMode] = React.useState<ThreePhaseMotorFieldComponent>('combined');
+  const [peakCurrentA, setPeakCurrentA] = React.useState<number>(PEAK_CURRENT_A);
   const [frameIndex, setFrameIndex] = React.useState(0);
-  // 1: A-B-C, the currents the lesson text gives (B = cos(θ − 120°)); the field
-  // turns counterclockwise. -1: B and C traded (A-C-B); it turns clockwise.
-  // The learner swaps two phases to observe the reversal.
-  // Kept for the tab, like Lesson 7's: a reload comes back on the sequence the
-  // student had selected, and the resume solve asks for that sequence (#259).
   const [direction, setDirection] = useLessonSessionState<RotationDirection>(
     LESSON_ID, 'direction', 1, (value) => value === 1 || value === -1,
   );
+  const [designPreviewMode, setDesignPreviewMode] = React.useState<DesignPreviewMode>('three-phase');
+  const [designCanvasView, setDesignCanvasView] = React.useState<CanvasView>('2d');
+  const [predictionId, setPredictionId] = useLessonSessionState<string | null>(
+    LESSON_ID, 'prediction', null, (value) => value === null || typeof value === 'string',
+  );
   const [playing, setPlaying] = React.useState(false);
-  // Steps taken in the current playback run; one full cycle ends it.
   const [, setPlaySteps] = React.useState(0);
-  // The three drive checks are remembered for the tab, so a reload does not
-  // lock the later steps again; the frames themselves are solved again.
   const [cycleCompleteNow, setCycleComplete] = useLessonSessionState(LESSON_ID, 'cycleComplete', false);
   const [inspectedOpenPhaseNow, setInspectedOpenPhase] = useLessonSessionState(LESSON_ID, 'inspectedOpenPhase', false);
   const [reversedSequenceNow, setReversedSequence] = useLessonSessionState(LESSON_ID, 'reversedSequence', false);
   const [busyMode, setBusyMode] = React.useState<ThreePhaseMotorFieldComponent | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [showFieldLines, setShowFieldLines] = React.useState(true);
-  const [showFluxDensity, setShowFluxDensity] = React.useState(false);
+  const [showFluxDensity, setShowFluxDensity] = React.useState(true);
+  const [showStator, setShowStator] = React.useState(true);
+  const [showPmRotor, setShowPmRotor] = React.useState(true);
   const [showMesh, setShowMesh] = React.useState(false);
+  const [feaOnly, setFeaOnly] = React.useState(false);
   const [canvasView, setCanvasView] = React.useState<CanvasView>('2d');
-  const [rotorMotionAllowed, setRotorMotionAllowed] = React.useState(true);
-  const [quizOpen, setQuizOpen] = React.useState(false);
-  const [quizPassed, setQuizPassed] = React.useState(false);
-  // The viewer draws its zoom buttons into the dock's title bar.
-  const [zoomSlot, setZoomSlot] = React.useState<HTMLSpanElement | null>(null);
-  const rotorMotionInputRef = React.useRef<HTMLInputElement | null>(null);
-  const geometryRequest = React.useRef<Promise<void> | null>(null);
   const { isLessonComplete, setLessonComplete } = useLearningProgress();
-  const solveClient = useLessonSolveClient();
   const lessonComplete = isLessonComplete(LESSON_ID);
-  // A finished lesson reopens with every step available.
+  const [quizOpen, setQuizOpen] = React.useState(false);
+  const [solvePart, setSolvePart] = React.useState<'spin' | 'stress'>(() => (lessonComplete ? 'stress' : 'spin'));
+  const prevCycleCompleteRef = React.useRef(lessonComplete);
+  const [quizPassed, setQuizPassed] = React.useState(() => lessonComplete);
+  const [zoomSlot, setZoomSlot] = React.useState<HTMLSpanElement | null>(null);
+  const geometryRequest = React.useRef<Promise<void> | null>(null);
+  const amplitudeSolveGenRef = React.useRef(0);
+  const solveClient = useLessonSolveClient();
   const cycleComplete = lessonComplete || cycleCompleteNow;
   const inspectedOpenPhase = lessonComplete || inspectedOpenPhaseNow;
   const reversedSequence = lessonComplete || reversedSequenceNow;
 
-  // The lab is ready once either sequence's combined cycle is solved: a resumed
-  // lesson may load the reversed one first (#259).
-  const labReady = Boolean(sweeps.combined || sweeps['combined:reverse']);
-  const activeSweep = sweeps[sweepKey(fieldMode, direction)];
+  const exactSweep = sweeps[sweepKeyOf(fieldMode, direction, peakCurrentA)] ?? null;
+  const activeSweep = exactSweep ?? lastSolvedByModeRef.current[fieldMode] ?? null;
+  const labReady = Object.keys(sweeps).length > 0;
   const frames = activeSweep?.frames ?? [];
   const lookupIndex = frames.length ? frameIndex % frames.length : 0;
   const solvedFrame = frames[lookupIndex] ?? null;
@@ -506,6 +698,21 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
   const phaseCOpen = fieldMode === 'open_c';
   const labComplete = cycleComplete && inspectedOpenPhase && reversedSequence;
   const sequenceLabel = direction === 1 ? 'A–B–C' : 'A–C–B';
+  const isStatorOnlyMode = fieldMode === 'stator' || fieldMode === 'phase_a' || fieldMode === 'phase_b' || fieldMode === 'phase_c';
+  const rotorMagnetActive = !isStatorOnlyMode;
+
+  const storeSweep = React.useCallback((
+    mode: ThreePhaseMotorFieldComponent,
+    dir: RotationDirection,
+    peakA: number,
+    result: ThreePhaseMotorSweepData,
+  ) => {
+    lastSolvedByModeRef.current[mode] = result;
+    setSweeps((previous) => ({
+      ...previous,
+      [sweepKeyOf(mode, dir, peakA)]: result,
+    }));
+  }, []);
 
   React.useEffect(() => {
     if (stage === 'mesh') onStageChange?.('solve');
@@ -514,6 +721,13 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
   React.useEffect(() => {
     if (quizPassed) setLessonComplete(LESSON_ID, true);
   }, [quizPassed, setLessonComplete]);
+
+  React.useEffect(() => {
+    if (cycleComplete && !prevCycleCompleteRef.current) {
+      setSolvePart('stress');
+    }
+    prevCycleCompleteRef.current = cycleComplete;
+  }, [cycleComplete]);
 
   const loadGeometry = React.useCallback(() => {
     if (geometry || geometryRequest.current) return geometryRequest.current;
@@ -527,44 +741,43 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
       });
     geometryRequest.current = request;
     return request;
-  }, [geometry]);
+  }, [geometry, solveClient]);
 
   React.useEffect(() => {
     void loadGeometry();
   }, [loadGeometry]);
 
   React.useEffect(() => {
-    if (!playing || !frames.length || !rotorMotionAllowed) return undefined;
+    if (!playing || !frames.length) return undefined;
     const timer = window.setInterval(() => {
-      // The electrical angle always advances; the phase sequence decides
-      // which way that turns the field.
       setFrameIndex((previous) => (previous >= frames.length ? 1 : previous + 1));
       setPlaySteps((previous) => {
         const next = previous + 1;
         if (next >= frames.length) {
-          setCycleComplete(true);
+          if (!phaseCOpen) setCycleComplete(true);
           setPlaying(false);
         }
         return next;
       });
     }, PLAY_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [frames.length, playing, rotorMotionAllowed]);
+  }, [frames.length, phaseCOpen, playing, setCycleComplete]);
 
   const loadSweep = React.useCallback(async (
     mode: ThreePhaseMotorFieldComponent,
-    options: { autoPlay?: boolean; direction?: RotationDirection } = {},
+    options: { autoPlay?: boolean; direction?: RotationDirection; peakA?: number } = {},
   ) => {
-    // The sequence changes the phase currents, so each sequence has its own
-    // solved frames. The picture switches only once they are there.
     const nextDirection = options.direction ?? direction;
-    const key = sweepKey(mode, nextDirection);
+    const nextPeakA = options.peakA ?? peakCurrentA;
+    const key = sweepKeyOf(mode, nextDirection, nextPeakA);
     setPlaying(false);
     setError(null);
     const cached = sweeps[key];
     if (cached) {
+      lastSolvedByModeRef.current[mode] = cached;
       setFieldMode(mode);
       setDirection(nextDirection);
+      if (mode === 'open_c') setInspectedOpenPhase(true);
       if (options.autoPlay || nextDirection !== direction) setFrameIndex(0);
       if (options.autoPlay) {
         setPlaySteps(0);
@@ -576,41 +789,75 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
     setBusyMode(mode);
     try {
       const result = await solveClient.fetchThreePhaseMotorSweep(
-        PEAK_CURRENT_A,
+        nextPeakA,
         mode,
         mode === 'open_c' || nextDirection === 1 ? 'forward' : 'reverse',
       );
       if (result.frames.length !== FRAME_COUNT || result.field_component !== mode) {
         throw new Error(`The solver did not return the complete ${mode} field cycle.`);
       }
-      setSweeps((previous) => ({ ...previous, [key]: result }));
+      storeSweep(mode, nextDirection, nextPeakA, result);
+      if (!geometry && result.frames[0]) setGeometry(result.frames[0]);
       setFieldMode(mode);
       setDirection(nextDirection);
-      setFrameIndex(0);
+      if (options.autoPlay || nextDirection !== direction) setFrameIndex(0);
       if (mode === 'open_c') setInspectedOpenPhase(true);
       if (options.autoPlay) {
         setPlaySteps(0);
-        setRotorMotionAllowed(true);
         setPlaying(true);
       }
       return true;
     } catch (solveError) {
-      setError(solveError instanceof Error ? solveError.message : 'The three-phase FEM sweep failed.');
+      setError(solveError instanceof Error ? solveError.message : 'The three-phase FEA sweep failed.');
       return false;
     } finally {
       setBusyMode(null);
     }
-  }, [busyMode, direction, solveClient, sweeps]);
+  }, [busyMode, direction, geometry, peakCurrentA, setDirection, setInspectedOpenPhase, solveClient, storeSweep, sweeps]);
+
+  // Debounced solve whenever peak current changes in the lab so dragging stays smooth.
+  React.useEffect(() => {
+    if (lessonStage !== 'solve' || !labReady) return undefined;
+    const key = sweepKeyOf(fieldMode, direction, peakCurrentA);
+    if (sweeps[key]) {
+      lastSolvedByModeRef.current[fieldMode] = sweeps[key];
+      return undefined;
+    }
+    const gen = ++amplitudeSolveGenRef.current;
+    const timer = window.setTimeout(() => {
+      setBusyMode(fieldMode);
+      setError(null);
+      void solveClient.fetchThreePhaseMotorSweep(
+        peakCurrentA,
+        fieldMode,
+        fieldMode === 'open_c' || direction === 1 ? 'forward' : 'reverse',
+      )
+        .then((result) => {
+          if (result.frames.length !== FRAME_COUNT) return;
+          storeSweep(fieldMode, direction, peakCurrentA, result);
+        })
+        .catch((solveError) => {
+          if (amplitudeSolveGenRef.current === gen) {
+            setError(solveError instanceof Error ? solveError.message : 'The three-phase FEA sweep failed.');
+          }
+        })
+        .finally(() => {
+          if (amplitudeSolveGenRef.current === gen) {
+            setBusyMode(null);
+          }
+        });
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [direction, fieldMode, labReady, lessonStage, peakCurrentA, solveClient, storeSweep, sweeps]);
 
   const enterLab = React.useCallback(() => {
     setQuizOpen(false);
+    setSolvePart('spin');
     onStageChange?.('solve');
     void loadGeometry();
     void loadSweep('combined', { autoPlay: true });
   }, [loadGeometry, loadSweep, onStageChange]);
 
-  // Reopened after a reload or a trip to the catalog: back into the lab, with
-  // the balanced cycle solved again.
   useLessonResume(LESSON_ID, lessonStage, enterLab);
 
   const selectFrame = (nextIndex: number) => {
@@ -628,37 +875,39 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
       setFrameIndex(frames.length);
       return;
     }
-    const index = frames.findIndex((frame) => (
-      Math.abs(normalizeAngle(frame.electrical_angle_deg) - normalizeAngle(angleDeg)) < 0.1
-    ));
-    if (index >= 0) setFrameIndex(index);
+    const target = normalizeAngle(angleDeg);
+    let bestIndex = 0;
+    let bestDiff = 360;
+    frames.forEach((frame, index) => {
+      const diff = Math.abs(((normalizeAngle(frame.electrical_angle_deg) - target + 180) % 360) - 180);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIndex = index;
+      }
+    });
+    setFrameIndex(bestIndex);
   };
 
   const playCycle = () => {
-    if (!frames.length || !rotorMotionAllowed) return;
+    if (!frames.length) return;
     setFrameIndex(0);
     setPlaySteps(0);
     setPlaying(true);
   };
 
-  // Trading B and C changes their currents, so the reversed cycle is solved
-  // (once) with the rotor trailing the field on the other side.
   const swapTwoPhases = async () => {
-    // The open-phase view has no sequence to reverse: go back to the balanced drive.
     const swapped = await loadSweep(phaseCOpen ? 'combined' : fieldMode, { direction: direction === 1 ? -1 : 1 });
     if (swapped) setReversedSequence(true);
   };
 
-  // The primary button walks the three drive checks in order.
+  const updatePeakCurrent = (nextValue: number) => {
+    const clamped = Math.max(MIN_PEAK_CURRENT_A, Math.min(MAX_PEAK_CURRENT_A, Math.round(nextValue)));
+    setPlaying(false);
+    setPeakCurrentA(clamped);
+  };
+
   const advanceDriveChecks = () => {
     if (!cycleComplete) {
-      if (!rotorMotionAllowed) {
-        // The cycle cannot play while the rotor is held: point at the switch
-        // that holds it instead of doing nothing.
-        rotorMotionInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        rotorMotionInputRef.current?.focus();
-        return;
-      }
       playCycle();
       return;
     }
@@ -674,128 +923,231 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
   };
 
   const driveCheckActionLabel = playing && !cycleComplete
-    ? 'Completing cycle…'
+    ? 'Playing cycle…'
     : !cycleComplete
-      ? 'Play full cycle'
+      ? 'Play balanced cycle'
       : !inspectedOpenPhase
         ? 'Open Phase C'
         : phaseCOpen
           ? 'Restore Phase C'
           : 'Swap B/C to reverse';
 
-  const intensityRange = React.useMemo(() => {
-    const values = frames
-      .flatMap((frame) => frame.element_b_mag_t ?? [])
-      .filter((value) => Number.isFinite(value) && value >= 0)
-      .sort((left, right) => left - right);
-    if (!values.length) return undefined;
-    return {
-      low: values[Math.floor(values.length * 0.03)],
-      high: values[Math.floor(values.length * 0.98)],
-    };
-  }, [frames]);
-
-  // The solver's region names, renamed to the ones the viewer has colours for.
+  // Map raw solver regions onto dual-tone M350-50A steel poles + circular back-iron
+  // and consistent Phase A (amber), B (green), C (violet) coils.
   const renderFrame = React.useMemo(() => {
     if (!displayFrame) return null;
+    const hideRotorDisk = !rotorMagnetActive || !showPmRotor;
+    const hideStatorSteel = !showStator;
     return {
       ...displayFrame,
-      regions: displayFrame.regions.map((region, triangleIndex) => {
-        if (region === 'three_phase_stator_pole') {
-          const triangle = displayFrame.triangles[triangleIndex];
-          const nodes = triangle?.map((nodeIndex) => displayFrame.nodes_mm[nodeIndex]).filter(Boolean) ?? [];
-          if (nodes.length === 3) {
-            const centerX = nodes.reduce((sum, node) => sum + node[0], 0) / nodes.length;
-            const centerY = nodes.reduce((sum, node) => sum + node[1], 0) / nodes.length;
-            const angleDeg = normalizeAngle(Math.atan2(centerY, centerX) * 180 / Math.PI);
-            const poleIndex = Math.round(angleDeg / 60) % STATOR_POLE_PHASES.length;
-            return `stator_tooth_${STATOR_POLE_PHASES[poleIndex].toLowerCase()}`;
-          }
-          return 'stator_tooth';
+      regions: displayFrame.regions.map((region) => {
+        if (hideRotorDisk && region === 'three_phase_rotor_magnet') return 'air';
+        if (region === 'three_phase_rotor_magnet') return 'rotor_core';
+        if (
+          hideStatorSteel
+          && (region === 'three_phase_stator_pole' || region === 'three_phase_stator_yoke' || region.startsWith('phase_'))
+        ) {
+          return 'air';
         }
-        if (region === 'three_phase_rotor_magnet') return 'magnet';
-        if (region.startsWith('phase_a')) return 'slot_winding_a';
-        if (region.startsWith('phase_b')) return 'slot_winding_b';
-        if (region.startsWith('phase_c')) return 'slot_winding_c';
+        if (region === 'three_phase_stator_pole') return 'motor_stator_pole';
+        if (region === 'three_phase_stator_yoke') return 'motor_stator_yoke';
+        if (region.startsWith('phase_a')) {
+          if (fieldMode === 'phase_b' || fieldMode === 'phase_c' || fieldMode === 'rotor') return 'air';
+          return 'slot_winding_a';
+        }
+        if (region.startsWith('phase_b')) {
+          if (fieldMode === 'phase_a' || fieldMode === 'phase_c' || fieldMode === 'rotor') return 'air';
+          return 'slot_winding_b';
+        }
+        if (region.startsWith('phase_c')) {
+          if (fieldMode === 'phase_a' || fieldMode === 'phase_b' || fieldMode === 'rotor') return 'air';
+          return 'slot_winding_c';
+        }
         return region;
       }),
     };
-  }, [displayFrame]);
+  }, [displayFrame, fieldMode, rotorMagnetActive, showPmRotor, showStator]);
 
-  const pointLabels: MeshViewerPointLabel[] = React.useMemo(() => {
-    if (!displayFrame) return [];
-    const currents = {
-      A: displayFrame.phase_a_current_a,
-      B: displayFrame.phase_b_current_a,
-      C: displayFrame.phase_c_current_a,
+  // Crisp world-scaled geometric ⊙ / ⊗ / ○ markers centered in all 48 copper wires
+  // hugging the 6 stator teeth (matches Lesson 6's exact visual grammar).
+  const coilMarkers: MeshViewerPointLabel[] = React.useMemo(() => {
+    if (!displayFrame || !showStator || fieldMode === 'rotor') return [];
+    const radii = displayFrame.coil_radii_mm && displayFrame.coil_radii_mm.length > 0
+      ? displayFrame.coil_radii_mm
+      : DEFAULT_COIL_RADII_MM;
+    const side = displayFrame.coil_side_mm;
+    const radius = Math.max(0.9, displayFrame.coil_radius_mm || 1.05);
+    const activePhases = {
+      A: fieldMode !== 'phase_b' && fieldMode !== 'phase_c',
+      B: fieldMode !== 'phase_a' && fieldMode !== 'phase_c',
+      C: fieldMode !== 'phase_a' && fieldMode !== 'phase_b',
     };
-    const axes: Array<{ phase: keyof typeof currents; angle: number }> = [
-      { phase: 'A', angle: 0 },
-      { phase: 'B', angle: 120 },
-      { phase: 'C', angle: 240 },
+    const currents = {
+      A: activePhases.A ? displayFrame.phase_a_current_a : 0,
+      B: activePhases.B ? displayFrame.phase_b_current_a : 0,
+      C: activePhases.C && !displayFrame.phase_c_open ? displayFrame.phase_c_current_a : 0,
+    };
+    const axes: Array<{ phase: 'A' | 'B' | 'C'; deg: number }> = [
+      { phase: 'A', deg: 0 },
+      { phase: 'B', deg: 120 },
+      { phase: 'C', deg: 240 },
     ];
-    const labels: MeshViewerPointLabel[] = [];
-    axes.forEach(({ phase, angle }) => {
-      const radians = angle * Math.PI / 180;
-      const axisX = Math.cos(radians);
-      const axisY = Math.sin(radians);
-      const normalX = -axisY;
-      const normalY = axisX;
-      [-1, 1].forEach((poleSign) => {
-        [-1, 1].forEach((sideSign) => {
-          labels.push({
-            xMm: poleSign * displayFrame.coil_center_mm * axisX + sideSign * displayFrame.coil_side_mm * normalX,
-            yMm: poleSign * displayFrame.coil_center_mm * axisY + sideSign * displayFrame.coil_side_mm * normalY,
-            label: `${phase} ${currentGlyph(sideSign * currents[phase])}`,
-            tone: 'neutral',
-            scale: 0.84,
-          });
-        });
-        labels.push({
-          xMm: poleSign * 9.2 * axisX,
-          yMm: poleSign * 9.2 * axisY,
-          label: `${phase}${poleSign > 0 ? '+' : '−'}`,
-          tone: 'neutral',
-          scale: 0.72,
-        });
-      });
+    const makeCoil = (xMm: number, yMm: number, currentA: number, phaseName: string): MeshViewerPointLabel => ({
+      xMm,
+      yMm,
+      label: `${phaseName} ${currentGlyph(currentA)}`,
+      tone: 'neutral',
+      showBadge: false,
+      symbol: currentSymbol(currentA),
+      symbolRadiusMm: radius,
     });
-    return labels;
-  }, [displayFrame]);
+    const markers: MeshViewerPointLabel[] = [];
+    for (const { phase, deg } of axes) {
+      if (!activePhases[phase]) continue;
+      const rad = deg * Math.PI / 180;
+      const ux = Math.cos(rad);
+      const uy = Math.sin(rad);
+      const nx = -uy;
+      const ny = ux;
+      const currentA = currents[phase];
+      for (const poleSign of [-1, 1]) {
+        for (const rMm of radii) {
+          markers.push(
+            makeCoil(poleSign * rMm * ux + side * nx, poleSign * rMm * uy + side * ny, currentA, `Phase ${phase}`),
+            makeCoil(poleSign * rMm * ux - side * nx, poleSign * rMm * uy - side * ny, -currentA, `Phase ${phase}`),
+          );
+        }
+      }
+    }
+    return markers;
+  }, [displayFrame, fieldMode, showStator]);
+
+  const boreSpreadPct = React.useMemo(() => {
+    if (!isStatorOnlyMode || fieldMode !== 'stator' || !frames.length) return null;
+    const values = frames
+      .map((frame) => frame.metrics?.center_b_t)
+      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+    if (values.length < 2) return null;
+    const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+    if (mean <= 1e-6) return null;
+    return ((Math.max(...values) - Math.min(...values)) / mean) * 100;
+  }, [fieldMode, frames, isStatorOnlyMode]);
+
+  const statorVector = React.useMemo(() => {
+    if (!displayFrame || fieldMode === 'rotor') return { mag: 0, angleDeg: 0 };
+    const ia = fieldMode === 'phase_b' || fieldMode === 'phase_c' ? 0 : displayFrame.phase_a_current_a;
+    const ib = fieldMode === 'phase_a' || fieldMode === 'phase_c' ? 0 : displayFrame.phase_b_current_a;
+    const ic = fieldMode === 'phase_a' || fieldMode === 'phase_b' || displayFrame.phase_c_open ? 0 : displayFrame.phase_c_current_a;
+    const vx = ia + ib * Math.cos(2 * Math.PI / 3) + ic * Math.cos(4 * Math.PI / 3);
+    const vy = ib * Math.sin(2 * Math.PI / 3) + ic * Math.sin(4 * Math.PI / 3);
+    return {
+      mag: Math.hypot(vx, vy),
+      angleDeg: (Math.atan2(vy, vx) * 180 / Math.PI + 360) % 360,
+    };
+  }, [displayFrame, fieldMode]);
 
   const directionVectors: MeshViewerDirectionVector[] = React.useMemo(() => {
-    if (!displayFrame) return [];
-    const fieldAngle = fieldMode === 'rotor'
-      ? displayFrame.rotor_angle_deg
-      : displayFrame.field_target_angle_deg;
-    const fieldRadians = fieldAngle * Math.PI / 180;
-    const vectors: MeshViewerDirectionVector[] = [{
-      x1Mm: 0,
-      y1Mm: 0,
-      x2Mm: FIELD_VECTOR_LENGTH_MM * Math.cos(fieldRadians),
-      y2Mm: FIELD_VECTOR_LENGTH_MM * Math.sin(fieldRadians),
-      label: phaseCOpen ? 'unbalanced B' : fieldMode === 'rotor' ? 'PM field' : 'B target',
-      tone: phaseCOpen ? 'amber' : 'cyan',
-    }];
-    if (fieldMode !== 'rotor') {
-      const rotorRadians = displayFrame.rotor_angle_deg * Math.PI / 180;
+    if (!solvedFrame) return [];
+    const vectors: MeshViewerDirectionVector[] = [];
+
+    if (isStatorOnlyMode) {
+      const centerB = solvedFrame.metrics?.center_b_t ?? 0;
+      const centerAngle = solvedFrame.metrics?.center_field_angle_deg ?? solvedFrame.field_target_angle_deg;
+      if (centerB >= 0.004) {
+        const rad = centerAngle * Math.PI / 180;
+        const lenMm = Math.min(13.2, (centerB / REFERENCE_STATOR_B_AT_8A_T) * REFERENCE_VECTOR_LENGTH_MM);
+        const vx = lenMm * Math.cos(rad);
+        const vy = lenMm * Math.sin(rad);
+        const nx = -Math.sin(rad);
+        const ny = Math.cos(rad);
+        const palette = fieldMode === 'phase_a'
+          ? { colorStart: PHASE_COLORS.A, colorEnd: PHASE_COLORS.A, labelColor: PHASE_COLORS.A, prefix: 'Bₐ' }
+          : fieldMode === 'phase_b'
+            ? { colorStart: PHASE_COLORS.B, colorEnd: PHASE_COLORS.B, labelColor: PHASE_COLORS.B, prefix: 'Bᵦ' }
+            : fieldMode === 'phase_c'
+              ? { colorStart: PHASE_COLORS.C, colorEnd: PHASE_COLORS.C, labelColor: PHASE_COLORS.C, prefix: 'B꜀' }
+              : { colorStart: RESULTANT_FIELD_COLOR, colorEnd: RESULTANT_FIELD_COLOR, labelColor: RESULTANT_FIELD_COLOR, prefix: 'B' };
+        vectors.push({
+          x1Mm: 0,
+          y1Mm: 0,
+          x2Mm: vx,
+          y2Mm: vy,
+          label: `${palette.prefix} ${fieldMilliTesla(centerB)}`,
+          labelXmm: vx * 0.55 + nx * 3.8,
+          labelYmm: vy * 0.55 + ny * 3.4,
+          tone: 'cyan',
+          strokeScale: 0.72,
+          colorStart: palette.colorStart,
+          colorEnd: palette.colorEnd,
+          labelColor: palette.labelColor,
+          ...(fieldMode === 'stator' ? { orbitGuideRadiusMm: lenMm } : {}),
+        });
+      }
+      return vectors;
+    }
+
+    const rotorRad = solvedFrame.rotor_angle_deg * Math.PI / 180;
+    const rotorLen = solvedFrame.rotor_radius_mm * 1.06;
+    const trailSign = direction === 1 ? -1 : 1;
+
+    if (fieldMode === 'rotor') {
       vectors.push({
         x1Mm: 0,
         y1Mm: 0,
-        x2Mm: 10 * Math.cos(rotorRadians),
-        y2Mm: 10 * Math.sin(rotorRadians),
-        label: 'PM rotor',
+        x2Mm: rotorLen * Math.cos(rotorRad),
+        y2Mm: rotorLen * Math.sin(rotorRad),
+        label: 'PM field',
         tone: 'amber',
-        strokeScale: 0.82,
+        strokeScale: 0.76,
+      });
+      return vectors;
+    }
+
+    if (statorVector.mag > 0.08) {
+      const targetRad = solvedFrame.field_target_angle_deg * Math.PI / 180;
+      const targetLen = phaseCOpen
+        ? Math.min(18.5, Math.max(4.5, (statorVector.mag / 12) * 16.5))
+        : 16.8;
+      const tx = targetLen * Math.cos(targetRad);
+      const ty = targetLen * Math.sin(targetRad);
+      vectors.push({
+        x1Mm: 0,
+        y1Mm: 0,
+        x2Mm: tx,
+        y2Mm: ty,
+        label: phaseCOpen ? 'pulsing B' : 'B target',
+        labelXmm: tx * 0.72 + trailSign * Math.sin(targetRad) * 4.0,
+        labelYmm: ty * 0.72 - trailSign * Math.cos(targetRad) * 4.0,
+        tone: phaseCOpen ? 'amber' : 'cyan',
+        colorStart: phaseCOpen ? FAULT_FIELD_COLOR : RESULTANT_FIELD_COLOR,
+        colorEnd: phaseCOpen ? FAULT_FIELD_COLOR : RESULTANT_FIELD_COLOR,
+        labelColor: phaseCOpen ? FAULT_FIELD_COLOR : RESULTANT_FIELD_COLOR,
+        strokeScale: 0.74,
+      });
+    }
+
+    if (showPmRotor) {
+      const rx = rotorLen * Math.cos(rotorRad);
+      const ry = rotorLen * Math.sin(rotorRad);
+      vectors.push({
+        x1Mm: 0,
+        y1Mm: 0,
+        x2Mm: rx,
+        y2Mm: ry,
+        label: 'PM rotor',
+        labelXmm: rx * 0.54 - trailSign * Math.sin(rotorRad) * 3.6,
+        labelYmm: ry * 0.54 + trailSign * Math.cos(rotorRad) * 3.6,
+        tone: 'amber',
+        strokeScale: 0.68,
       });
     }
     return vectors;
-  }, [displayFrame, fieldMode, phaseCOpen]);
+  }, [direction, fieldMode, isStatorOnlyMode, phaseCOpen, showPmRotor, solvedFrame, statorVector.mag]);
 
   const progressSteps = React.useMemo<LearningLessonProgressStep[]>(() => [
     {
       id: 'connect',
-      label: 'Connect Wye',
+      label: 'Connect wye',
       complete: lessonStage !== 'design',
       available: true,
     },
@@ -818,13 +1170,13 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
       available: labComplete,
     },
   ], [cycleComplete, labComplete, lessonStage, quizPassed]);
+
   const currentStepId: ThreePhaseStepId = quizOpen
     ? 'check'
     : lessonStage === 'design'
       ? 'connect'
-      : cycleComplete
-        ? 'stress'
-        : 'spin';
+      : solvePart;
+
   const handleHeaderStepSelect = React.useCallback((stepId: string) => {
     setPlaying(false);
     if (stepId === 'connect') {
@@ -834,20 +1186,23 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
     }
     if (stepId === 'spin') {
       setQuizOpen(false);
+      setSolvePart('spin');
       if (labReady) onStageChange?.('solve');
       else enterLab();
       return;
     }
     if (stepId === 'stress' && cycleComplete) {
       setQuizOpen(false);
+      setSolvePart('stress');
       onStageChange?.('solve');
       return;
     }
     if (stepId === 'check' && labComplete) setQuizOpen(true);
-  }, [cycleComplete, enterLab, labComplete, onStageChange, labReady]);
+  }, [cycleComplete, enterLab, labComplete, labReady, onStageChange]);
+
   const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
-    lessonNumber: 8,
-    lessonCount: 10,
+    lessonNumber: 7,
+    lessonCount: 22,
     title: 'Three Wires, One Rotating Field',
     currentStepId,
     steps: progressSteps,
@@ -868,11 +1223,6 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
     />
   );
 
-  // The canvas controls, in the same dock as the motor workspace. Until the
-  // field is solved (and on the Connect step, which shows the bare geometry)
-  // the dock is greyed out, so the canvas keeps its size. Field lines and the
-  // mesh belong to the 2D solve, so they are greyed out in the 3D view; the 3D
-  // model can still be coloured by flux density.
   const renderViewDock = (unsolved: boolean) => {
     const threeD = !unsolved && canvasView === '3d';
     const twoDOnlyTitle = (title: string) => (threeD ? 'Switch to the 2D view to change this' : title);
@@ -880,18 +1230,19 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
       <LessonDock
         tabs={[
           { id: '2d', label: '2D' },
-          { id: '3d', label: '3D', disabled: unsolved, title: unsolved ? 'Solve the field first' : 'The same motor and currents drawn in 3D' },
+          { id: '3d', label: '3D', disabled: unsolved, title: unsolved ? 'Solve the field first' : '3D view of the six-tooth circular-back-iron motor' },
         ]}
         tab={threeD ? '3d' : '2d'}
         onTab={setCanvasView}
-        end={<>{unsolved ? 'Solve to see the field' : null}<span ref={setZoomSlot} /></>}
+        feaOnly={{ on: feaOnly, onChange: setFeaOnly, twoDId: '2d', disabled: unsolved }}
+        end={threeD ? null : <span ref={setZoomSlot} />}
       >
         <LessonDockGroup label="Show">
           <LessonDockToggle
             pressed={showFieldLines}
             onChange={setShowFieldLines}
             disabled={unsolved || threeD}
-            title={twoDOnlyTitle('Lines that follow the direction of the field')}
+            title={twoDOnlyTitle('Magnetic flux lines')}
           >
             Field lines
           </LessonDockToggle>
@@ -899,15 +1250,31 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
             pressed={showFluxDensity}
             onChange={setShowFluxDensity}
             disabled={unsolved}
-            title="Colour by field strength, |B|"
+            title="Color by magnetic flux density |B| (0–2.0 T)"
           >
-            Flux density
+            Flux |B|
+          </LessonDockToggle>
+          <LessonDockToggle
+            pressed={showStator}
+            onChange={setShowStator}
+            disabled={unsolved}
+            title="Show or hide the M350-50A stator teeth, back-iron ring, and coils"
+          >
+            Stator
+          </LessonDockToggle>
+          <LessonDockToggle
+            pressed={showPmRotor}
+            onChange={setShowPmRotor}
+            disabled={unsolved}
+            title="Show or hide the circular N42 PM rotor"
+          >
+            PM rotor
           </LessonDockToggle>
           <LessonDockToggle
             pressed={showMesh}
             onChange={setShowMesh}
             disabled={unsolved || threeD}
-            title={twoDOnlyTitle('The triangles the solver divides the space into')}
+            title={twoDOnlyTitle('Show the finite-element triangle mesh')}
           >
             Mesh
           </LessonDockToggle>
@@ -916,28 +1283,26 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
     );
   };
 
-  // `fieldShown` is false on the Connect step, which shows only the meshed
-  // geometry and its winding labels.
-  const renderCanvas = (fieldShown: boolean) => {
-    const solved = fieldShown && Boolean(solvedFrame);
+  const renderSolveCanvas = () => {
+    const solved = Boolean(solvedFrame);
     if (!renderFrame || !displayFrame) {
       return (
         <LessonLabCanvas className="three-phase-viewer">
-          <LessonLabViewport label="Six wound teeth · PM rotor" hint="Loading" className="is-centered">
-            <div className="rotating-field-solving-indicator"><i /> Loading the exact six-tooth geometry…</div>
+          <LessonLabViewport label="Six-tooth three-phase PM motor" hint="Solving" className="is-centered">
+            <div className="rotating-field-solving-indicator"><i /> Solving the six-tooth back-iron motor…</div>
           </LessonLabViewport>
           {renderViewDock(true)}
         </LessonLabCanvas>
       );
     }
     const sourceLabel = phaseCOpen
-      ? 'Open Phase C · unbalanced field'
+      ? 'Open Phase C · single-phase fault'
       : FIELD_MODES.find((item) => item.mode === fieldMode)?.label ?? 'Combined';
     return (
       <LessonLabCanvas className="three-phase-viewer">
         <LessonLabViewport
-          label={solved ? `${sourceLabel} · θe ${displayCycleAngle(electricalAngle)}°` : 'Six wound teeth · PM rotor'}
-          hint={solved ? `${sequenceLabel} sequence` : 'Not solved yet'}
+          label={`Six-tooth PM motor · ${sourceLabel.toLowerCase()}`}
+          hint={solved ? `θe = ${displayCycleAngle(electricalAngle)}° · ${phaseCOpen ? 'single-phasing' : sequenceLabel}` : 'Solving…'}
         >
           {solved && canvasView === '3d' ? (
             <div className="three-phase-three-viewport">
@@ -945,41 +1310,43 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
                 frameData={displayFrame}
                 fieldMode={fieldMode}
                 showFieldIntensity={showFluxDensity}
-                fieldIntensityRange={intensityRange}
+                fieldIntensityRange={MOTOR_FLUX_DENSITY_RANGE}
+                showStator={showStator}
+                showRotor={showPmRotor}
                 playing={playing}
               />
             </div>
           ) : (
             <MeshViewer
+              overlaysHidden={feaOnly}
               meshData={renderFrame}
               embedded
               compactEmbedded
               toolbarMode="zoom-only"
               zoomControlsSlot={zoomSlot}
-              // Before the solve there is no field to draw, so the mesh is
-              // what shows the geometry.
               showMeshEdges={showMesh || !solved}
               showFieldIntensity={solved && showFluxDensity}
-              fieldIntensityRange={intensityRange}
+              fieldIntensityRange={MOTOR_FLUX_DENSITY_RANGE}
               smoothFieldIntensity
               fieldLinesVisible={solved && showFieldLines}
               animateFieldArrows={solved && playing && showFieldLines}
               viewportPanEnabled={false}
-              pointLabels={pointLabels}
+              // Playing swaps the solved frame many times a second: the zoom the reader chose stays.
+              preserveViewportOnMeshChange
+              pointLabels={coilMarkers}
               directionVectors={solved ? directionVectors : []}
-              dipoleMarkers={[{
+              dipoleMarkers={showPmRotor ? [{
                 xMm: 0,
                 yMm: 0,
                 angleDeg: displayFrame.rotor_angle_deg,
-                lengthMm: displayFrame.rotor_radius_mm * 1.7,
-                thicknessMm: displayFrame.rotor_radius_mm * 0.72,
-                shape: 'surface-arcs',
+                lengthMm: displayFrame.rotor_radius_mm * 2,
+                thicknessMm: displayFrame.rotor_radius_mm * 2,
+                shape: 'disc',
                 rotorRadiusMm: displayFrame.rotor_radius_mm,
-                poleArcDeg: 132,
-                poleThicknessMm: displayFrame.rotor_radius_mm * 0.19,
-                animateTorque: solved && playing,
+                outlineOnly: isStatorOnlyMode,
+                animateTorque: solved && !isStatorOnlyMode && !phaseCOpen && fieldMode !== 'rotor',
                 torqueDirection: direction === 1 ? 'ccw' : 'cw',
-              }]}
+              }] : []}
             />
           )}
         </LessonLabViewport>
@@ -988,66 +1355,128 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
     );
   };
 
-  const termsBox = <LessonTerms terms={LESSON_TERMS} />;
+  const termsBox = (
+    <details className="lesson-lab-details">
+      <summary>Reference · Terms ({LESSON_TERMS.length})</summary>
+      <div className="lesson-lab-details-body">
+        <LessonTerms terms={LESSON_TERMS} />
+      </div>
+    </details>
+  );
+  const selectedPrediction = CONNECT_PREDICTIONS.find((item) => item.id === predictionId) ?? null;
 
   const inspectPanel = lessonStage === 'design' && !quizOpen ? (
     <LessonLabPanel
       side="inspect"
       kicker="Inspect"
-      title="Nothing solved yet"
-      summary="Trace the three supply lines on the diagram first. The solved field and its measurements appear here in the next step."
+      title="Internal Wye star point"
+      summary="Compare Lesson 6's four-wire two-phase drive with three-phase Wye before energizing the six-tooth FEA motor."
       label="Wye connection and lesson steps"
     >
       <WyeConnectionCard />
-      <section className="lesson-lab-card three-phase-pole-order-card" aria-label="Tooth order">
-        <h3>Six wound teeth · three phase pairs</h3>
+      <section className="lesson-lab-card three-phase-pole-order-card" aria-label="Stator layout">
+        <h3>Six wound teeth · circular back-iron</h3>
         <strong>A+ · C− · B+ · A− · C+ · B−</strong>
-        <p>Each phase owns two opposing teeth. The “six” counts electromagnets, not magnetic poles.</p>
+        <p>Three opposing tooth pairs fused into one circular M350-50A back-iron ring create a clean two-pole rotating field.</p>
       </section>
-      <LessonOutline
-        steps={progressSteps.map((item) => ({
-          id: item.id,
-          label: item.label,
-          detail: STEP_GOALS[item.id as ThreePhaseStepId].detail,
-        }))}
-        currentId={currentStepId}
-      />
       {termsBox}
     </LessonLabPanel>
   ) : (
     <LessonLabPanel
       side="inspect"
-      kicker="Inspect · Three-phase drive"
+      kicker="Inspect"
       title={!solvedFrame
-        ? 'Nothing solved yet'
+        ? 'Solving three-phase FEA…'
         : phaseCOpen
-          ? 'Opening Phase C breaks the smooth rotating field.'
-          : 'Balanced currents stay 120° apart.'}
-      label="Lesson evidence and solved results"
-      // A new set of frames, or a different field source, is new evidence.
-      scrollTopKey={`${fieldMode}:${Object.keys(sweeps).length}`}
+          ? 'Open Phase C fault'
+          : isStatorOnlyMode
+            ? 'Three-phase stator field'
+            : 'Three-phase PM chase'}
+      summary={!solvedFrame
+        ? `Solving ${FRAME_COUNT} electrical angles on the six-tooth circular-back-iron mesh.`
+        : phaseCOpen
+          ? 'I꜀ = 0 forces Iᵦ = −Iₐ, collapsing the smooth circle into a single-axis pulse.'
+          : 'Three 120°-shifted currents keep the field smooth while summing to 0 A.'}
+      label="Solved three-phase measurements"
+      scrollTopKey={`${fieldMode}:${direction}`}
     >
       {busyMode ? (
         <section className="lesson-lab-card three-phase-solve-status" aria-live="polite">
-          <h3>32 angle-dependent FEM checkpoints</h3>
-          <p>The exact Gmsh geometry stays visible while Magneto2D solves one full three-phase cycle.</p>
           <div className="rotating-field-solving-indicator">
-            <i /> {busyMode === 'combined' ? 'Solving balanced A + B + C frames…' : 'Solving…'}
+            <i /> {busyMode === 'open_c' ? 'Solving Open Phase C fault…' : `Solving ${FRAME_COUNT} FEA frames…`}
           </div>
         </section>
       ) : null}
+
       {solvedFrame ? (
         <section className="three-phase-results">
-          {!phaseCOpen ? (
-            <DriveComparison
-              angleDeg={electricalAngle}
-              phaseACurrentA={solvedFrame.phase_a_current_a}
-              phaseBCurrentA={solvedFrame.phase_b_current_a}
-              phaseCCurrentA={solvedFrame.phase_c_current_a}
-            />
-          ) : null}
+          <div className="learning-metric-list">
+            <div className="learning-metric-row">
+              <span>Electrical angle θ<sub>e</sub></span>
+              <strong>{displayCycleAngle(electricalAngle)}°</strong>
+            </div>
+            <div className="learning-metric-row">
+              <span>{phaseCOpen ? 'Pulsating axis' : 'Field target direction'}</span>
+              <strong>
+                {phaseCOpen && statorVector.mag <= 0.08
+                  ? '0 mT (collapses)'
+                  : `${displayAngle(solvedFrame.field_target_angle_deg)}°`}
+              </strong>
+            </div>
+            {!isStatorOnlyMode ? (
+              <>
+                <div className="learning-metric-row">
+                  <span>PM rotor direction</span>
+                  <strong>{displayAngle(solvedFrame.rotor_angle_deg)}°</strong>
+                </div>
+                <div className="learning-metric-row">
+                  <span>Torque angle δ</span>
+                  <strong>
+                    {phaseCOpen
+                      ? 'stalled (pulsing)'
+                      : fieldMode === 'rotor'
+                        ? '0.0°'
+                        : `${Math.abs(solvedFrame.torque_angle_deg).toFixed(1)}°`}
+                  </strong>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="learning-metric-row">
+                  <span>|B| at bore center</span>
+                  <strong>{fieldMilliTesla(solvedFrame.metrics?.center_b_t ?? 0)}</strong>
+                </div>
+                {boreSpreadPct !== null ? (
+                  <div className="learning-metric-row">
+                    <span>|B| spread over 360°</span>
+                    <strong>{boreSpreadPct.toFixed(2)}%</strong>
+                  </div>
+                ) : null}
+              </>
+            )}
+            <div className="learning-metric-row">
+              <span style={{ color: PHASE_COLORS.A }}>Phase A ({peakCurrentA} A pk)</span>
+              <strong style={{ color: PHASE_COLORS.A }}>{signedCurrent(solvedFrame.phase_a_current_a)}</strong>
+            </div>
+            <div className="learning-metric-row">
+              <span style={{ color: PHASE_COLORS.B }}>Phase B ({peakCurrentA} A pk)</span>
+              <strong style={{ color: PHASE_COLORS.B }}>{signedCurrent(solvedFrame.phase_b_current_a)}</strong>
+            </div>
+            <div className="learning-metric-row">
+              <span style={{ color: PHASE_COLORS.C }}>Phase C {phaseCOpen ? '(OPEN)' : `(${peakCurrentA} A pk)`}</span>
+              <strong style={{ color: phaseCOpen ? '#f87171' : PHASE_COLORS.C }}>
+                {phaseCOpen ? 'OPEN' : signedCurrent(solvedFrame.phase_c_current_a)}
+              </strong>
+            </div>
+            <div className="learning-metric-row is-balance">
+              <span>Sum I<sub>A</sub> + I<sub>B</sub> + I<sub>C</sub></span>
+              <strong>{signedCurrent(solvedFrame.phase_current_sum_a)}</strong>
+            </div>
+          </div>
+
           <ThreePhaseWaveform
             angleDeg={electricalAngle}
+            peakCurrentA={peakCurrentA}
             phaseACurrentA={solvedFrame.phase_a_current_a}
             phaseBCurrentA={solvedFrame.phase_b_current_a}
             phaseCCurrentA={solvedFrame.phase_c_current_a}
@@ -1055,36 +1484,47 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
             direction={direction}
             onSelectAngle={selectAngle}
           />
-          <section className="three-phase-current-card">
-            <header><span>{phaseCOpen ? 'OPEN-PHASE CURRENTS' : 'BALANCED CURRENTS'}</span><strong>{phaseCOpen ? 'fault' : '120° apart'}</strong></header>
-            <div className="is-a"><span>I<sub>A</sub></span><b>{signedCurrent(solvedFrame.phase_a_current_a)}</b></div>
-            <div className="is-b"><span>I<sub>B</sub></span><b>{signedCurrent(solvedFrame.phase_b_current_a)}</b></div>
-            <div className="is-c"><span>I<sub>C</sub></span><b>{phaseCOpen ? 'OPEN' : signedCurrent(solvedFrame.phase_c_current_a)}</b></div>
-            <footer><span>I<sub>A</sub> + I<sub>B</sub> + I<sub>C</sub></span><strong>{signedCurrent(solvedFrame.phase_current_sum_a)}</strong></footer>
-          </section>
-        </section>
-      ) : !busyMode ? (
-        <section className="lesson-lab-card">
-          <h3>Waiting for solve</h3>
-          <p className="lesson-lab-note">The phase waveform, current balance, and fault comparison will appear here.</p>
+
+          {!phaseCOpen ? (
+            <details className="lesson-lab-details">
+              <summary>Why add Phase C? · 2-phase vs. 3-phase</summary>
+              <div className="lesson-lab-details-body">
+                <DriveComparison
+                  angleDeg={electricalAngle}
+                  peakCurrentA={peakCurrentA}
+                  phaseACurrentA={solvedFrame.phase_a_current_a}
+                  phaseBCurrentA={solvedFrame.phase_b_current_a}
+                  phaseCCurrentA={solvedFrame.phase_c_current_a}
+                />
+              </div>
+            </details>
+          ) : (
+            <section className="lesson-lab-card three-phase-fault-explain">
+              <h3>Single-phasing fault (Open C)</h3>
+              <p className="lesson-lab-note">
+                With wire W disconnected, current entering U must leave directly through V (I<sub>B</sub> = −I<sub>A</sub>).
+                At θ<sub>e</sub> = 90° and 270°, both currents hit zero and the stator field vanishes instead of rotating smoothly.
+              </p>
+            </section>
+          )}
         </section>
       ) : null}
+
       {labReady ? (
         <section className="lesson-lab-card three-phase-drive-checks" aria-label="Practical drive checks">
-          <h3>Practical drive checks</h3>
-          <p className="lesson-lab-note">{phaseCOpen
-            ? 'C carries no current. A and B become equal and opposite, so the smooth rotating field is gone.'
-            : 'Open one motor lead to compare the healthy rotating field with a single-phasing fault.'}</p>
+          <h3>Drive checks</h3>
           <div className="rotating-field-checklist">
-            <span className={cycleComplete ? 'is-done' : ''}>{cycleComplete ? '✓' : '1'} Spin through 0° → 360°</span>
-            <span className={inspectedOpenPhase ? 'is-done' : ''}>{inspectedOpenPhase ? '✓' : '2'} Inspect open Phase C</span>
-            <span className={reversedSequence ? 'is-done' : ''}>{reversedSequence ? '✓' : '3'} Swap B/C to reverse</span>
+            <span className={cycleComplete ? 'is-done' : ''}>{cycleComplete ? '✓' : '1'} Play balanced 0° → 360° cycle</span>
+            <span className={inspectedOpenPhase ? 'is-done' : ''}>{inspectedOpenPhase ? '✓' : '2'} Open Phase C to see single-phasing</span>
+            <span className={reversedSequence ? 'is-done' : ''}>{reversedSequence ? '✓' : '3'} Swap B/C (A–C–B) to reverse</span>
           </div>
         </section>
       ) : null}
       {termsBox}
     </LessonLabPanel>
   );
+
+  const onRestart = React.useContext(LessonRestartContext);
 
   if (quizOpen) {
     return (
@@ -1096,82 +1536,213 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
           </LessonLabViewport>
         </LessonLabStage>
         <LessonLabPanel
+          goal={goalCard}
           side="do"
           kicker="Experiment · Check"
-          title="Can you connect the supply, rotating field, and PM rotor?"
+          title="Knowledge check"
           label="Knowledge check"
           footer={(
-            <LessonNextStep hint={quizPassed ? 'Lesson complete. Continue when you are ready.' : 'Answer all four questions to complete Lesson 8.'}>
+            <LessonNextStep restart={false}>
               {quizPassed || lessonComplete ? (
-                <a className="learning-primary-button" href="/tutorials/lesson-9">Next lesson: Build the 2p/6s Motor</a>
-              ) : null}
+                <a className="learning-primary-button" href="/tutorials/magnetic-circuit">Next: Build the 2p/6s Three-Phase Motor →</a>
+              ) : (
+                <button type="button" className="learning-primary-button" disabled>Complete check →</button>
+              )}
               <div className="lesson-lab-next-row">
-                <LessonLink onClick={() => setQuizOpen(false)}>← Review experiment</LessonLink>
+                <LessonLink variant="back" onClick={() => { setQuizOpen(false); setSolvePart('stress'); }}>← Stress drive</LessonLink>
                 <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+                {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
               </div>
             </LessonNextStep>
           )}
         >
-          {goalCard}
-          <p className="lesson-lab-note">Use the balanced currents, phase sequence, and open-phase experiment.</p>
+          <LessonAccordion
+            resetKey="check"
+            recommendedId="check"
+            items={[
+              {
+                id: 'check',
+                label: 'Explain the three-phase Wye motor',
+                status: quizPassed || lessonComplete ? 'done' : 'active',
+                summary: quizPassed || lessonComplete ? 'Passed ✓' : `${QUIZ.length} questions`,
+                content: (
+                  <p className="lesson-lab-note">Use what you observed from the balanced Wye sum, Open Phase C fault, and A–C–B swap.</p>
+                ),
+              },
+            ]}
+          />
         </LessonLabPanel>
       </LessonLab>
     );
   }
 
   if (lessonStage === 'design') {
+    const previewFrame: ThreePhaseMotorFrameData | null = geometry
+      ? {
+        ...geometry,
+        electrical_angle_deg: 30,
+        field_target_angle_deg: 30,
+        rotor_angle_deg: 15,
+        phase_a_current_a: PEAK_CURRENT_A * Math.cos(Math.PI / 6),
+        phase_b_current_a: PEAK_CURRENT_A * Math.cos(Math.PI / 6 - 2 * Math.PI / 3),
+        phase_c_current_a: PEAK_CURRENT_A * Math.cos(Math.PI / 6 + 2 * Math.PI / 3),
+      }
+      : null;
+
     return (
       <LessonLab className="three-phase-motor-lab">
         {inspectPanel}
-        <LessonLabStage>{renderCanvas(false)}</LessonLabStage>
+        <LessonLabStage>
+          <LessonLabCanvas className="three-phase-viewer">
+            <LessonLabViewport
+              label={designCanvasView === '3d'
+                ? 'Six-tooth circular-back-iron stator · 3D preview'
+                : designPreviewMode === 'three-phase'
+                  ? 'Six wound teeth · 3-phase Wye (3 wires)'
+                  : 'Lesson 6 recap · 2-phase (4 wires)'}
+              hint={designCanvasView === '3d' ? 'Drag to orbit' : 'Step 1 · Wiring'}
+            >
+              {designCanvasView === '3d' && previewFrame ? (
+                <div className="three-phase-three-viewport">
+                  <ThreePhaseMotor3D
+                    frameData={previewFrame}
+                    fieldMode="combined"
+                    showStator
+                    showRotor
+                  />
+                </div>
+              ) : (
+                <div className="rotating-field-recap-stage">
+                  <ThreePhaseSetupDiagram mode={designPreviewMode} />
+                </div>
+              )}
+            </LessonLabViewport>
+            <LessonDock
+              tabs={[
+                { id: '2d', label: '2D' },
+                { id: '3d', label: '3D', disabled: !previewFrame, title: 'Inspect the six-tooth back-iron stator in 3D' },
+              ]}
+              tab={designCanvasView}
+              onTab={setDesignCanvasView}
+            />
+          </LessonLabCanvas>
+        </LessonLabStage>
         <LessonLabPanel
+          goal={goalCard}
           side="do"
-          kicker="Experiment · Connect Wye"
-          title="How do three wires create one rotating field?"
-          summary="Trace each supply line to its winding, then find the connection they share inside the motor."
+          kicker="Experiment · Connect wye"
+          title="Three wires, one rotating field"
           label="Wye connection"
           footer={(
-            <LessonNextStep hint="The shared star point stays inside the motor. Only L1, L2, and L3 leave the enclosure.">
+            <LessonNextStep restart={false}>
               <button type="button" className="learning-primary-button" disabled={Boolean(busyMode)} onClick={enterLab}>
-                {busyMode ? 'Solving…' : 'Energize motor'}
+                {busyMode ? 'Solving…' : 'Energize motor →'}
               </button>
               <div className="lesson-lab-next-row">
                 <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
-                <LessonLink onClick={onBackHome}>Design start</LessonLink>
+                {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
               </div>
             </LessonNextStep>
           )}
         >
-          {goalCard}
+          <LessonAccordion
+            resetKey="design"
+            recommendedId={selectedPrediction?.correct ? 'compare' : 'predict'}
+            items={[
+              {
+                id: 'predict',
+                label: 'Quick check: external Wye wires',
+                status: selectedPrediction?.correct ? 'done' : 'active',
+                summary: selectedPrediction?.correct ? '3 external wires (U, V, W) ✓' : undefined,
+                content: (
+                  <>
+                    <LessonQuestion kicker="Quick check">How many external wires leave a balanced Wye motor?</LessonQuestion>
+                    <LessonChoices
+                      label="External Wye wire count"
+                      value={predictionId}
+                      onChange={setPredictionId}
+                      correctId={predictionId !== null ? 'three-wires' : undefined}
+                      options={[
+                        { id: 'three-wires', label: '3 wires (U, V, W)', detail: 'Balanced currents return through the other two phases.' },
+                        { id: 'four-wires', label: '4 wires (+ neutral)', detail: 'One neutral lead carries return current back.' },
+                        { id: 'six-wires', label: '6 wires (isolated)', detail: 'Every phase needs its own return lead.' },
+                      ]}
+                    />
+                    {selectedPrediction && !selectedPrediction.correct ? (
+                      <div className="mx-verdict is-warn" role="status">
+                        <strong>Check Iₐ + Iᵦ + I꜀ = 0</strong>
+                        <span>{selectedPrediction.feedback}</span>
+                      </div>
+                    ) : null}
+                  </>
+                ),
+              },
+              {
+                id: 'compare',
+                label: 'Compare 2-phase vs. 3-phase wiring',
+                status: 'active',
+                summary: designPreviewMode === 'three-phase' ? '3 leads · 6 switches' : '4 leads · 8 switches',
+                content: (
+                  <>
+                    {selectedPrediction?.correct ? (
+                      <div className="mx-verdict is-good" role="status">
+                        <strong>Exact ✓: 3 external wires (U, V, W)</strong>
+                        <span>Internal star point N* needs no fourth wire because Iₐ + Iᵦ + I꜀ = 0.</span>
+                      </div>
+                    ) : null}
+                    <section className="three-phase-control-card">
+                      <div className="three-phase-control-head">
+                        <span className="three-phase-control-label">Compare stator</span>
+                        <strong>{designPreviewMode === 'three-phase' ? '3 leads · 6 switches' : '4 leads · 8 switches'}</strong>
+                      </div>
+                      <LessonSegmented
+                        stretch
+                        label="Compare two-phase and three-phase wiring"
+                        value={designPreviewMode}
+                        onChange={(next) => {
+                          setDesignPreviewMode(next);
+                          setDesignCanvasView('2d');
+                        }}
+                        options={[
+                          { id: 'two-phase', label: '2-phase (4 wires)' },
+                          { id: 'three-phase', label: '3-phase (3 wires)' },
+                        ]}
+                      />
+                    </section>
+                  </>
+                ),
+              },
+            ]}
+          />
           {error ? <p className="lesson-lab-error">{error}</p> : null}
         </LessonLabPanel>
       </LessonLab>
     );
   }
 
-  const solveHint = !labReady
-    ? 'Solve one electrical cycle and release the PM rotor by default.'
-    : !cycleComplete && !rotorMotionAllowed
-      ? 'Turn on “Allow rotor motion” to play the full cycle.'
-      : labComplete
-        ? 'You spun, faulted, and reversed the practical drive.'
-        : 'Run one balanced cycle, open a phase, then reverse the sequence.';
-
   return (
     <LessonLab className="three-phase-motor-lab">
       {inspectPanel}
-      <LessonLabStage>{renderCanvas(true)}</LessonLabStage>
+      <LessonLabStage>{renderSolveCanvas()}</LessonLabStage>
       <LessonLabPanel
+        goal={goalCard}
         side="do"
         kicker={`Experiment · ${currentStepLabel}`}
-        title="Three-phase PM motor lab"
-        summary="Six wound teeth + freely moving PM rotor"
+        title="Three-phase PM motor"
         label="Three-phase motor experiment"
         footer={(
-          <LessonNextStep hint={solveHint}>
+          <LessonNextStep restart={false}>
             {!labReady ? (
               <button type="button" className="learning-primary-button" disabled={Boolean(busyMode)} onClick={() => void loadSweep('combined', { autoPlay: true })}>
-                {busyMode ? 'Solving…' : 'Solve + spin rotor'}
+                {busyMode ? 'Solving…' : 'Solve + spin rotor →'}
+              </button>
+            ) : solvePart === 'spin' && cycleComplete ? (
+              <button
+                type="button"
+                className="learning-primary-button"
+                onClick={() => setSolvePart('stress')}
+              >
+                Next: Stress drive →
               </button>
             ) : labComplete ? (
               <button
@@ -1182,7 +1753,7 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
                   setQuizOpen(true);
                 }}
               >
-                Continue to check
+                Next: Check →
               </button>
             ) : (
               <button
@@ -1194,83 +1765,184 @@ export const LearningLessonEightThreePhaseMotor: React.FC<LearningLessonEightThr
                 {busyMode ? 'Solving…' : driveCheckActionLabel}
               </button>
             )}
+            <div className="lesson-lab-next-row">
+              <LessonLink
+                variant="back"
+                onClick={() => handleHeaderStepSelect(solvePart === 'stress' ? 'spin' : 'connect')}
+              >
+                ← {solvePart === 'stress' ? 'Spin field' : 'Connect wye'}
+              </LessonLink>
+              <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+              {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+            </div>
           </LessonNextStep>
         )}
       >
-        {goalCard}
         {labReady ? (
-          <>
-            <section className="three-phase-control-card">
-              <label htmlFor="three-phase-angle-slider"><span>Electrical angle</span><strong>{displayCycleAngle(electricalAngle)}°</strong></label>
-              <input
-                id="three-phase-angle-slider"
-                type="range"
-                min="0"
-                max={frames.length}
-                step="1"
-                value={frameIndex}
-                onChange={(event) => selectFrame(Number(event.currentTarget.value))}
-                aria-label="Solved three-phase electrical angle frame"
-              />
-              <button
-                type="button"
-                className="three-phase-control-button"
-                disabled={!rotorMotionAllowed || phaseCOpen}
-                aria-pressed={playing}
-                onClick={() => (playing ? setPlaying(false) : playCycle())}
-              >
-                {playing ? 'Pause cycle' : 'Play cycle'}
-              </button>
-              <label className="three-phase-control-check">
-                <input
-                  ref={rotorMotionInputRef}
-                  type="checkbox"
-                  checked={rotorMotionAllowed}
-                  onChange={(event) => {
-                    const allowed = event.currentTarget.checked;
-                    setRotorMotionAllowed(allowed);
-                    if (!allowed) setPlaying(false);
-                  }}
-                />
-                Allow rotor motion
-              </label>
-            </section>
-            <p className="lesson-lab-note">{rotorMotionAllowed
-              ? phaseCOpen ? 'On, but the open-phase FEM frames hold the rotor so you can inspect the failed rotating field.' : 'On · the PM rotor follows the rotating two-pole target.'
-              : 'Off · the solved rotor checkpoint is held for inspection.'}</p>
-            <section className="three-phase-control-card">
-              <span className="three-phase-control-label">Phase sequence</span>
-              <LessonSegmented
-                stretch
-                label="Phase sequence"
-                value={direction === 1 ? 'abc' : 'acb'}
-                // Either button swaps two phases; pressing the current one does nothing.
-                onChange={(id) => { if ((id === 'abc') !== (direction === 1)) void swapTwoPhases(); }}
-                options={[
-                  { id: 'abc', label: 'A–B–C · CCW', disabled: Boolean(busyMode) },
-                  { id: 'acb', label: 'A–C–B · CW', disabled: Boolean(busyMode) },
-                ]}
-              />
-              <span className="three-phase-control-label">Field source</span>
-              <LessonSegmented
-                stretch
-                label="Motor field source"
-                value={FIELD_SOURCES.find((item) => item.id === fieldMode)?.id ?? null}
-                onChange={(id) => void loadSweep(id)}
-                options={FIELD_SOURCES.map((item) => ({ ...item, disabled: Boolean(busyMode) }))}
-              />
-              <button
-                type="button"
-                className="three-phase-control-button"
-                disabled={Boolean(busyMode)}
-                aria-pressed={phaseCOpen}
-                onClick={() => void loadSweep(phaseCOpen ? 'combined' : 'open_c')}
-              >
-                {phaseCOpen ? 'Restore Phase C' : 'Open Phase C'}
-              </button>
-            </section>
-          </>
-        ) : null}
+          <LessonAccordion
+            resetKey={solvePart}
+            recommendedId={solvePart === 'stress' ? 'fault' : 'cycle'}
+            items={[
+              {
+                id: 'cycle',
+                label: 'Electrical angle & playback',
+                status: cycleComplete ? 'done' : 'active',
+                summary: `${displayCycleAngle(electricalAngle)}° · ${playing ? 'Playing' : 'Paused'}`,
+                content: (
+                  <section className="three-phase-control-card" aria-label="Angle playback controls">
+                    <label htmlFor="three-phase-angle-slider">
+                      <span>Electrical angle</span>
+                      <strong>{displayCycleAngle(electricalAngle)}°</strong>
+                    </label>
+                    <input
+                      id="three-phase-angle-slider"
+                      type="range"
+                      min="0"
+                      max={frames.length}
+                      step="1"
+                      value={frameIndex}
+                      onChange={(event) => selectFrame(Number(event.currentTarget.value))}
+                      aria-label="Solved three-phase electrical angle frame"
+                    />
+                    <div className="three-phase-angle-presets" role="group" aria-label="Electrical angle presets">
+                      {ANGLE_PRESETS.map((angle) => {
+                        const active = Math.abs(normalizeAngle(electricalAngle) - angle) < 0.2;
+                        return (
+                          <button
+                            key={angle}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => selectAngle(angle)}
+                          >
+                            {angle}°
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        className="three-phase-play-chip"
+                        aria-pressed={playing}
+                        onClick={() => (playing ? setPlaying(false) : playCycle())}
+                      >
+                        {playing ? 'Pause' : 'Play cycle'}
+                      </button>
+                    </div>
+                  </section>
+                ),
+              },
+              {
+                id: 'fault',
+                label: 'Phase fault & reverse (A–C–B)',
+                status: inspectedOpenPhase && reversedSequence ? 'done' : 'active',
+                summary: phaseCOpen ? 'Fault · Open C' : direction === 1 ? 'A–B–C · CCW' : 'A–C–B · CW',
+                content: (
+                  <section className="three-phase-control-card" aria-label="Phase sequence and fault controls">
+                    <div className="three-phase-control-head">
+                      <span className="three-phase-control-label">Phase sequence</span>
+                      <strong>{phaseCOpen ? 'Disabled (open C)' : direction === 1 ? 'CCW' : 'CW'}</strong>
+                    </div>
+                    <LessonSegmented
+                      stretch
+                      label="Phase sequence"
+                      value={direction === 1 ? 'abc' : 'acb'}
+                      onChange={(id) => { if ((id === 'abc') !== (direction === 1)) void swapTwoPhases(); }}
+                      options={[
+                        { id: 'abc', label: 'A–B–C · CCW', disabled: Boolean(busyMode) },
+                        { id: 'acb', label: 'A–C–B · CW', disabled: Boolean(busyMode) },
+                      ]}
+                    />
+                    <button
+                      type="button"
+                      className={`three-phase-control-button three-phase-fault-button${phaseCOpen ? ' is-fault' : ''}`}
+                      disabled={Boolean(busyMode)}
+                      aria-pressed={phaseCOpen}
+                      onClick={() => void loadSweep(phaseCOpen ? 'combined' : 'open_c')}
+                    >
+                      {phaseCOpen ? 'Restore Phase C (fault active)' : 'Open Phase C (fault test)'}
+                    </button>
+                  </section>
+                ),
+              },
+              {
+                id: 'source',
+                label: 'Field source & peak current',
+                status: 'active',
+                summary: `${FIELD_MODES.find((item) => item.mode === fieldMode)?.label ?? 'Combined'} · ${peakCurrentA} A`,
+                content: (
+                  <section className="three-phase-control-card" aria-label="Field source and current controls">
+                    <div className="three-phase-control-head">
+                      <span className="three-phase-control-label">Field source</span>
+                      <strong>{phaseCOpen ? 'Fault · Open C' : FIELD_MODES.find((item) => item.mode === fieldMode)?.label}</strong>
+                    </div>
+                    <LessonSegmented
+                      stretch
+                      label="Motor field source"
+                      value={FIELD_SOURCES.find((item) => item.id === fieldMode)?.id ?? null}
+                      onChange={(id) => void loadSweep(id)}
+                      options={FIELD_SOURCES.map((item) => ({ ...item, disabled: Boolean(busyMode) }))}
+                    />
+                    <div className="three-phase-single-row" role="group" aria-label="Isolate single phase">
+                      {SINGLE_PHASE_MODES.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`three-phase-single-chip is-${item.phase.toLowerCase()}`}
+                          aria-pressed={fieldMode === item.id}
+                          disabled={Boolean(busyMode)}
+                          onClick={() => void loadSweep(item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="three-phase-control-head">
+                      <span className="three-phase-control-label">Phase peak current</span>
+                      <div className="three-phase-amp-actions">
+                        {peakCurrentA !== PEAK_CURRENT_A ? (
+                          <button
+                            type="button"
+                            className="three-phase-amp-reset"
+                            onClick={() => updatePeakCurrent(PEAK_CURRENT_A)}
+                            title="Reset balanced peak current to 8 A"
+                          >
+                            8 A
+                          </button>
+                        ) : null}
+                        <strong>{peakCurrentA} A</strong>
+                      </div>
+                    </div>
+                    <input
+                      id="three-phase-peak-slider"
+                      type="range"
+                      min={MIN_PEAK_CURRENT_A}
+                      max={MAX_PEAK_CURRENT_A}
+                      step="1"
+                      value={peakCurrentA}
+                      onChange={(event) => updatePeakCurrent(Number(event.currentTarget.value))}
+                      aria-label="Three-phase peak current amplitude in amperes"
+                    />
+                  </section>
+                ),
+              },
+            ]}
+          />
+        ) : (
+          <LessonAccordion
+            resetKey="solve-wait"
+            recommendedId="solve-wait"
+            items={[
+              {
+                id: 'solve-wait',
+                label: 'Solve balanced 360° cycle',
+                status: 'active',
+                summary: busyMode ? 'Solving…' : 'Ready',
+                content: (
+                  <p className="lesson-lab-note">Solving six wound teeth in a circular M350-50A back-iron ring across one full 360° electrical cycle.</p>
+                ),
+              },
+            ]}
+          />
+        )}
         {error ? <p className="lesson-lab-error">{error}</p> : null}
       </LessonLabPanel>
     </LessonLab>

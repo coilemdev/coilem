@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
 from pydantic import BaseModel, ValidationError
 
 from backend.client._errors import InputError, input_error_from_validation
+from backend.custom_materials import CustomSteel, SteelImportRequest, import_steel
 from backend.models.config import (
     MaterialsConfig,
     MotorConfig,
@@ -141,6 +142,46 @@ class Materials(MaterialsConfig):
                 raise input_error_from_validation(exc, prefix="materials") from None
 
 
+def custom_steel(
+    name: str,
+    *,
+    source: str,
+    bh_csv: str | Path,
+    loss_csv: str | Path | None = None,
+    density_kg_m3: float | None = None,
+    resistivity_ohm_m: float | None = None,
+    lamination_thickness_mm: float | None = None,
+) -> CustomSteel:
+    """A custom steel from a B-H curve CSV and, optionally, a core-loss table CSV.
+
+    Each CSV is given as its text or as a path. The checks and the loss fit are
+    the app's own (see MATERIALS.md). Use the result in Materials::
+
+        steel = coilem.custom_steel("My M330", source="Supplier sheet", bh_csv=Path("bh.csv"),
+                                    loss_csv=Path("loss.csv"), density_kg_m3=7650)
+        coilem.Materials(stator_steel=steel.id, rotor_steel=steel.id, custom_steels={steel.id: steel})
+    """
+
+    def text(value: str | Path) -> str:
+        return value.read_text(encoding="utf-8") if isinstance(value, Path) else value
+
+    try:
+        request = SteelImportRequest(
+            name=name,
+            source=source,
+            lamination_thickness_mm=lamination_thickness_mm,
+            csv_text=text(bh_csv),
+            loss_csv_text=None if loss_csv is None else text(loss_csv),
+            density_kg_m3=density_kg_m3,
+            resistivity_ohm_m=resistivity_ohm_m,
+        )
+        return import_steel(request)
+    except ValidationError as exc:
+        raise input_error_from_validation(exc, prefix="custom_steel") from None
+    except ValueError as exc:
+        raise InputError(str(exc), field="custom_steel") from None
+
+
 # Analysis names accepted by solve(..., analyses=[...]) and the request flag
 # each one sets.
 ANALYSES: dict[str, str] = {
@@ -162,6 +203,23 @@ _MOTOR_KEYS = frozenset(MotorConfig.model_fields)
 DESIGN_FILE_SCHEMA_VERSION = 4
 
 
+def _json_ready(value: Any) -> Any:
+    """A copy that holds no models: one inside a mapping or a list becomes its JSON form.
+
+    A section given as a mapping may carry models, such as the custom steels of
+    ``materials={"custom_steels": {steel.id: steel}}``; the request a Motor
+    keeps is JSON all the way down, so it can be saved and sent.
+    """
+
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, Mapping):
+        return {key: _json_ready(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_ready(item) for item in value]
+    return copy.deepcopy(value)
+
+
 def _section(value: Any, name: str) -> dict[str, Any]:
     if isinstance(value, BaseModel):
         return value.model_dump(mode="json")
@@ -169,7 +227,7 @@ def _section(value: Any, name: str) -> dict[str, Any]:
         model = _section_model(MotorConfig.model_fields[name].annotation)
         if model is not None:
             refuse_unknown_inputs(model, value, name)
-        return copy.deepcopy(dict(value))
+        return _json_ready(value)
     raise InputError(f"{name} must be a model such as {name.title()}(...) or a mapping, not {type(value).__name__}", field=name)
 
 
@@ -181,7 +239,7 @@ def _merged(base: dict[str, Any], changes: Mapping[str, Any]) -> dict[str, Any]:
         elif isinstance(value, Mapping) and isinstance(merged.get(key), dict):
             merged[key] = _merged(merged[key], value)
         else:
-            merged[key] = copy.deepcopy(value)
+            merged[key] = _json_ready(value)
     return merged
 
 
@@ -239,7 +297,7 @@ class Motor:
     def _adopt(self, body: Mapping[str, Any]) -> None:
         if not isinstance(body, Mapping):
             raise InputError(f"A motor request must be a JSON object, not {type(body).__name__}")
-        owned = copy.deepcopy(dict(body))
+        owned = _json_ready(body)
         try:
             config = MotorConfig.model_validate(owned)
         except ValidationError as exc:
@@ -338,7 +396,7 @@ class Motor:
                 if model is not None:
                     refuse_unknown_inputs(model, value, key)
                 current = body.get(key)
-                body[key] = _merged(current, value) if isinstance(current, dict) else copy.deepcopy(dict(value))
+                body[key] = _merged(current, value) if isinstance(current, dict) else _json_ready(value)
             else:
                 body[key] = value
         return Motor._from_body(body)

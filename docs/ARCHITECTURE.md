@@ -246,7 +246,9 @@ hashes. Downloads are served from this stored run and do not start a solver.
 - The `coilem` launcher asks coilem.com once a day whether a newer version is
   released (`backend/update_check.py`). The request carries the coilEM version,
   the operating system and whether it is the first check this week or month
-  or the first run on this computer (no earlier coilEM data folder), with no
+  or the first run on this computer (an empty data folder, and no
+  `.coilem-ran-here` marker in the user's default data folder, so a second
+  data folder is not counted again), with no
   identifier; the answer is one version number. It
   is off under `COILEM_UPDATE_CHECK=0`, under CI, for unreleased builds and for
   the development API, and the app works the same without it.
@@ -261,6 +263,20 @@ hashes. Downloads are served from this stored run and do not start a solver.
   to `backend/upgrade_steps.py`, run as a script by the base interpreter after
   coilEM has exited; that path is off unless `COILEM_EXPERIMENTAL_UPGRADE=1`
   until it has been tested on Windows.
+- Crash reports (`backend/crash_report.py`): an unhandled API error, a solve
+  failure with no known cause, or an error the page catches is kept in memory
+  as a report holding the coilEM, Python and operating system versions, which
+  part failed, and each error's type name and code locations (files inside
+  coilEM by package path, others by package name only; page errors by position
+  in coilEM's own scripts). Error messages, paths and design data are never
+  included. The app shows the report and sends it to coilem.com only when the
+  user clicks **Send report**; the backend makes the one `POST`, redirects
+  refused. Only under the `coilem` launcher, for released versions, never
+  under CI.
+- The launcher writes `logs/coilem.log` in the data folder
+  (`backend/local_log.py`): coilEM's own log and the server's error log, full
+  tracebacks included, rolled over at 1 MB with three old files kept. It never
+  leaves the computer.
 - Cloud services, identity, billing, telemetry, FEMM, internal diagnostics,
   and thermal requests are outside the public launch runtime. Winding and
   magnet temperatures are inputs, not solved. FEMM is used only to produce the

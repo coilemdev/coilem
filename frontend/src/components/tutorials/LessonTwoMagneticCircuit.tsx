@@ -9,13 +9,13 @@ import type {
   TutorialLessonOneDesignOptions,
   TutorialLessonOneSolveResult,
 } from './lessonSolveTypes';
-import { useLessonSolveClient } from './lessonSolveClient';
+import { snapToGrid, useLessonInputGrid, useLessonSolveClient } from './lessonSolveClient';
 import { MeshViewer } from './MeshViewer';
-import { LessonMotorDiagram } from './LessonMotorDiagram';
 import { KnowledgeCheck } from './KnowledgeCheck';
 import { useLearningProgress } from './useLearningProgress';
 import { useLessonResume, useLessonSessionState } from './lessonSession';
 import {
+  LessonAccordion,
   LessonDock,
   LessonDockGroup,
   LessonDockToggle,
@@ -27,13 +27,40 @@ import {
   LessonLabViewport,
   LessonLink,
   LessonNextStep,
-  LessonOutline,
+  LessonOpenWorkspaceContext,
+  LessonRestartContext,
   LessonSegmented,
-  LessonTerms,
   type LessonTerm,
 } from './lab/LessonLab';
+import { DimensionReadout } from '../../public/DimensionReadout';
+import {
+  FIELD_FIT_LIKE_MOTOR_CANVAS,
+  FieldResultPlot,
+  type FieldColorRangeMode,
+  type FieldLineDensity,
+  type FieldProbe,
+  type FieldProbeDescription,
+} from '../../public/FieldResultPlot';
+import { MotorCanvas, NO_CANVAS_OVERLAYS, type PublicCanvasOverlays } from '../../public/MotorCanvas';
 import { PublicMotor3D } from '../../public/PublicMotor3D';
-import { DEFAULT_CONFIG, type MotorConfig } from '../../public/model';
+import { buildDimensionAnnotations, type DimensionId } from '../../public/dimensionAnnotations';
+import { isSteppedCycle, phaseCurrentsAt, phaseCycleFromFrames, type FieldPhaseView } from '../../public/fieldPhases';
+import { describeFieldProbe } from '../../public/fieldProbeRegion';
+import { fixedFluxScaleFor } from '../../public/fluxColorScale';
+import { rotorAirgapBoundaryRadiusMm } from '../../public/motorAirgap';
+import { phaseCurrents, slotCurrents, toothPoles, type PhaseDrive } from '../../public/phaseDrive';
+import { useLayerMenu } from '../../public/useLayerMenu';
+import {
+  type PublicFieldLinePlot,
+  type PublicMotorComponentSelection,
+} from '../../public/model';
+import {
+  buildLessonNineGeometryPreview,
+  LESSON_EIGHT_TOOTH_SHOE,
+  LESSON_NINE_WINDING,
+  lessonNineMotorConfig,
+  MOTOR_OVERLAY_OPTIONS,
+} from './lesson2p6sMotor';
 import type {
   LearningLessonHeaderProgress,
   LearningLessonProgressStep,
@@ -53,6 +80,8 @@ import {
   type MagneticCircuitDesignSettings,
   type MagneticCircuitStage,
 } from './magneticCircuit';
+import { RpmField } from '../../public/RpmField';
+import { PUBLIC_FIELD_PLAYBACK_MAX_RPM, PUBLIC_FIELD_PLAYBACK_MIN_RPM } from '../../public/fieldPlaybackTiming';
 import './learning.css';
 import './lesson-two.css';
 
@@ -88,7 +117,11 @@ type CanvasPicture =
 // teaching motor, nearly the same as `fine` (~96k). The physics-aware coarse
 // profile still resolves the airgap and material boundaries while keeping the
 // tutorial's medium-detail mesh near 18k triangles.
+/** Replay speed of the solved turn, in turns of the rotor a minute. */
+const DEFAULT_PLAYBACK_RPM = 6;
+
 const LESSON_NINE_TEACHING_MESH_DENSITY = 'coarse' as const;
+const FIELD_ARROW_DENSITY_STOPS: readonly FieldLineDensity[] = ['low', 'medium', 'high'];
 
 const LESSON_NINE_FIELD_SOURCES: Array<{ id: LessonNineFieldSource; label: string }> = [
   { id: 'stator', label: 'Stator only' },
@@ -112,20 +145,21 @@ const designSettingsStored = (value: unknown): boolean => (
 );
 
 const LESSON_NINE_GOAL_TITLES: Record<LessonNineStage | 'check', string> = {
-  design: 'Assign every winding side',
+  design: 'Set the motor’s geometry',
   solve: 'Read the torque over one turn',
   check: 'Explain the torque waveform',
 };
 
 const LESSON_NINE_TERMS: readonly LessonTerm[] = [
   { term: '2p/6s SPM', definition: 'A surface permanent-magnet motor with two magnet poles (2p) on the rotor and six slots (6s) in the stator. The magnets sit on the outside of the rotor.' },
-  { term: 'Airgap', definition: 'The thin ring of air between the rotor magnets and the stator teeth, in millimetres (mm). All the flux that makes torque has to cross it.' },
+  { term: 'Airgap', definition: 'The thin ring of air between the rotor magnets and the stator teeth, in millimeters (mm). All the flux that makes torque has to cross it.' },
+  { term: 'Tooth shoe', definition: 'The flared tip of a stator tooth at the airgap bore. It widens the iron face to collect more magnet flux, narrows the slot mouth to smooth the airgap field, and mechanically holds the copper windings inside the slot.' },
   { term: 'Phase current', definition: 'The current in one of the three windings A, B and C, in amperes (A). The three rise and fall in turn, 120° apart.' },
   { term: 'Electrical angle', definition: 'How far through one cycle of the phase currents the motor is, in degrees. This motor has one pair of poles, so it equals the rotor angle.' },
   { term: 'q-axis', definition: 'The direction a quarter of a cycle (90° electrical) ahead of the rotor’s north pole. A stator field pointing there pulls the rotor round hardest.' },
-  { term: 'Torque', definition: 'The turning effort on the rotor, in newton-metres (N·m). The sign tells you which way it turns the rotor.' },
+  { term: 'Torque', definition: 'The turning effort on the rotor, in newton-meters (N·m). The sign tells you which way it turns the rotor.' },
   { term: 'Flux density, |B|', definition: 'How strong the magnetic field is at one spot, in tesla (T).' },
-  { term: 'FEM', definition: 'Finite element method. The solver divides the motor into small triangles (the mesh) and works out the field in each one.' },
+  { term: 'FEA', definition: 'Finite element analysis. The solver divides the motor into small triangles (the mesh) and works out the field in each one.' },
 ];
 
 function tutorialDesignOptions(settings: MagneticCircuitDesignSettings): TutorialLessonOneDesignOptions {
@@ -170,9 +204,9 @@ function solveProgressLabel(
   if (status === 'complete') return `${LESSON_TWO_SOLVE_POSITIONS} / ${LESSON_TWO_SOLVE_POSITIONS} positions complete`;
   if (status === 'error') return 'Solve stopped';
   if (status !== 'running') return 'Not run';
-  if (!progress || progress.total <= 0) return 'Starting Magneto2D';
+  if (!progress || progress.total <= 0) return 'Starting FEA';
   const stage = progress.stage;
-  if (stage === 'gmsh_mesh') return 'Building Gmsh mesh';
+  if (stage === 'gmsh_mesh') return 'Building mesh';
   if (stage === 'magneto2d_sweep' || stage === 'torque_sweep') {
     const completed = Math.max(0, Math.min(LESSON_TWO_SOLVE_POSITIONS, progress.position));
     return `${completed} / ${LESSON_TWO_SOLVE_POSITIONS} sweep positions`;
@@ -197,43 +231,6 @@ function torquePreview(
     torque_Nm: electrical_angle_deg.map((angle) => (
       currentMagnitude * 0.24 * scale * 0.5 * (1 - Math.cos((6 * angle * Math.PI) / 180))
     )),
-  };
-}
-
-function lessonNineMotorConfig(
-  designSettings: MagneticCircuitDesignSettings,
-  currentMagnitude: number,
-): MotorConfig {
-  const rotorCoreOdMm = 120 - (2 * (designSettings.airgapMm + designSettings.magnetThicknessMm));
-  return {
-    ...DEFAULT_CONFIG,
-    stator: {
-      ...DEFAULT_CONFIG.stator,
-      slot_count: 6,
-      slot_opening_mm: 4,
-      tooth_width_mm: 42,
-      yoke_thickness_mm: 20,
-    },
-    rotor: {
-      ...DEFAULT_CONFIG.rotor,
-      OD_mm: rotorCoreOdMm,
-      pole_count: 2,
-      magnet_thickness_mm: designSettings.magnetThicknessMm,
-      magnet_width_mm: Math.PI * (rotorCoreOdMm + designSettings.magnetThicknessMm)
-        * (designSettings.magnetArcPct / 100) / 2,
-      magnet_embrace: designSettings.magnetArcPct / 100,
-    },
-    winding: {
-      ...DEFAULT_CONFIG.winding,
-      turns_per_coil: 24,
-      layers: 1,
-      parallel_paths: 1,
-    },
-    solve_params: {
-      ...DEFAULT_CONFIG.solve_params,
-      current_amplitude_A: currentMagnitude,
-      current_angle_deg: 0,
-    },
   };
 }
 
@@ -282,7 +279,7 @@ function TrendChart({
           <span>Solved output</span>
           <h2>Torque vs rotor angle</h2>
         </div>
-        <em className={waveform ? 'is-solved' : ''}>{waveform ? 'FEM sweep' : 'concept preview'}</em>
+        <em className={waveform ? 'is-solved' : ''}>{waveform ? 'FEA sweep' : 'concept preview'}</em>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Torque versus electrical rotor angle" className="lesson-nine-torque-chart">
         <line x1={left} y1={y(0)} x2={right} y2={y(0)} className="lesson-nine-chart-zero" />
@@ -307,8 +304,8 @@ function TrendChart({
         <div><span>Lowest torque</span><strong>{Math.abs(minimum) < 0.005 ? '0.00' : minimum.toFixed(2)} N·m</strong></div>
       </div>
       <p className="lesson-nine-torque-note">
-        The phase currents advance with the rotor, so the stator field stays ahead of it and the torque keeps one
-        direction. It rises and falls six times in one turn as the magnets pass the six stator slots.
+        The phase currents advance with the rotor, so the stator field stays ahead of it and the average torque keeps
+        one direction. It rises and falls six times in one turn as the magnets pass the six stator slots.
       </p>
     </section>
   );
@@ -336,7 +333,7 @@ function ElectricalCycleChart({
     { id: 'b', label: 'Iᵦ', offsetDeg: -120 },
     { id: 'c', label: 'I꜀', offsetDeg: 120 },
   ];
-  // Keep the plot on the same q-axis convention as the FEM solve:
+  // Keep the plot on the same q-axis convention as the FEA solve:
   // source angle = rotor electrical angle - 90 degrees at gamma = 0.
   const currentAt = (angleDeg: number, offsetDeg: number) => (
     currentMagnitude * Math.sin(((angleDeg - 90 + offsetDeg) * Math.PI) / 180)
@@ -414,13 +411,46 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
       && value >= MAGNETIC_CIRCUIT_PHASE_CURRENT.min && value <= MAGNETIC_CIRCUIT_PHASE_CURRENT.max,
   );
   // Whether the motor had been solved when the lesson was left.
-  const [solvedBefore, setSolvedBefore] = useLessonSessionState(LESSON_ID, 'solved', false);
+  const [, setSolvedBefore] = useLessonSessionState(LESSON_ID, 'solved', false);
   const [showFieldLines, setShowFieldLines] = React.useState(true);
-  const [showFluxDensity, setShowFluxDensity] = React.useState(false);
+  const [showContourLines, setShowContourLines] = React.useState(false);
+  const [showFluxDensity, setShowFluxDensity] = React.useState(true);
   const [showMeshOverlay, setShowMeshOverlay] = React.useState(false);
+  const [fieldArrowDensity, setFieldArrowDensity] = React.useState<FieldLineDensity>('medium');
+  const [fieldColorRangeMode, setFieldColorRangeMode] = React.useState<FieldColorRangeMode>('fixed');
+  const [fieldMagnifier, setFieldMagnifier] = React.useState(false);
+  const [showFieldMagnets, setShowFieldMagnets] = React.useState(false);
+  const [showFieldAirgap, setShowFieldAirgap] = React.useState(false);
+  const [showFieldMagnetLabels, setShowFieldMagnetLabels] = React.useState(false);
+  const [fieldProbeReading, setFieldProbeReading] = React.useState<{
+    probe: FieldProbe;
+    description: FieldProbeDescription;
+  } | null>(null);
+  const fieldLayerMenu = useLayerMenu();
   const [showThreeD, setShowThreeD] = React.useState(false);
   // The mesh viewer draws its zoom buttons into this element in the dock.
   const [zoomSlot, setZoomSlot] = React.useState<HTMLSpanElement | null>(null);
+  // The solved field view (FieldResultPlot) draws its zoom/fit controls here.
+  const [fieldZoomSlot, setFieldZoomSlot] = React.useState<HTMLSpanElement | null>(null);
+  // The 2D CAD motor view draws its zoom/fit controls into this dock slot.
+  const [motorNavSlot, setMotorNavSlot] = React.useState<HTMLSpanElement | null>(null);
+  // The 3D view portals its Outside-in peel slider and Parts list into the dock.
+  const [dock3dSlot, setDock3dSlot] = React.useState<HTMLSpanElement | null>(null);
+  const [threeResetSignal, setThreeResetSignal] = React.useState(0);
+  const [viewOverlays, setViewOverlays] = React.useState<PublicCanvasOverlays>(NO_CANVAS_OVERLAYS);
+  const [showPhases, setShowPhases] = React.useState(false);
+  const [showToothPoles, setShowToothPoles] = React.useState(false);
+  const [showCoilColors, setShowCoilColors] = React.useState(true);
+  const [activeDimension, setActiveDimension] = React.useState<DimensionId | null>(null);
+  const [hoveredDimension, setHoveredDimension] = React.useState<DimensionId | null>(null);
+  const [editingDimension, setEditingDimension] = React.useState<DimensionId | null>(null);
+  const [selectedComponent, setSelectedComponent] = React.useState<PublicMotorComponentSelection | null>(null);
+  const [threeExplodedAmount, setThreeExplodedAmount] = React.useState(0);
+  const [previewSpinning, setPreviewSpinning] = React.useState(false);
+  const [previewRpm, setPreviewRpm] = React.useState(20);
+  const [previewAngleDeg, setPreviewAngleDeg] = React.useState(0);
+  const previewSpinFrameRef = React.useRef(0);
+  const previewSpinPrevTimeRef = React.useRef<number | null>(null);
   const [meshStatus, setMeshStatus] = React.useState<'idle' | 'meshing' | 'complete' | 'error'>('idle');
   const [meshData, setMeshData] = React.useState<MeshPreviewData | null>(null);
   const [meshDesignSettings, setMeshDesignSettings] = React.useState<MagneticCircuitDesignSettings | null>(null);
@@ -441,10 +471,23 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
   const [fieldFrameStatus, setFieldFrameStatus] = React.useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [inspectionAngle, setInspectionAngle] = React.useState<number | null>(null);
   const [playing, setPlaying] = React.useState(false);
+  // How fast the solved turn is replayed. A drawing speed, not the motor's.
+  const [playbackRpm, setPlaybackRpm] = React.useState(DEFAULT_PLAYBACK_RPM);
   const [lessonCheckOpen, setLessonCheckOpen] = React.useState(false);
-  const [knowledgePassed, setKnowledgePassed] = React.useState(false);
-  const { setLessonComplete } = useLearningProgress();
+  const { isLessonComplete, setLessonComplete } = useLearningProgress();
+  const [knowledgePassed, setKnowledgePassed] = React.useState(() => isLessonComplete(LESSON_ID));
+  const openInWorkspace = React.useContext(LessonOpenWorkspaceContext);
   const solveClient = useLessonSolveClient();
+  // On coilem.com the settings step on the precomputed grid, one design value at a time.
+  const webGrid = useLessonInputGrid().magneticCircuit;
+  const designFields = React.useMemo(
+    () => MAGNETIC_CIRCUIT_DESIGN_FIELDS.map((field) => (webGrid ? { ...field, ...webGrid[field.key] } : field)),
+    [webGrid],
+  );
+  const phaseCurrentRange = webGrid?.phaseCurrentA ?? MAGNETIC_CIRCUIT_PHASE_CURRENT;
+  const changedDesignKey = webGrid?.oneAtATime
+    ? designFields.find((field) => Math.abs(designSettings[field.key] - MAGNETIC_CIRCUIT_DEFAULT_DESIGN[field.key]) > 1e-9)?.key
+    : undefined;
 
   React.useEffect(() => {
     if (knowledgePassed) setLessonComplete(LESSON_ID, true);
@@ -566,21 +609,30 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
 
   const handleDesignSettingChange = React.useCallback((key: MagneticCircuitDesignKey, value: number) => {
     if (!Number.isFinite(value)) return;
-    const field = MAGNETIC_CIRCUIT_DESIGN_FIELDS.find((item) => item.key === key);
+    const field = designFields.find((item) => item.key === key);
     if (!field) return;
-    const nextValue = clampNumber(value, field.min, field.max);
+    const nextValue = webGrid ? snapToGrid(value, field) : clampNumber(value, field.min, field.max);
     if (Math.abs(designSettings[key] - nextValue) < 1e-9) return;
+    if (changedDesignKey && changedDesignKey !== key) return;
     setLessonCheckOpen(false);
     resetMeshAndSolve();
     setDesignSettings((current) => ({ ...current, [key]: nextValue }));
-  }, [designSettings, resetMeshAndSolve]);
+  }, [changedDesignKey, designFields, designSettings, resetMeshAndSolve, webGrid]);
+
+  const resetDesignSettings = React.useCallback(() => {
+    setLessonCheckOpen(false);
+    resetMeshAndSolve();
+    setDesignSettings({ ...MAGNETIC_CIRCUIT_DEFAULT_DESIGN });
+  }, [resetMeshAndSolve]);
 
   const handlePhaseCurrentChange = React.useCallback((value: number) => {
     if (!Number.isFinite(value)) return;
     setLessonCheckOpen(false);
     resetSolveForReSolve();
-    setCurrentMagnitude(clampNumber(value, MAGNETIC_CIRCUIT_PHASE_CURRENT.min, MAGNETIC_CIRCUIT_PHASE_CURRENT.max));
-  }, [resetSolveForReSolve]);
+    setCurrentMagnitude(webGrid
+      ? snapToGrid(value, webGrid.phaseCurrentA)
+      : clampNumber(value, MAGNETIC_CIRCUIT_PHASE_CURRENT.min, MAGNETIC_CIRCUIT_PHASE_CURRENT.max));
+  }, [resetSolveForReSolve, webGrid]);
 
   const runMesh = React.useCallback(async (): Promise<MeshPreviewData | null> => {
     const requestId = meshRequestIdRef.current + 1;
@@ -601,7 +653,7 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
       setMeshData(null);
       setMeshDesignSettings(null);
       setMeshStatus('error');
-      const message = error instanceof Error ? error.message : 'Gmsh mesh preview failed.';
+      const message = error instanceof Error ? error.message : 'Mesh preview failed.';
       setMeshError(message);
       throw error instanceof Error ? error : new Error(message);
     }
@@ -672,7 +724,7 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
       if (!mountedRef.current || solveRequestIdRef.current !== requestId) return;
       setSolveStatus('error');
       setSolveProgress(null);
-      setSolveError(error instanceof Error ? error.message : 'Gmsh mesh generation failed.');
+      setSolveError(error instanceof Error ? error.message : 'Mesh generation failed.');
     }
   }, [meshComplete, meshData, runMesh, setLessonStage, startSolveStream]);
 
@@ -682,12 +734,10 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
     else if (solveStatus === 'idle' && hasSolvedOnce) setSolvedBefore(false);
   }, [hasSolvedOnce, setSolvedBefore, solveStatus]);
 
-  // Reopened on the Solve step after a reload or a trip to the catalog: go
-  // back to it. If the motor had been solved, solve it again with the same
-  // settings (the student can cancel); otherwise wait for "Solve motor".
+  // Reopened on the Solve step after a reload or a trip to the catalog: restore
+  // the step without auto-starting a heavy full-motor FEA solve unprompted.
   useLessonResume(LESSON_ID, lessonStage, () => {
-    if (solvedBefore) void runSolvePipeline();
-    else setLessonStage('solve');
+    setLessonStage('solve');
   });
 
   const handleCancelSolve = React.useCallback(() => {
@@ -868,28 +918,43 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
   const primaryActionLabel = lessonStage === 'design'
     ? 'Solve motor'
     : solveStatus === 'running'
-      ? 'Cancel Solve'
+      ? 'Cancel solve'
       : solveStatus === 'error'
         ? 'Retry solve'
         : solveStale
           ? 'Re-solve'
           : 'Solve motor';
 
-  const progressSteps = React.useMemo<LearningLessonProgressStep[]>(() => (
-    LESSON_TWO_STAGES.map((item, index) => ({
+  const solveComplete = solveStatus === 'complete';
+  const progressSteps = React.useMemo<LearningLessonProgressStep[]>(() => [
+    ...LESSON_TWO_STAGES.map((item, index) => ({
       id: item.id,
       label: item.title,
-      complete: index < currentStageOrder || (item.id === 'solve' && knowledgePassed),
+      complete: lessonCheckOpen || index < currentStageOrder || (item.id === 'solve' && (solveComplete || knowledgePassed)),
       available: true,
-    }))
-  ), [currentStageOrder, knowledgePassed]);
+    })),
+    {
+      id: 'check',
+      label: 'Check',
+      complete: knowledgePassed,
+      available: solveComplete || lessonCheckOpen || knowledgePassed,
+    },
+  ], [currentStageOrder, knowledgePassed, lessonCheckOpen, solveComplete]);
   const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
-    lessonNumber: 9,
-    lessonCount: 10,
-    title: 'Inside a Motor’s Magnetic Circuit',
-    currentStepId: lessonStage,
+    lessonNumber: 8,
+    lessonCount: 22,
+    title: 'Build the 2p/6s Three-Phase Motor',
+    currentStepId: lessonCheckOpen ? 'check' : lessonStage,
     steps: progressSteps,
     onStepSelect: (stepId) => {
+      if (stepId === 'check') {
+        if (solveComplete || knowledgePassed) {
+          setPlaying(false);
+          setLessonCheckOpen(true);
+        }
+        return;
+      }
+      setLessonCheckOpen(false);
       if (stepId === 'design') {
         if (solveStatus === 'running') handleCancelSolve();
         setLessonStage('design');
@@ -901,7 +966,7 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
         }
       }
     },
-  }), [handleCancelSolve, lessonStage, progressSteps, runSolvePipeline, setLessonStage, solveStatus]);
+  }), [handleCancelSolve, knowledgePassed, lessonCheckOpen, lessonStage, progressSteps, runSolvePipeline, setLessonStage, solveComplete, solveStatus]);
 
   React.useEffect(() => {
     onHeaderProgressChange?.(headerProgress);
@@ -948,29 +1013,162 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
               ? index
               : nearestIndex
           ), 0);
-        if (currentIndex >= playbackAngles.length - 1) {
-          setPlaying(false);
-          return 360;
-        }
+        // Keep turning until paused, as the motor's solve view does.
+        if (currentIndex >= playbackAngles.length - 1) return playbackAngles[0];
         return playbackAngles[currentIndex + 1];
       });
-    }, 140);
+      // One mechanical turn of this two-pole motor is one electrical cycle.
+    }, Math.max(16, 60_000 / playbackRpm / playbackAngles.length));
     return () => window.clearTimeout(timer);
-  }, [fieldFrameStatus, playbackAngles, playing, selectedFrameAngle, solveStatus]);
+  }, [fieldFrameStatus, playbackAngles, playbackRpm, playing, selectedFrameAngle, solveStatus]);
 
-  const threeDRotorViewAngle = selectedFrameAngle - 90;
+  const motorPreviewVisible = showThreeD || lessonStage === 'design';
+
+  React.useEffect(() => {
+    if (!motorPreviewVisible || solveStatus === 'complete' || !previewSpinning) {
+      previewSpinPrevTimeRef.current = null;
+      return undefined;
+    }
+    const animate = (timestamp: number) => {
+      const previous = previewSpinPrevTimeRef.current ?? timestamp;
+      previewSpinPrevTimeRef.current = timestamp;
+      const elapsedSeconds = Math.min((timestamp - previous) / 1_000, 0.1);
+      setPreviewAngleDeg((angle) => (angle + previewRpm * 6 * elapsedSeconds) % 360);
+      previewSpinFrameRef.current = window.requestAnimationFrame(animate);
+    };
+    previewSpinFrameRef.current = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(previewSpinFrameRef.current);
+  }, [motorPreviewVisible, previewRpm, previewSpinning, solveStatus]);
+
+  React.useEffect(() => {
+    if (!motorPreviewVisible) setPreviewSpinning(false);
+  }, [motorPreviewVisible]);
+
+  const motorViewRotorAngle = solveStatus === 'complete'
+    ? selectedFrameAngle
+    : previewAngleDeg;
+  const motorViewActiveRpm = solveStatus === 'complete' ? playbackRpm : previewRpm;
+  const toggleViewOverlay = (overlay: keyof PublicCanvasOverlays) => {
+    setViewOverlays((current) => ({ ...current, [overlay]: !current[overlay] }));
+  };
   const previewTorqueWaveform = torquePreview(currentMagnitude, designSettings);
   const threeDMotorConfig = React.useMemo(
     () => lessonNineMotorConfig(designSettings, currentMagnitude),
     [currentMagnitude, designSettings],
   );
+  const motorGeometryPreview = React.useMemo(
+    () => buildLessonNineGeometryPreview(threeDMotorConfig),
+    [threeDMotorConfig],
+  );
+  const showDimensionReadout = !showThreeD && lessonStage === 'design' && viewOverlays.dimensions;
+  const dimensionAnnotations = React.useMemo(
+    () => (showDimensionReadout ? buildDimensionAnnotations(threeDMotorConfig, motorGeometryPreview) : []),
+    [motorGeometryPreview, showDimensionReadout, threeDMotorConfig],
+  );
+  const activeFieldPlot = React.useMemo<PublicFieldLinePlot | null>(() => {
+    if (!activeFieldFrameData || !hasRenderableGeometry(activeFieldFrameData)) return null;
+    return {
+      angle_deg: activeFieldFrameData.angle_deg,
+      nodes_mm: activeFieldFrameData.nodes_mm,
+      triangles: activeFieldFrameData.triangles,
+      regions: activeFieldFrameData.regions,
+      element_b_mag_t: activeFieldFrameData.element_b_mag_t ?? [],
+      element_bx_t: activeFieldFrameData.element_bx_t,
+      element_by_t: activeFieldFrameData.element_by_t,
+      contour_levels: activeFieldFrameData.contour_levels ?? [],
+      az_min: activeFieldFrameData.az_min,
+      az_max: activeFieldFrameData.az_max,
+      n_pole_pitches: activeFieldFrameData.n_pole_pitches,
+      total_span_deg: activeFieldFrameData.total_span_deg,
+      airgap_brbt: activeFieldFrameData.airgap_brbt ?? null,
+    };
+  }, [activeFieldFrameData]);
+  const fieldPhaseDrive = React.useMemo<PhaseDrive>(() => ({
+    mode: 'sinusoidal',
+    currentAngleDeg: threeDMotorConfig.solve_params.current_angle_deg,
+    currentAngleReference: 'q_axis',
+    currentAmplitudeA: currentMagnitude,
+    commutationAdvanceDeg: threeDMotorConfig.solve_params.commutation_advance_deg,
+    axisOffsetDeg: Number(motorGeometryPreview.metadata.phase_axis_offset_elec_deg ?? 0),
+    poleCount: threeDMotorConfig.rotor.pole_count,
+  }), [currentMagnitude, motorGeometryPreview.metadata.phase_axis_offset_elec_deg, threeDMotorConfig]);
+  const fieldPhaseCycle = React.useMemo(() => {
+    const recorded = phaseCycleFromFrames(
+      solveResult?.slot_excitation_frames,
+      true,
+      solveResult?.tutorial_solve?.positions,
+      solveResult?.torque_waveform?.electrical_angle_deg,
+    );
+    if (recorded) return recorded;
+    if (!solvedFieldFrames.length) return null;
+    const angles = playbackAngles.length ? playbackAngles : [0];
+    const syntheticFrames = angles.map((angleDeg) => {
+      const unit = phaseCurrents(fieldPhaseDrive, angleDeg);
+      return {
+        angle_deg: angleDeg,
+        phase_current_a: [
+          unit[0] * currentMagnitude,
+          unit[1] * currentMagnitude,
+          unit[2] * currentMagnitude,
+        ],
+      };
+    });
+    return phaseCycleFromFrames(syntheticFrames, true, angles.length, angles);
+  }, [currentMagnitude, fieldPhaseDrive, playbackAngles, solveResult, solvedFieldFrames.length]);
+  const isPmOnlyField = fieldSource === 'rotor';
+  const fieldCurrentsA = React.useMemo(() => (
+    fieldPhaseCycle && !isPmOnlyField && (showPhases || showToothPoles)
+      ? phaseCurrentsAt(fieldPhaseCycle, renderedFrameAngle)
+      : null
+  ), [fieldPhaseCycle, isPmOnlyField, renderedFrameAngle, showPhases, showToothPoles]);
+  const fieldToothPolesAvailable = !isPmOnlyField && Boolean(fieldPhaseCycle?.peakA);
+  const fieldToothPoleStrengths = React.useMemo(() => {
+    if (!showToothPoles || !fieldToothPolesAvailable || !fieldCurrentsA || !motorGeometryPreview.winding_layout) return null;
+    const slotCount = Number(motorGeometryPreview.metadata.slot_count || 6);
+    const currents = slotCurrents(motorGeometryPreview.winding_layout, slotCount, fieldCurrentsA);
+    return toothPoles(currents, 'inward');
+  }, [fieldCurrentsA, fieldToothPolesAvailable, motorGeometryPreview, showToothPoles]);
+  const fieldPhaseView = React.useMemo<FieldPhaseView | null>(() => (
+    showPhases && fieldPhaseCycle
+      ? {
+        angleDeg: renderedFrameAngle,
+        currentsA: fieldCurrentsA,
+        pmOnly: isPmOnlyField,
+        coilColors: showCoilColors,
+        cycle: fieldPhaseCycle,
+        drive: {
+          ...fieldPhaseDrive,
+          mode: fieldPhaseCycle.peakA > 0 && isSteppedCycle(fieldPhaseCycle) ? 'ideal_six_step_120' : 'sinusoidal',
+          currentAmplitudeA: fieldPhaseCycle.peakA,
+        },
+        rpm: playbackRpm,
+      }
+      : null
+  ), [fieldCurrentsA, fieldPhaseCycle, fieldPhaseDrive, isPmOnlyField, playbackRpm, renderedFrameAngle, showCoilColors, showPhases]);
+  const describeFieldProbeCallback = React.useCallback(
+    (probe: FieldProbe) => describeFieldProbe(probe, threeDMotorConfig, null),
+    [threeDMotorConfig],
+  );
+  const handleFieldProbeChange = React.useCallback(
+    (probe: FieldProbe | null, description: FieldProbeDescription | null) => {
+      setFieldProbeReading(probe && description ? { probe, description } : null);
+    },
+    [],
+  );
+  const hasActiveContourLines = Boolean(
+    activeFieldPlot?.contour_levels?.some((level) => level.segments_mm.length > 0),
+  );
+  const fieldPolePairs = Math.max(1, threeDMotorConfig.rotor.pole_count / 2);
+  const fieldMechanicalAngleDeg = renderedFrameAngle / fieldPolePairs;
+  const fieldScaleSource = fieldSource === 'stator' ? 'armature' : fieldSource === 'rotor' ? 'pm' : 'resultant';
   const machineSettings: Array<[string, string]> = [
     ['Machine', '2p/6s SPM'],
+    ['Tooth shoe', `${LESSON_EIGHT_TOOTH_SHOE.heightMm.toFixed(1)} mm tall · ${LESSON_EIGHT_TOOTH_SHOE.overhangMm.toFixed(1)} mm overhang`],
     ['Airgap', designSettings.airgapMm.toFixed(1) + ' mm'],
     ['Magnet thick.', designSettings.magnetThicknessMm.toFixed(1) + ' mm'],
     ['Magnet arc', designSettings.magnetArcPct.toFixed(0) + '%'],
     ['Phase current', currentMagnitude.toFixed(1) + ' A'],
-    ['Sweep', '0–360 elec deg, 48 positions'],
+    ['Sweep', `0–360 elec deg, ${LESSON_TWO_SOLVE_POSITIONS} positions`],
   ];
   const canShowSolvedField = Boolean(
     activeFieldFrameData && hasRenderableGeometry(activeFieldFrameData),
@@ -1016,27 +1214,65 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
         return (
           <PublicMotor3D
             config={threeDMotorConfig}
-            resetSignal={0}
-            rotorAngleDeg={threeDRotorViewAngle}
-            explodedAmount={0}
+            geometry={motorGeometryPreview}
+            resetSignal={threeResetSignal}
+            rotorAngleDeg={motorViewRotorAngle}
+            explodedAmount={threeExplodedAmount}
+            plainWinding={!showCoilColors}
+            showToothPoles={showToothPoles}
+            showPhases={showPhases}
+            overlays={viewOverlays}
+            previewRpm={motorViewActiveRpm}
+            controlsInDock
+            dockSlot={dock3dSlot}
           />
         );
       case 'diagram':
         return (
-          <LessonMotorDiagram
-            stage={lessonStage}
-            rotorAngle={inspectionAngle ?? 90}
-            currentMagnitude={currentMagnitude}
-            designSettings={designSettings}
-            sweepProgress={0}
-          />
+          <>
+            {showDimensionReadout && (
+              <DimensionReadout
+                annotations={dimensionAnnotations}
+                activeDimension={activeDimension}
+                onSelect={setActiveDimension}
+                onHover={setHoveredDimension}
+              />
+            )}
+            <MotorCanvas
+              geometry={motorGeometryPreview}
+              mesh={null}
+              mode="geometry"
+              layer={showPhases ? 'phases' : 'none'}
+              overlays={viewOverlays}
+              rotorAngleDeg={motorViewRotorAngle}
+              windingType={threeDMotorConfig.winding.type}
+              selectedComponent={selectedComponent}
+              onComponentSelect={setSelectedComponent}
+              config={threeDMotorConfig}
+              activeDimension={showDimensionReadout ? activeDimension : null}
+              editingDimension={editingDimension}
+              hoveredDimension={showDimensionReadout ? hoveredDimension : null}
+              onDimensionSelect={showDimensionReadout ? setActiveDimension : undefined}
+              showToothPoles={showToothPoles}
+              previewRpm={motorViewActiveRpm}
+              rotorTurning={solveStatus === 'complete' ? playing : previewSpinning}
+              plainWinding={!showCoilColors}
+              navigationSlot={motorNavSlot}
+            />
+            <div className="public-winding-key public-canvas-legend" aria-label="Winding phase and current direction legend">
+              <span><i className="phase-a" />A</span>
+              <span><i className="phase-b" />B</span>
+              <span><i className="phase-c" />C</span>
+              <span className="direction-key">⊙ out · ⊗ in</span>
+            </div>
+          </>
         );
       case 'source-loading':
         return (
           <div className="learning-mesh-placeholder">
             <div className="learning-spinner" />
             <strong>Solving {fieldSourceLabel.toLowerCase()} field…</strong>
-            <span>Running the source-separated FEM sweep once, then caching all 48 positions.</span>
+            <span>Running the source-separated FEA sweep once, then caching all {LESSON_TWO_SOLVE_POSITIONS} positions.</span>
           </div>
         );
       case 'source-error':
@@ -1047,38 +1283,47 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
           </div>
         );
       case 'field':
-        return activeFieldFrameData ? (
-          <MeshViewer
-            meshData={activeFieldFrameData}
-            embedded
-            compactEmbedded
-            minScale={0.2}
-            // Each solved artifact already bakes the rotor at its sweep
-            // angle. A second SVG rotation would double the motion and
-            // make the physical magnet arcs jump between frames.
-            rotorAngleDeg={0}
-            // The A-C-B winding belt maps increasing source angle to a
-            // clockwise field in this SVG convention. At 0° electrical,
-            // the stator N axis is approximately +90° mechanical.
-            statorFieldAngleDeg={90 - renderedFrameAngle}
-            statorPoleLabelsFromField={fieldSource === 'stator'}
-            // Permanent-magnet polarity belongs to the rotor, not to the
-            // instantaneous combined B field. The solved mesh is already
-            // rotated, so anchor N to that baked rotor angle every frame.
-            // Solver mesh +angle is opposite the displayed electrical
-            // direction, hence the negative sign.
-            magnetPolarityHintDeg={-renderedFrameAngle}
-            tutorialOverlayMode="flux"
-            showMagnetizationLabels
-            shaftRadiusMm={LESSON_TWO_SHAFT_RADIUS_MM}
-            splitConcentratedSlotWindings
-            toolbarMode="zoom-only"
-            zoomControlsSlot={zoomSlot}
-            showMeshEdges={showMeshOverlay}
-            showFieldIntensity={showFluxDensity}
-            smoothFieldIntensity
-            fieldLinesVisible={showFieldLines}
-          />
+        return activeFieldPlot ? (
+          <div className="public-solved-field-canvas lesson-nine-solved-field-canvas">
+            <FieldResultPlot
+              plot={activeFieldPlot}
+              highResolutionPlot={activeFieldPlot}
+              probeEnabled
+              showProbeVector
+              showFloatingProbe={false}
+              onProbeChange={handleFieldProbeChange}
+              geometry={motorGeometryPreview}
+              magnetRotationDeg={fieldMechanicalAngleDeg}
+              showMagnets={showFieldMagnets}
+              showStatistics={false}
+              magnifier={fieldMagnifier}
+              fitScale={FIELD_FIT_LIKE_MOTOR_CANVAS}
+              rotorMarkDeg={fieldMechanicalAngleDeg}
+              showAirgap={showFieldAirgap}
+              airgapInnerRadiusMm={rotorAirgapBoundaryRadiusMm(threeDMotorConfig)}
+              showMagnetPolarityLabels={showFieldMagnetLabels}
+              magnetReference={fieldSource === 'stator'}
+              toothPoleStrengths={fieldToothPoleStrengths}
+              statorPolarityProfile={activeFieldPlot.airgap_brbt}
+              statorInnerRadiusMm={threeDMotorConfig.stator.ID_mm / 2}
+              poles={threeDMotorConfig.rotor.pole_count}
+              showHeatmap={showFluxDensity}
+              showMesh={showMeshOverlay}
+              showFieldLines={showFieldLines}
+              showFluxLines={showContourLines}
+              fieldLineDensity={fieldArrowDensity}
+              colorRangeMode={fieldColorRangeMode}
+              fixedScale={fixedFluxScaleFor(fieldScaleSource)}
+              onColorRangeModeChange={setFieldColorRangeMode}
+              showControls={false}
+              showHeading={false}
+              title={fieldSourceLabel}
+              describeProbe={describeFieldProbeCallback}
+              pmLines={fieldSource === 'rotor'}
+              navigationSlot={fieldZoomSlot}
+              phases={fieldPhaseView}
+            />
+          </div>
         ) : null;
       case 'frame-loading':
         return (
@@ -1110,7 +1355,7 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
             compactEmbedded
             minScale={0.2}
             shaftRadiusMm={LESSON_TWO_SHAFT_RADIUS_MM}
-            splitConcentratedSlotWindings
+            concentratedWinding={LESSON_NINE_WINDING}
             showMeshEdges={showMeshOverlay}
             toolbarMode="zoom-only"
             zoomControlsSlot={zoomSlot}
@@ -1120,7 +1365,7 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
         return (
           <div className="learning-mesh-placeholder">
             {solveStatus === 'running' ? <div className="learning-spinner" /> : null}
-            <strong>{solveStatus === 'running' ? 'Generating Gmsh mesh…' : 'Ready to solve'}</strong>
+            <strong>{solveStatus === 'running' ? 'Generating mesh…' : 'Ready to solve'}</strong>
             <span>{solveStatus === 'running'
               ? 'Meshing the full motor before the balanced field sweep starts automatically.'
               : 'One solve builds the mesh, traces the field, and computes the torque waveform.'}</span>
@@ -1129,13 +1374,53 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
     }
   };
 
-  // The canvas controls, in the same dock as the motor workspace. The field
-  // and mesh layers belong to the 2D solve, so they are greyed out until there
-  // is a solved field to draw and while the 3D machine is shown.
+  // The canvas controls, in the same dock as the motor workspace. In Design 2D
+  // and 3D, the dock carries the same motor console (Overlay, Show, Spin, plus
+  // Explode, Outside in, and Parts in 3D); in Solve 2D after solving, it shows
+  // the same Field / Show / More controls as the main motor solve view, and
+  // Spin plays the solved turn there too, beside the motor it moves.
   const renderViewDock = () => {
-    const meshViewerShown = canvasPicture === 'field' || canvasPicture === 'mesh';
+    const meshPreviewShown = canvasPicture === 'mesh';
     const fieldShown = canvasPicture === 'field';
-    const layerTitle = (title: string) => (showThreeD ? 'Switch to the 2D view to change this' : title);
+    const design2dShown = canvasPicture === 'diagram';
+    const motorConsoleShown = showThreeD || design2dShown;
+    const solvedNow = solveStatus === 'complete';
+    const fieldDockShown = !showThreeD && lessonStage === 'solve' && solvedNow;
+    const spinActive = solvedNow ? playing : previewSpinning;
+    const handleSpinToggle = () => {
+      if (solvedNow) {
+        if (playing) setPlaying(false);
+        else if (inspectionAngle !== null) setPlaying(true);
+        else playCycle();
+      } else {
+        setPreviewSpinning((value) => !value);
+      }
+    };
+    const handleSpinStop = () => {
+      if (solvedNow) {
+        setPlaying(false);
+        setInspectionAngle(0);
+      } else {
+        setPreviewSpinning(false);
+        setPreviewAngleDeg(0);
+      }
+    };
+    const overlayOptions = showThreeD
+      ? MOTOR_OVERLAY_OPTIONS.filter(([overlay]) => overlay !== 'dimensions')
+      : MOTOR_OVERLAY_OPTIONS;
+    const fieldPhasesOn = showPhases && Boolean(fieldPhaseCycle);
+    const fieldMoreLayersOn = [
+      fieldPhasesOn && showCoilColors,
+      fieldMagnifier,
+      showFieldMagnets,
+      showMeshOverlay,
+      showFieldAirgap,
+      showFieldMagnets && showFieldMagnetLabels,
+      fieldToothPolesAvailable && showToothPoles,
+    ].filter(Boolean).length;
+    const fieldControlsDisabled = !fieldShown || fieldSourceStatus === 'loading';
+    const playbackLocked = !playbackAngles.length || fieldSourceStatus === 'loading';
+
     return (
       <LessonDock
         tabs={[
@@ -1144,36 +1429,381 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
         ]}
         tab={showThreeD ? '3d' : '2d'}
         onTab={(tab) => setShowThreeD(tab === '3d')}
-        end={meshViewerShown
-          ? <span ref={setZoomSlot} />
-          : solveStatus !== 'complete' ? 'Solve to see the field' : undefined}
+        end={showThreeD
+          ? (
+            <button
+              type="button"
+              className="public-dock-reset-view"
+              title="Reset the 3D camera"
+              onClick={() => setThreeResetSignal((value) => value + 1)}
+            >
+              Reset view
+            </button>
+          )
+          : design2dShown
+            ? <span className="public-dock-nav-slot" ref={setMotorNavSlot} />
+            : fieldDockShown
+              ? <span className="public-field-zoom-slot" ref={setFieldZoomSlot} />
+              : meshPreviewShown
+                ? <span ref={setZoomSlot} />
+                : !solvedNow ? 'Solve to see the field' : undefined}
       >
-        <LessonDockGroup label="Show">
-          <LessonDockToggle
-            pressed={showFieldLines}
-            onChange={setShowFieldLines}
-            disabled={!fieldShown}
-            title={layerTitle('Lines that follow the direction of the field')}
-          >
-            Field lines
-          </LessonDockToggle>
-          <LessonDockToggle
-            pressed={showFluxDensity}
-            onChange={setShowFluxDensity}
-            disabled={!fieldShown}
-            title={layerTitle('Colour by field strength, |B|')}
-          >
-            Flux density
-          </LessonDockToggle>
-          <LessonDockToggle
-            pressed={showMeshOverlay}
-            onChange={setShowMeshOverlay}
-            disabled={!meshViewerShown}
-            title={layerTitle('The triangles the solver divides the motor into')}
-          >
-            Mesh
-          </LessonDockToggle>
-        </LessonDockGroup>
+        {motorConsoleShown ? (
+          <div className={`lesson-nine-motor-console${showThreeD ? ' is-3d' : ' is-2d'}`}>
+            <span className="vc-group public-view-modes" role="group" aria-label="Display layers">
+              <span className="public-dock-group-label" aria-hidden="true">Overlay</span>
+              <span className="public-dock-segmented">
+                {overlayOptions.map(([overlay, label, what]) => (
+                  <button
+                    key={overlay}
+                    type="button"
+                    aria-pressed={viewOverlays[overlay]}
+                    title={`${viewOverlays[overlay] ? 'Hide' : 'Show'} the ${what}`}
+                    onClick={() => toggleViewOverlay(overlay)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
+            </span>
+
+            <span className="vc-group public-view-toggles" role="group" aria-label="Display toggles">
+              <span className="public-dock-group-label" aria-hidden="true">Show</span>
+              <button
+                type="button"
+                className="public-dock-toggle"
+                aria-pressed={showPhases}
+                title={showPhases ? 'Stop shading the winding by phase current' : 'Shade the winding by phase current as the rotor turns'}
+                onClick={() => {
+                  if (!showPhases) setShowCoilColors(true);
+                  setShowPhases((shown) => !shown);
+                }}
+              >
+                Phases
+              </button>
+              <button
+                type="button"
+                className="public-dock-toggle"
+                aria-pressed={showToothPoles}
+                title={showToothPoles ? 'Hide the stator teeth\'s N / S poles' : 'Show each stator tooth\'s N / S pole as the rotor turns'}
+                onClick={() => setShowToothPoles((shown) => !shown)}
+              >
+                Tooth poles
+              </button>
+              <button
+                type="button"
+                className="public-dock-toggle"
+                aria-pressed={showCoilColors}
+                title={showCoilColors ? 'Draw every coil in one plain color, to follow the N / S fields' : 'Color each coil by its phase'}
+                onClick={() => setShowCoilColors((shown) => !shown)}
+              >
+                Coil colors
+              </button>
+            </span>
+
+            <span className="vc-group public-preview-transport" role="group" aria-label="Rotor preview">
+              <span className="public-dock-group-label" aria-hidden="true">Spin</span>
+              <button
+                type="button"
+                className="public-field-transport-play"
+                aria-label={spinActive ? 'Pause preview' : 'Play preview'}
+                onClick={handleSpinToggle}
+              >
+                {spinActive ? 'Ⅱ' : '▶'}
+              </button>
+              <button
+                type="button"
+                className="public-field-transport-play"
+                aria-label="Stop and reset preview"
+                onClick={handleSpinStop}
+              >
+                ■
+              </button>
+              <RpmField
+                value={motorViewActiveRpm}
+                min={solvedNow ? PUBLIC_FIELD_PLAYBACK_MIN_RPM : 0.1}
+                max={solvedNow ? PUBLIC_FIELD_PLAYBACK_MAX_RPM : 100}
+                label="Speed"
+                ariaLabel="Preview speed (RPM)"
+                  title="Preview speed (not the solve operating point). Type 0.1 to 100 or use the arrows; Shift+arrow steps by 10."
+                onChange={(rpm) => {
+                  if (solvedNow) setPlaybackRpm(rpm);
+                  else setPreviewRpm(rpm);
+                }}
+              />
+            </span>
+
+            {showThreeD && <span className="public-dock-3d-slot" ref={setDock3dSlot} />}
+
+            {showThreeD && (
+              <span className="vc-group public-explode-controls" role="group" aria-label="Exploded view">
+                <span className="public-dock-group-label" aria-hidden="true">Explode</span>
+                <button
+                  type="button"
+                  className="public-dock-toggle"
+                  aria-pressed={threeExplodedAmount > 0.04}
+                  title={threeExplodedAmount > 0.04 ? 'Assemble the motor' : 'Explode the motor into its parts'}
+                  onClick={() => setThreeExplodedAmount((value) => (value > 0.04 ? 0 : 1))}
+                >
+                  Exploded
+                </button>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={Math.round(threeExplodedAmount * 100)}
+                  aria-label="Exploded view amount"
+                  title={`Exploded view: ${Math.round(threeExplodedAmount * 100)}%`}
+                  onChange={(event) => setThreeExplodedAmount(Number(event.target.value) / 100)}
+                />
+                <output aria-live="polite">{Math.round(threeExplodedAmount * 100)}%</output>
+              </span>
+            )}
+          </div>
+        ) : fieldDockShown ? (
+          <div className="public-field-dock lesson-nine-field-dock">
+            <div className="public-field-dock-controls" role="toolbar" aria-label="Field display">
+              <div className="public-field-control-cluster">
+                <span>Field</span>
+                <div className="public-field-source-controls" role="group" aria-label="Field composition">
+                  <button
+                    type="button"
+                    aria-label="Resultant field, permanent magnets plus stator current"
+                    title="Permanent magnets plus stator current"
+                    aria-pressed={fieldSource === 'combined'}
+                    disabled={fieldSourceStatus === 'loading'}
+                    onClick={() => void selectFieldSource('combined')}
+                  >
+                    <strong>Resultant</strong>
+                  </button>
+                  <span className="public-field-source-pair" role="group" aria-label="Separate fields: PM or Stator">
+                    <button
+                      type="button"
+                      className="is-pm"
+                      aria-label="PM-only field, zero current"
+                      title="Exact zero-current Magneto2D field"
+                      aria-pressed={fieldSource === 'rotor'}
+                      disabled={fieldSourceStatus === 'loading'}
+                      onClick={() => void selectFieldSource('rotor')}
+                    >
+                      <strong>PM</strong>
+                    </button>
+                    <button
+                      type="button"
+                      className="is-stator"
+                      aria-label="Stator-current-only field, permanent-magnet remanence disabled"
+                      title="Exact zero-remanence Magneto2D field"
+                      aria-pressed={fieldSource === 'stator'}
+                      disabled={fieldSourceStatus === 'loading'}
+                      onClick={() => void selectFieldSource('stator')}
+                    >
+                      <strong>Stator</strong>
+                    </button>
+                  </span>
+                </div>
+              </div>
+
+              <div className="public-field-control-cluster public-field-overlay-cluster">
+                <span>Show</span>
+                <div className="public-field-layer-controls public-field-layer-controls-inline" role="group" aria-label="Field solution overlays">
+                  <button
+                    type="button"
+                    aria-pressed={showFluxDensity}
+                    disabled={fieldControlsDisabled}
+                    title="Color by magnetic flux density, |B|"
+                    aria-label="Flux density"
+                    onClick={() => setShowFluxDensity((value) => !value)}
+                  >
+                    <i aria-hidden="true" />
+                    <span className="public-field-text-long">Flux density</span>
+                    <span className="public-field-text-short" aria-hidden="true">Flux</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={showFieldLines}
+                    disabled={fieldControlsDisabled}
+                    aria-label="Field arrows"
+                    title="Small arrows along the magnetic field B"
+                    onClick={() => setShowFieldLines((value) => !value)}
+                  >
+                    <i aria-hidden="true" />
+                    <span className="public-field-text-long">Field arrows</span>
+                    <span className="public-field-text-short" aria-hidden="true">Arrows</span>
+                  </button>
+                  {showFieldLines && (
+                    <span
+                      className="public-field-density-choice"
+                      role="group"
+                      aria-label="Field-arrow density"
+                      title="Arrow density: how closely the field arrows are spaced"
+                    >
+                      {FIELD_ARROW_DENSITY_STOPS.map((stop) => (
+                        <button
+                          key={stop}
+                          type="button"
+                          aria-pressed={fieldArrowDensity === stop}
+                          disabled={fieldControlsDisabled}
+                          aria-label={`${stop === 'low' ? 'Low' : stop === 'medium' ? 'Medium' : 'High'} arrow density`}
+                          onClick={() => setFieldArrowDensity(stop)}
+                        >
+                          <span className="public-field-density-long">{stop === 'low' ? 'Low' : stop === 'medium' ? 'Med' : 'High'}</span>
+                          <span className="public-field-density-short" aria-hidden="true">{stop === 'low' ? 'L' : stop === 'medium' ? 'M' : 'H'}</span>
+                        </button>
+                      ))}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-pressed={showContourLines}
+                    disabled={fieldControlsDisabled || !hasActiveContourLines}
+                    aria-label="Field lines"
+                    title={hasActiveContourLines
+                      ? 'Magnetic flux contour lines tracing closed flux paths'
+                      : 'Contour lines are not available on this frame'}
+                    onClick={() => setShowContourLines((value) => !value)}
+                  >
+                    <i aria-hidden="true" />
+                    <span className="public-field-text-long">Field lines</span>
+                    <span className="public-field-text-short" aria-hidden="true">Lines</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={fieldPhasesOn}
+                    disabled={fieldControlsDisabled || !fieldPhaseCycle}
+                    title={fieldPhaseCycle
+                      ? 'Coils by phase, which way their current flows at this position, and the A / B / C currents the solver applied'
+                      : 'Solve the motor to show the applied phase currents'}
+                    aria-label="Phases"
+                    onClick={() => setShowPhases((value) => !value)}
+                  >
+                    <i aria-hidden="true" />
+                    <span className="public-field-text-long">Phases</span>
+                    <span className="public-field-text-short" aria-hidden="true">Phases</span>
+                  </button>
+                </div>
+                <details className="public-field-layer-menu" {...fieldLayerMenu}>
+                  <summary>More{fieldMoreLayersOn > 0 && <em>{fieldMoreLayersOn} on</em>}</summary>
+                  <div className="public-field-layer-controls" role="group" aria-label="More field layers">
+                    <button
+                      type="button"
+                      aria-pressed={fieldMagnifier}
+                      disabled={fieldControlsDisabled}
+                      title="Show an enlarged view of the area under the pointer"
+                      onClick={() => setFieldMagnifier((value) => !value)}
+                    >
+                      <i aria-hidden="true" />Magnifier
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showFieldMagnets}
+                      disabled={fieldControlsDisabled}
+                      onClick={() => setShowFieldMagnets((value) => !value)}
+                    >
+                      <i aria-hidden="true" />{fieldSource === 'stator' ? 'PM reference' : 'Magnets'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showMeshOverlay}
+                      disabled={fieldControlsDisabled}
+                      onClick={() => setShowMeshOverlay((value) => !value)}
+                    >
+                      <i aria-hidden="true" />Mesh
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showFieldAirgap}
+                      disabled={fieldControlsDisabled}
+                      onClick={() => setShowFieldAirgap((value) => !value)}
+                    >
+                      <i aria-hidden="true" />Airgap
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showFieldMagnets && showFieldMagnetLabels}
+                      disabled={fieldControlsDisabled || !showFieldMagnets}
+                      title="Label the displayed rotor magnets N or S"
+                      onClick={() => setShowFieldMagnetLabels((value) => !value)}
+                    >
+                      <i aria-hidden="true" />Magnet labels
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={fieldToothPolesAvailable && showToothPoles}
+                      disabled={fieldControlsDisabled || !fieldToothPolesAvailable}
+                      title={fieldToothPolesAvailable
+                        ? 'Color each stator tooth red for north or blue for south at this position'
+                        : isPmOnlyField
+                          ? 'The PM-only field has zero stator current'
+                          : 'Tooth poles need stator tooth geometry and recorded winding currents with nonzero excitation'}
+                      onClick={() => setShowToothPoles((value) => !value)}
+                    >
+                      <i aria-hidden="true" />Tooth poles
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={fieldPhasesOn && showCoilColors}
+                      disabled={fieldControlsDisabled || !fieldPhasesOn}
+                      title={!fieldPhasesOn
+                        ? 'Turn on Phases to color the coils by phase'
+                        : showCoilColors
+                          ? 'Hide the phase colors on the coils; the current marks and the A / B / C traces stay'
+                          : 'Outline each coil in its phase color'}
+                      onClick={() => setShowCoilColors((value) => !value)}
+                    >
+                      <i aria-hidden="true" />Coil colors
+                    </button>
+                  </div>
+                </details>
+              </div>
+
+              <div className="public-field-control-cluster lesson-nine-field-spin" role="group" aria-label="Solved turn playback">
+                <span>Spin</span>
+                <button
+                  type="button"
+                  className="public-field-transport-play"
+                  aria-label={playing ? 'Pause the solved turn' : 'Play the solved turn'}
+                  title={playing ? 'Pause' : 'Play the solved field through one turn of the rotor'}
+                  aria-pressed={playing}
+                  disabled={playbackLocked}
+                  onClick={handleSpinToggle}
+                >
+                  {playing ? 'Ⅱ' : '▶'}
+                </button>
+                <button
+                  type="button"
+                  className="public-field-transport-play"
+                  aria-label="Stop and go back to 0°"
+                  title="Stop and go back to 0°"
+                  disabled={playbackLocked}
+                  onClick={handleSpinStop}
+                >
+                  ■
+                </button>
+                <RpmField
+                  value={playbackRpm}
+                  min={PUBLIC_FIELD_PLAYBACK_MIN_RPM}
+                  max={PUBLIC_FIELD_PLAYBACK_MAX_RPM}
+                  label="Speed"
+                  ariaLabel="Playback speed (rpm)"
+                  title="Visual playback speed, not the speed of the reading. Type 0.1 to 100 or use the arrows."
+                  onChange={setPlaybackRpm}
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <LessonDockGroup label="Show">
+            <LessonDockToggle
+              pressed={showMeshOverlay}
+              onChange={setShowMeshOverlay}
+              disabled={!meshPreviewShown}
+              title="The triangles the solver divides the motor into"
+            >
+              Mesh
+            </LessonDockToggle>
+          </LessonDockGroup>
+        )}
       </LessonDock>
     );
   };
@@ -1190,18 +1820,35 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
   );
 
   const windingCard = (
-    <section className="lesson-nine-phase-card" aria-label="Concentrated tooth-coil phase assignment">
+    <section className="lesson-nine-phase-card" aria-label="Full-pitch winding, one phase per slot">
       <div>
         <span>Winding topology</span>
-        <strong>One phase coil per tooth</strong>
+        <strong>One phase per slot, full pitch</strong>
       </div>
       <ol>
-        <li><b className="is-a">A+</b><em>tooth coil</em><b className="is-a">A−</b><em>tooth coil</em></li>
-        <li><b className="is-b">B+</b><em>tooth coil</em><b className="is-b">B−</b><em>tooth coil</em></li>
-        <li><b className="is-c">C+</b><em>tooth coil</em><b className="is-c">C−</b><em>tooth coil</em></li>
+        <li><b className="is-a">A+</b><em>slot 1</em><b className="is-a">A−</b><em>slot 4</em></li>
+        <li><b className="is-b">B+</b><em>slot 3</em><b className="is-b">B−</b><em>slot 6</em></li>
+        <li><b className="is-c">C+</b><em>slot 5</em><b className="is-c">C−</b><em>slot 2</em></li>
       </ol>
-      <p>The stator teeth stay steel gray. Phase colors identify only the copper coil sides in the slots: each tooth coil places one side in each neighboring slot, so every slot is split between two adjacent coils; ⊙/⊗ show current direction.</p>
+      <p>Each phase is a coil that goes down one slot and comes back up the slot opposite it, half a turn away. Its two sides always sit under opposite magnet poles, so their pushes add in full. Each slot holds one coil side; ⊙ and ⊗ show the current coming out of the screen or going into it. This is how coilEM’s Design view winds 2p/6s. Robot-joint motors use more poles, so each coil can wrap just one tooth, as in the 8p/12s example.</p>
     </section>
+  );
+
+  const toothShoeCard = (
+    <details className="lesson-nine-terms-disclosure lesson-nine-shoe-card">
+      <summary>Why stator teeth have shoes</summary>
+      <div className="lesson-lab-card" aria-label="Why stator teeth have shoes">
+        <p className="lesson-lab-note">
+          Notice the flared ledges at the bore tip of every stator tooth in both the 2D FEA mesh and 3D machine:
+        </p>
+        <ul>
+                <li><strong>Collect more airgap flux:</strong> widening the tooth face gives rotor flux a larger iron area to cross the airgap (lowering effective gap reluctance) without stealing slot area from the copper behind it.</li>
+                <li><strong>Hold the coils in place:</strong> the overhanging tips narrow each slot mouth into a semi-closed opening that retains the windings and wedges against magnetic and vibration forces.</li>
+                <li><strong>Smooth the airgap field:</strong> smaller slot openings soften abrupt reluctance dips between teeth, cutting high-order slot harmonics and rotor eddy losses while keeping room to insert wire.</li>
+                <li><strong>Mind the trade-off:</strong> switch on <strong>Flux density (0–2 T)</strong> to watch the shoe tips: if shoes are too thin or too close together, their corners saturate early and flux leaks tip-to-tip across the slot mouth instead of linking the rotor.</li>
+        </ul>
+      </div>
+    </details>
   );
 
   const solved = solveStatus === 'complete';
@@ -1211,7 +1858,7 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
       kicker="Inspect"
       title={solved ? 'Solved results' : 'Nothing solved yet'}
       summary={solved
-        ? 'The torque keeps one direction for the whole turn and pulses six times.'
+        ? 'The torque keeps one average direction across the turn and pulses six times.'
         : 'One solve builds the mesh, traces the field, and computes the torque waveform.'}
       label="Lesson evidence and solved results"
       // A finished solve brings the new charts to the top of the card.
@@ -1235,6 +1882,59 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
 
       {solved ? (
         <div className="lesson-nine-results-stack">
+          <section
+            className={`lesson-nine-probe-card${fieldProbeReading ? ` is-${fieldProbeReading.description.saturationTone}` : ' is-idle'}`}
+            aria-label="Live cursor B-field probe"
+          >
+            <div className="lesson-nine-probe-head">
+              <div>
+                <span>Live cursor probe</span>
+                {fieldProbeReading ? <em>{fieldProbeReading.description.regionLabel}</em> : null}
+              </div>
+              <small>
+                {fieldProbeReading && fieldProbeReading.probe.xMm != null && fieldProbeReading.probe.yMm != null
+                  ? `(${fieldProbeReading.probe.xMm.toFixed(1)}, ${fieldProbeReading.probe.yMm.toFixed(1)}) mm`
+                  : (showThreeD || lessonStage !== 'solve' ? 'Switch to 2D Solve' : 'Hover 2D field')}
+              </small>
+            </div>
+            {fieldProbeReading ? (() => {
+              const { probe, description } = fieldProbeReading;
+              const formattedB = probe.bMagT >= 0.01
+                ? `${probe.bMagT.toFixed(3)} T`
+                : `${(probe.bMagT * 1e3).toFixed(2)} mT`;
+              const dirText = probe.bxT !== null && probe.byT !== null && probe.bMagT > 1e-6
+                ? `${Math.round((Math.atan2(probe.byT, probe.bxT) * 180) / Math.PI)}°`
+                : '—';
+              const signedT = (v: number | null) => (v === null ? '—' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`);
+              return (
+                <>
+                  <div className="lesson-nine-probe-metrics">
+                    <div>
+                      <span>Flux |B|</span>
+                      <strong className="is-amber">{formattedB}</strong>
+                    </div>
+                    <div>
+                      <span>Angle</span>
+                      <strong>{dirText}</strong>
+                    </div>
+                    <div>
+                      <span>Bx / By (T)</span>
+                      <strong className="is-components">{signedT(probe.bxT)} / {signedT(probe.byT)}</strong>
+                    </div>
+                  </div>
+                  <p className="lesson-nine-probe-note">
+                    {description.materialLabel} · {description.saturationLabel}
+                  </p>
+                </>
+              );
+            })() : (
+              <p className="lesson-nine-probe-hint">
+                {showThreeD || lessonStage !== 'solve'
+                  ? 'Switch to the solved 2D field and hover anywhere to inspect |B| and its direction.'
+                  : 'Hover anywhere on the solved 2D field to probe local flux density |B| and direction.'}
+              </p>
+            )}
+          </section>
           <TrendChart
             waveform={solveResult?.torque_waveform}
             selectedAngleDeg={selectedFrameAngle}
@@ -1244,24 +1944,32 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
             selectedAngleDeg={selectedFrameAngle}
             currentMagnitude={currentMagnitude}
           />
+          {lessonStage !== 'design' ? toothShoeCard : null}
         </div>
       ) : null}
 
       {lessonStage === 'design' ? (
         <>
           {windingCard}
+          {toothShoeCard}
           <section className="lesson-lab-card" aria-label="About the picture">
             <h3>2p/6s SPM baseline</h3>
-            <p className="lesson-lab-note">The gray sectors are electrical-steel teeth. A/B/C colors mark the copper sides sharing each of the six slots, matching the 3D machine and the main motor designer.</p>
+            <p className="lesson-lab-note"><strong>SPM</strong> stands for <em>Surface Permanent Magnet</em> (magnets glued on the outside of the rotor steel). With 2 poles (1 pole pair, p = 1), one mechanical turn equals one 360° electrical cycle (θₑ = p·θₘ). The gray sectors are steel teeth with flared bore shoes; A/B/C colors mark the copper coil sides tucked behind them.</p>
           </section>
-          <LessonOutline
-            steps={LESSON_TWO_STAGES.map((item) => ({ id: item.id, label: item.title, detail: item.summary }))}
-            currentId={lessonStage}
-          />
         </>
       ) : null}
 
-      <LessonTerms terms={LESSON_NINE_TERMS} />
+      <details className="lesson-nine-terms-disclosure">
+        <summary>Reference · Terms ({LESSON_NINE_TERMS.length})</summary>
+        <dl className="lesson-nine-terms-list">
+          {LESSON_NINE_TERMS.map((item, index) => (
+            <div key={index}>
+              <dt>{item.term}</dt>
+              <dd>{item.definition}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
 
       <details className="magnetic-circuit-details">
         <summary>Details · {lessonStage === 'design' ? 'machine settings' : 'winding and machine settings'}</summary>
@@ -1278,6 +1986,8 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
     </LessonLabPanel>
   );
 
+  const onRestart = React.useContext(LessonRestartContext);
+
   if (lessonCheckOpen) {
     return (
       <LessonLab className="magnetic-circuit-lab">
@@ -1288,28 +1998,50 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
           </LessonLabViewport>
         </LessonLabStage>
         <LessonLabPanel
+          goal={goalCard}
           side="do"
           kicker="Experiment · Check"
-          title="Can you connect the motor geometry to its torque waveform?"
+          title="Knowledge check"
           label="Knowledge check"
           footer={(
-            <LessonNextStep
-              hint={knowledgePassed
-                ? 'Lesson complete. Continue when you are ready.'
-                : `Answer all ${MAGNETIC_CIRCUIT_KNOWLEDGE_CHECK.length} questions to complete Lesson 9.`}
-            >
+            <LessonNextStep restart={false}>
               {knowledgePassed ? (
-                <a className="learning-primary-button" href="/tutorials/lesson-10">Next lesson</a>
+                <a className="learning-primary-button" href="/tutorials/back-emf">Next: BEMF &amp; Voltage Headroom →</a>
+              ) : (
+                <button type="button" className="learning-primary-button" disabled>Complete check →</button>
+              )}
+              {openInWorkspace ? (
+                <button
+                  type="button"
+                  className="learning-ghost-button"
+                  onClick={() => openInWorkspace(threeDMotorConfig, 'Lesson 8 · 2p/6s Three-Phase Motor')}
+                >
+                  Open this motor in coilEM →
+                </button>
               ) : null}
               <div className="lesson-lab-next-row">
-                <LessonLink onClick={() => setLessonCheckOpen(false)}>← Review experiment</LessonLink>
+                <LessonLink variant="back" onClick={() => setLessonCheckOpen(false)}>← Solve</LessonLink>
                 <LessonLink onClick={onBackToCatalog}>All lessons</LessonLink>
+                {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
               </div>
             </LessonNextStep>
           )}
         >
-          {goalCard}
-          <p className="lesson-lab-note">Use the six winding sides, resolved magnetic circuit, and solved rotor-angle sweep.</p>
+          <LessonAccordion
+            resetKey="check"
+            recommendedId="check"
+            items={[
+              {
+                id: 'check',
+                label: 'Connect geometry to torque waveform',
+                status: knowledgePassed ? 'done' : 'active',
+                summary: knowledgePassed ? 'Passed ✓' : `${MAGNETIC_CIRCUIT_KNOWLEDGE_CHECK.length} questions`,
+                content: (
+                  <p className="lesson-lab-note">Use the six winding sides, magnetic circuit, and solved rotor-angle sweep to answer all {MAGNETIC_CIRCUIT_KNOWLEDGE_CHECK.length} questions.</p>
+                ),
+              },
+            ]}
+          />
         </LessonLabPanel>
       </LessonLab>
     );
@@ -1317,151 +2049,224 @@ export const LearningMotorMagneticCircuit: React.FC<LearningMotorMagneticCircuit
 
   const sourceLocked = showThreeD || !solved || fieldSourceStatus === 'loading';
   const playerLocked = !playbackAngles.length || fieldSourceStatus === 'loading';
-  const coachLine = lessonStage === 'design'
-    ? 'Set the geometry, then solve—the mesh is generated automatically.'
-    : solved
-      ? 'The field and torque waveform are ready to inspect.'
-      : 'Build the mesh and sweep one balanced electrical cycle.';
 
   return (
     <LessonLab className="magnetic-circuit-lab">
       {inspectPanel}
       <LessonLabStage>
         <LessonLabCanvas>
-          <LessonLabViewport
-            label={canvasLabel}
-            hint={canvasPicture === 'diagram' ? 'Six winding sides · two rotor magnets' : undefined}
-          >
-            <div className="magnetic-circuit-picture">{renderCanvasPicture()}</div>
+          <LessonLabViewport label={canvasLabel}>
+            <div className={`magnetic-circuit-picture${showDimensionReadout && dimensionAnnotations.length > 0 ? ' has-dimension-readout' : ''}`}>
+              {renderCanvasPicture()}
+            </div>
           </LessonLabViewport>
           {renderViewDock()}
         </LessonLabCanvas>
       </LessonLabStage>
       <LessonLabPanel
+        goal={goalCard}
         side="do"
         kicker={`Experiment · ${activeStageItem.title}`}
         title="2p/6s motor lab"
         label="Motor experiment"
         footer={(
-          <LessonNextStep hint={coachLine}>
+          <LessonNextStep restart={false}>
             {lessonStage === 'solve' && solved ? (
-              <button
-                type="button"
-                className="learning-primary-button"
-                disabled={fieldSourceStatus === 'loading'}
-                onClick={() => {
-                  setPlaying(false);
-                  setLessonCheckOpen(true);
-                }}
-              >
-                Continue to check
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="learning-primary-button"
+                  disabled={fieldSourceStatus === 'loading'}
+                  onClick={() => {
+                    setPlaying(false);
+                    setLessonCheckOpen(true);
+                  }}
+                >
+                  Next: Check →
+                </button>
+                {openInWorkspace ? (
+                  <button
+                    type="button"
+                    className="learning-ghost-button"
+                    onClick={() => openInWorkspace(threeDMotorConfig, 'Lesson 8 · 2p/6s Three-Phase Motor')}
+                  >
+                    Open in coilEM workspace →
+                  </button>
+                ) : null}
+              </>
             ) : (
               <button type="button" className="learning-primary-button" onClick={handlePrimaryAdvance}>
                 {primaryActionLabel}
               </button>
             )}
+            <div className="lesson-lab-next-row">
+              {lessonStage === 'solve' ? (
+                <LessonLink
+                  variant="back"
+                  onClick={() => {
+                    if (solveStatus === 'running') handleCancelSolve();
+                    setLessonStage('design');
+                  }}
+                >
+                  ← Design
+                </LessonLink>
+              ) : null}
+              <LessonLink onClick={onBackToCatalog}>{lessonStage === 'solve' ? 'All lessons' : '← All lessons'}</LessonLink>
+              {onRestart ? <LessonLink onClick={onRestart}>Restart</LessonLink> : null}
+            </div>
           </LessonNextStep>
         )}
       >
-        {goalCard}
         {lessonStage === 'design' ? (
-          <section className="lesson-lab-card magnetic-circuit-controls" aria-label="Design settings">
-            <h3>Design settings</h3>
-            {MAGNETIC_CIRCUIT_DESIGN_FIELDS.map((field) => (
-              <label key={field.key} className="learning-setting-field">
-                <span>{field.label}</span>
-                <div>
-                  <input
-                    type="number"
-                    min={field.min}
-                    max={field.max}
-                    step={field.step}
-                    value={designSettings[field.key]}
-                    onChange={(event) => handleDesignSettingChange(field.key, event.currentTarget.valueAsNumber)}
-                    disabled={meshStatus === 'meshing' || solveStatus === 'running'}
-                  />
-                  <em>{field.unit}</em>
-                </div>
-                <input
-                  className="learning-setting-range"
-                  type="range"
-                  aria-label={`${field.label} slider`}
-                  min={field.min}
-                  max={field.max}
-                  step={field.step}
-                  value={designSettings[field.key]}
-                  onChange={(event) => handleDesignSettingChange(field.key, Number(event.currentTarget.value))}
-                  disabled={meshStatus === 'meshing' || solveStatus === 'running'}
-                />
-              </label>
-            ))}
-          </section>
+          <LessonAccordion
+            resetKey="design"
+            recommendedId="geometry"
+            items={[
+              {
+                id: 'geometry',
+                label: 'Motor geometry settings',
+                status: 'active',
+                summary: `g ${designSettings.airgapMm} mm · h ${designSettings.magnetThicknessMm} mm`,
+                content: (
+                  <section className="lesson-lab-card magnetic-circuit-controls" aria-label="Design settings">
+                    {changedDesignKey ? (
+                      <p className="lesson-lab-note">
+                        One setting changed.{' '}
+                        <button type="button" className="learning-ghost-button" onClick={resetDesignSettings}>Reset baseline</button>
+                      </p>
+                    ) : null}
+                    {designFields.map((field) => {
+                      const fieldDimension: DimensionId = field.key === 'airgapMm'
+                        ? 'airgap'
+                        : field.key === 'magnetThicknessMm'
+                          ? 'magnet-thickness'
+                          : 'magnet-width';
+                      return (
+                        <label
+                          key={field.key}
+                          className="learning-setting-field"
+                          onFocus={() => setEditingDimension(fieldDimension)}
+                          onBlur={() => setEditingDimension((current) => (current === fieldDimension ? null : current))}
+                          onPointerEnter={() => setEditingDimension(fieldDimension)}
+                          onPointerLeave={() => setEditingDimension((current) => (current === fieldDimension ? null : current))}
+                        >
+                          <span>{field.label}</span>
+                          <div>
+                            <input
+                              type="number"
+                              min={field.min}
+                              max={field.max}
+                              step={field.step}
+                              value={designSettings[field.key]}
+                              onChange={(event) => handleDesignSettingChange(field.key, event.currentTarget.valueAsNumber)}
+                              disabled={meshStatus === 'meshing' || solveStatus === 'running' || Boolean(changedDesignKey && changedDesignKey !== field.key)}
+                            />
+                            <em>{field.unit}</em>
+                          </div>
+                          <input
+                            className="learning-setting-range"
+                            type="range"
+                            aria-label={`${field.label} slider`}
+                            min={field.min}
+                            max={field.max}
+                            step={field.step}
+                            value={designSettings[field.key]}
+                            onChange={(event) => handleDesignSettingChange(field.key, Number(event.currentTarget.value))}
+                            disabled={meshStatus === 'meshing' || solveStatus === 'running' || Boolean(changedDesignKey && changedDesignKey !== field.key)}
+                          />
+                        </label>
+                      );
+                    })}
+                  </section>
+                ),
+              },
+              {
+                id: 'topology',
+                label: '2p/6s baseline & run plan',
+                status: 'pending',
+                summary: `2p / 6s · ${designSettings.magnetArcPct}% arc · ${currentMagnitude.toFixed(0)} A`,
+                content: (
+                  <p className="lesson-lab-note">
+                    Surface-PM rotor (N42) inside a 6-slot, full-pitch 3-phase stator (M350-50A). Click <strong>Solve motor</strong> below to build the mesh and sweep rotor angles.
+                  </p>
+                ),
+              },
+            ]}
+          />
         ) : (
           <>
-            <section className="lesson-lab-card magnetic-circuit-controls" aria-label="Field controls">
-              <h3>Field controls</h3>
-              <label className="learning-slider">
-                <span><strong>Phase current</strong><em>{currentMagnitude.toFixed(1)} A</em></span>
-                <input
-                  type="range"
-                  aria-label="Phase current"
-                  min={MAGNETIC_CIRCUIT_PHASE_CURRENT.min}
-                  max={MAGNETIC_CIRCUIT_PHASE_CURRENT.max}
-                  step={MAGNETIC_CIRCUIT_PHASE_CURRENT.step}
-                  value={currentMagnitude}
-                  onChange={(event) => handlePhaseCurrentChange(Number(event.target.value))}
-                  disabled={solveStatus === 'running'}
-                />
-              </label>
-              <div className="magnetic-circuit-control">
-                <span>Field source</span>
-                <LessonSegmented
-                  stretch
-                  label="Magnetic field source"
-                  value={fieldSource}
-                  onChange={(source) => { void selectFieldSource(source); }}
-                  options={LESSON_NINE_FIELD_SOURCES.map((source) => ({
-                    ...source,
-                    disabled: sourceLocked,
-                    title: showThreeD
-                      ? 'Switch to the 2D view to change this'
-                      : solved ? undefined : 'Solve the motor first',
-                  }))}
-                />
-              </div>
-              {solved ? (
-                <>
-                  <label className="learning-slider">
-                    <span><strong>Electrical angle</strong><em>{selectedFrameAngle.toFixed(1)}°</em></span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={playbackAngles.length}
-                      step={1}
-                      value={playbackFrameIndex}
-                      onChange={(event) => selectPlaybackFrame(Number(event.currentTarget.value))}
-                      aria-label="Solved motor electrical angle frame"
-                      disabled={playerLocked}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="magnetic-circuit-play"
-                    aria-pressed={playing}
-                    disabled={playerLocked}
-                    onClick={() => (playing ? setPlaying(false) : playCycle())}
-                  >
-                    {playing ? 'Pause cycle' : 'Play cycle'}
-                  </button>
-                </>
-              ) : null}
-            </section>
-            <p className={`lesson-lab-note${solveStale ? ' tutorial-stale-note' : ''}`}>
-              {solveStale
-                ? 'Inputs changed — re-solve to refresh the field.'
-                : 'After a solve, use the electrical-angle player to inspect every FEM frame and its torque.'}
-            </p>
+            <LessonAccordion
+              resetKey="solve"
+              recommendedId={solved ? 'playback' : 'drive'}
+              items={[
+                {
+                  id: 'drive',
+                  label: 'Phase current & field source',
+                  status: solved ? 'done' : 'active',
+                  summary: `${currentMagnitude.toFixed(1)} A · ${fieldSourceLabel}`,
+                  content: (
+                    <section className="lesson-lab-card magnetic-circuit-controls" aria-label="Field controls">
+                      <label className="learning-slider">
+                        <span><strong>Phase current</strong><em>{currentMagnitude.toFixed(1)} A</em></span>
+                        <input
+                          type="range"
+                          aria-label="Phase current"
+                          min={phaseCurrentRange.min}
+                          max={phaseCurrentRange.max}
+                          step={phaseCurrentRange.step}
+                          value={currentMagnitude}
+                          onChange={(event) => handlePhaseCurrentChange(Number(event.target.value))}
+                          disabled={solveStatus === 'running'}
+                        />
+                      </label>
+                      <div className="magnetic-circuit-control">
+                        <span>Field source</span>
+                        <LessonSegmented
+                          stretch
+                          label="Magnetic field source"
+                          value={fieldSource}
+                          onChange={(source) => { void selectFieldSource(source); }}
+                          options={LESSON_NINE_FIELD_SOURCES.map((source) => ({
+                            ...source,
+                            disabled: sourceLocked,
+                            title: showThreeD
+                              ? 'Switch to the 2D view to change this'
+                              : solved ? undefined : 'Solve the motor first',
+                          }))}
+                        />
+                      </div>
+                      {solveStale ? (
+                        <p className="lesson-lab-note tutorial-stale-note">Inputs changed. Re-solve to refresh the field.</p>
+                      ) : null}
+                    </section>
+                  ),
+                },
+                {
+                  id: 'playback',
+                  label: 'Electrical angle',
+                  status: solved ? 'active' : 'locked',
+                  summary: solved ? `${selectedFrameAngle.toFixed(1)}°${playing ? ' · playing' : ''}` : 'Solve first',
+                  content: (
+                    <section className="lesson-lab-card magnetic-circuit-controls" aria-label="Electrical angle">
+                      <label className="learning-slider">
+                        <span><strong>Electrical angle</strong><em>{selectedFrameAngle.toFixed(1)}°</em></span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={playbackAngles.length}
+                          step={1}
+                          value={playbackFrameIndex}
+                          onChange={(event) => selectPlaybackFrame(Number(event.currentTarget.value))}
+                          aria-label="Solved motor electrical angle frame"
+                          disabled={playerLocked}
+                        />
+                      </label>
+                      <p className="lesson-lab-note">To watch the rotor turn, press ▶ in Spin, under the motor.</p>
+                    </section>
+                  ),
+                },
+              ]}
+            />
             {solveError ? <p className="lesson-lab-error">{solveError}</p> : null}
           </>
         )}

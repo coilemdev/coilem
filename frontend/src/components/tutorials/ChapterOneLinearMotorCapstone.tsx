@@ -23,7 +23,7 @@ import { LinearMotorCapstone3D } from './LinearMotorCapstone3D';
 import { MeshViewer } from './MeshViewer';
 import type { MeshViewerPointLabel } from './MeshViewer';
 import type { LinearMotorCapstoneFieldData } from './lessonSolveTypes';
-import { useLessonSolveClient } from './lessonSolveClient';
+import { snapToGrid, useLessonInputGrid, useLessonSolveClient } from './lessonSolveClient';
 import { useLearningProgress } from './useLearningProgress';
 import { oneOf, useLessonSessionState } from './lessonSession';
 import './linear-motor-capstone.css';
@@ -62,11 +62,11 @@ const GOAL_DETAILS: Record<GoalPhase, string> = {
 // The vocabulary of the capstone, kept beside the measurements.
 const TERMS: readonly LessonTerm[] = [
   { term: 'Back iron', definition: 'The steel plate under the magnets. It carries the flux from one magnet to the next. Here it is electrical steel (grade M350-50A).' },
-  { term: 'Airgap', definition: 'The space between the magnets and the coil, in millimetres (mm). A smaller gap puts a stronger field on the coil.' },
+  { term: 'Airgap', definition: 'The space between the magnets and the coil, in millimeters (mm). A smaller gap puts a stronger field on the coil.' },
   { term: 'Flux density, |B|', definition: 'How strong the magnetic field is at one spot, in tesla (T).' },
   { term: 'Coil current', definition: 'The current in the winding, in amperes (A). A dot means it flows toward you, a cross means away from you. Changing the sign reverses it in every section.' },
-  { term: 'Conductor pitch', definition: 'The distance between neighbouring active sections, in mm. The active sections are the four straight parts of the coil that sit over the magnets.' },
-  { term: 'Useful field', definition: 'How much of the push on the four active sections adds up instead of cancelling. 100% means all four push the same way.' },
+  { term: 'Conductor pitch', definition: 'The distance between neighboring active sections, in mm. The active sections are the four straight parts of the coil that sit over the magnets.' },
+  { term: 'Useful field', definition: 'How much of the push on the four active sections adds up instead of canceling. 100% means all four push the same way.' },
   { term: 'Net force', definition: 'The sum of the forces on all four active sections, in newtons (N). 1 N = 1000 mN.' },
   { term: 'Saturation', definition: 'How close the back iron is to the most flux it can carry, in percent. Past 90%, extra current buys little extra force.' },
 ];
@@ -234,6 +234,10 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
   onHeaderProgressChange,
 }) => {
   const solveClient = useLessonSolveClient();
+  // On coilem.com the current and airgap step on the precomputed grid.
+  const webGrid = useLessonInputGrid().linearCapstone;
+  const currentRange = webGrid?.currentA ?? { min: 4, max: 12, step: 2 };
+  const gapRange = webGrid?.gapMm ?? { min: 2, max: 10, step: 0.5 };
   const { isLessonComplete, setLessonComplete } = useLearningProgress();
   // The step and the design choices are kept for the tab, so a reload or a
   // trip to the catalog comes back to the same machine. The solved field is
@@ -243,7 +247,7 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
   );
   const [viewMode, setViewMode] = React.useState<ViewMode>('2d');
   const [showFieldLines, setShowFieldLines] = React.useState(true);
-  const [showFluxDensity, setShowFluxDensity] = React.useState(false);
+  const [showFluxDensity, setShowFluxDensity] = React.useState(true);
   const [showMesh, setShowMesh] = React.useState(false);
   const [magnetOrientations, setMagnetOrientations] = useLessonSessionState<number[]>(
     LESSON_ID, 'magnetOrientations', [1, 1, 1, 1],
@@ -347,7 +351,7 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
     } catch (error) {
       if (solveRequestId.current !== requestId) return null;
       setFieldStatus('error');
-      setFieldError(error instanceof Error ? error.message : 'Magneto2D solve failed.');
+      setFieldError(error instanceof Error ? error.message : 'FEA solve failed.');
       return null;
     }
   }, [gapMm, magnetOrientations, solveClient, windingSpacingMm]);
@@ -362,8 +366,8 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
 
   const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
     eyebrow: 'Chapter 1 capstone',
-    lessonNumber: 5,
-    lessonCount: 5,
+    lessonNumber: 4,
+    lessonCount: 22,
     title: 'Make It Move',
     currentStepId: phase === 'complete' ? 'reveal' : phase,
     steps,
@@ -533,7 +537,7 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
   const insight = phase === 'build'
     ? trackTested
       ? trackReady
-        ? 'The active sections now add instead of cancelling.'
+        ? 'The active sections now add instead of canceling.'
         : 'The carriage sees competing forces. Change the track and test again.'
       : 'Arrange the magnetic track. The preview will not reveal a recipe.'
     : phase === 'move'
@@ -560,7 +564,7 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
     : null;
 
   // The canvas controls, in the same dock as the motor workspace. Before the
-  // first solve they are shown greyed out, so the canvas keeps its size. The
+  // first solve they are shown grayed out, so the canvas keeps its size. The
   // 3D machine draws the solved field too, but has no mesh to show.
   const unsolved = !fieldData;
   const viewDock = (
@@ -586,7 +590,7 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
           pressed={showFluxDensity}
           onChange={setShowFluxDensity}
           disabled={unsolved}
-          title="Colour by field strength, |B|"
+          title="Color by field strength, |B|"
         >
           Flux density
         </LessonDockToggle>
@@ -615,7 +619,7 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
     >
       {fieldStatus === 'solving' ? (
         <p className="lesson-lab-note" role="status">
-          Running Magneto2D… Meshing magnets, electrical steel back iron, and four winding sections.
+          Running FEA… Meshing magnets, electrical steel back iron, and four winding sections.
         </p>
       ) : null}
       <section className="linear-capstone-evidence-card" aria-label="Measurements">
@@ -686,7 +690,7 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
                 />
                 {energized && measuredForceX !== null && forceDirection !== 0 ? (
                   <div className={`linear-capstone-force-result${forceDirection > 0 ? ' is-right' : ' is-left'}`} role="status" aria-live="polite">
-                    <span>Magneto2D net force</span>
+                    <span>FEA net force</span>
                     <strong><b aria-hidden="true">{forceDirection > 0 ? '⟶' : '⟵'}</b>{formatForce(measuredForceX)}</strong>
                     <small>∫ winding J × B dV</small>
                   </div>
@@ -724,11 +728,10 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
                 {primaryLabel}
               </button>
             ) : (
-              <a className="learning-primary-button" href="/tutorials/lesson-6">Next lesson</a>
+              <a className="learning-primary-button" href="/tutorials/rotor-chase">Next lesson →</a>
             )}
             <div className="lesson-lab-next-row">
               <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
-              <LessonLink onClick={onBackHome}>Design start</LessonLink>
             </div>
           </LessonNextStep>
         )}
@@ -783,10 +786,10 @@ export const ChapterOneLinearMotorCapstone: React.FC<ChapterOneLinearMotorCapsto
         {phase === 'strengthen' || phase === 'reveal' || phase === 'complete' ? (
           <section className="linear-capstone-control-card">
             <label htmlFor="linear-capstone-current"><span>Coil current</span><strong>{currentA} A</strong></label>
-            <input id="linear-capstone-current" aria-label="Linear motor current" type="range" min="4" max="12" step="2" value={currentA} onChange={(event) => { setCurrentA(Number(event.target.value)); setEnergized(true); setRunOnce(false); invalidateField(); }} />
+            <input id="linear-capstone-current" aria-label="Linear motor current" type="range" min={currentRange.min} max={currentRange.max} step={currentRange.step} value={currentA} onChange={(event) => { setCurrentA(snapToGrid(Number(event.target.value), currentRange)); setEnergized(true); setRunOnce(false); invalidateField(); }} />
             <div className="linear-capstone-scale"><span>4 A</span><span>12 A</span></div>
             <label htmlFor="linear-capstone-gap"><span>Airgap</span><strong>{gapMm.toFixed(1)} mm</strong></label>
-            <input id="linear-capstone-gap" aria-label="Linear motor airgap" type="range" min="2" max="10" step="0.5" value={gapMm} onChange={(event) => { setGapMm(Number(event.target.value)); setEnergized(true); setRunOnce(false); invalidateField(); }} />
+            <input id="linear-capstone-gap" aria-label="Linear motor airgap" type="range" min={gapRange.min} max={gapRange.max} step={gapRange.step} value={gapMm} onChange={(event) => { setGapMm(snapToGrid(Number(event.target.value), gapRange)); setEnergized(true); setRunOnce(false); invalidateField(); }} />
             <div className="linear-capstone-scale"><span>2 mm</span><span>10 mm</span></div>
           </section>
         ) : null}

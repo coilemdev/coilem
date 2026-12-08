@@ -53,11 +53,18 @@ assert.equal(formatResistance(0.009761), '9.76 mΩ');
 assert.equal(formatResistance(1.234), '1.23 Ω');
 
 const cold = windingReadout(record, 20);
-assert.deepEqual(cold.map((row) => row.key), ['fill', 'resistance', 'turn']);
+assert.deepEqual(cold.map((row) => row.key), ['fill', 'resistance', 'terminal-resistance', 'turn']);
+// Between two leads: two windings in series for wye, one in parallel with the other two for delta.
+assert.equal(cold[2].text, formatResistance(2 * 0.009761));
+assert.equal(windingReadout(record, 20, 'delta')[2].text, formatResistance((2 / 3) * 0.009761));
+assert.match(windingReadout(record, 20, 'delta')[2].hint, /delta/);
 assert.equal(cold[0].text, '42% Cu');
+// An aluminium winding is not labelled as copper.
+assert.equal(windingReadout({ ...record, conductor: 'aluminum' }, 20)[0].text, '42% Al');
+assert.match(windingReadout({ ...record, conductor: 'aluminum' }, 20)[0].hint, /^Bare aluminium over/);
 assert.equal(cold[1].text, '9.76 mΩ');
 assert.equal(cold[1].tag, '20 °C');
-assert.equal(cold[2].text, '164 mm');
+assert.equal(cold[3].text, '164 mm');
 assert.match(cold[1].hint, /416 turns per phase in 8 paths/);
 const hot = windingReadout(record, 120);
 assert.equal(hot[1].text, '13.6 mΩ');

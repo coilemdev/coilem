@@ -11,6 +11,8 @@ from typing import Any
 
 import numpy as np
 
+from backend.winding_connection import terminal_values
+
 RESULT_FILE_SCHEMA = "coilem.client_result/v1"
 # The document `coilem solve` writes; Result.load reads it too.
 CLI_SOLVE_SCHEMA = "coilem.cli.solve/v1"
@@ -157,6 +159,41 @@ class Cogging:
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class Terminals:
+    """A run's values at the motor's three leads, as a datasheet quotes them.
+
+    coilEM solves and stores currents, voltages and resistance per winding:
+    ``Kt_Nm_per_A``, ``back_emf_fundamental_V`` and the phase resistance are
+    the same for a wye and a delta design. The connection sets what a drive
+    or a meter sees at the leads:
+
+    * wye: line current = winding current, line-to-line voltage = √3 × the
+      winding's, and two windings in series between two leads (2 R);
+    * delta: line current = √3 × winding current, line-to-line voltage = the
+      winding's, and 2/3 R between two leads.
+
+    ``Kt_Nm_per_A_rms_line`` is torque per rms line ampere, ``Ke_V_per_krpm``
+    the line-to-line rms back-EMF per 1000 rpm and ``Kv_rpm_per_V`` rpm per
+    line-to-line peak volt, the three constants the app's Results show. The
+    back-EMF is the fundamental's. The resistance is at the run's winding
+    temperature, and at 20 °C. A value the run did not compute is None.
+    """
+
+    connection: str
+    line_current_peak_A: float | None
+    line_current_rms_A: float | None
+    back_emf_line_to_line_rms_V: float | None
+    Kt_Nm_per_A_rms_line: float | None  # noqa: N815 - the app's symbol
+    Ke_V_per_krpm: float | None  # noqa: N815 - the app's symbol
+    Kv_rpm_per_V: float | None  # noqa: N815 - the app's symbol
+    line_to_line_resistance_ohm: float | None
+    line_to_line_resistance_20C_ohm: float | None  # noqa: N815 - 20 °C
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+
 class Result:
     """The result of one solve.
 
@@ -165,6 +202,10 @@ class Result:
     request that produced it. ``setup`` says which saved run setup the solve
     used (see :class:`SetupUse`), when known. Quantities that the run did not
     compute are None, for example ``cogging`` when cogging was not requested.
+
+    Currents, voltages and constants are per winding, as they are entered and
+    solved; ``terminals`` gives them at the motor's leads, which is where a
+    delta design differs from a wye one (see :class:`Terminals`).
     """
 
     __slots__ = ("data", "request", "setup")
@@ -221,7 +262,7 @@ class Result:
 
     @property
     def back_emf_fundamental_V(self) -> float | None:
-        """Fundamental of the phase back-EMF at the operating point's speed (RMS where the solver reports it)."""
+        """Fundamental of one winding's back-EMF at the operating point's speed, RMS (line-to-neutral for wye)."""
 
         return self._summary_number("back_emf_fundamental_V")
 
@@ -237,11 +278,27 @@ class Result:
 
     @property
     def Kt_Nm_per_A(self) -> float | None:  # noqa: N802 - the app's symbol
+        """Torque per peak winding ampere; ``terminals.Kt_Nm_per_A_rms_line`` is the datasheet value."""
+
         return self._summary_number("Kt_Nm_per_A")
 
     @property
     def Ke_Vs_per_rad_mech(self) -> float | None:  # noqa: N802 - the app's symbol
+        """Peak winding volts per mechanical rad/s; ``terminals.Ke_V_per_krpm`` is the datasheet value."""
+
         return self._summary_number("Ke_Vs_per_rad_mech")
+
+    @property
+    def connection(self) -> str:
+        """``"wye"`` or ``"delta"``: how the run's three windings connect to the drive."""
+
+        return self.terminals.connection
+
+    @property
+    def terminals(self) -> Terminals:
+        """Line current, line-to-line back-EMF, Kt, Ke, Kv and lead-to-lead resistance (see :class:`Terminals`)."""
+
+        return Terminals(**terminal_values(self.data))
 
     @property
     def peak_flux_density_teeth_T(self) -> float | None:

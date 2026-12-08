@@ -30,9 +30,10 @@ from backend.resources import data_file
 from backend.solve_workspace import SolveWorkspace, SolveWorkspaceError, _atomic_write_json, user_data_root
 from backend.solver_contract import SolveCancelledError
 from backend.temperature_maps import solve_temperature_bracket
+from backend.thermal_guidance import explain_unavailable
 from backend.thermal_network import thermal_estimate
-from backend.thermal_rating import CouplingSettings, thermal_rating
-from backend.thermal_reporting import rotor_loss_scope_note
+from backend.thermal_rating import CouplingSettings, hot_map_default_C, thermal_rating
+from backend.thermal_reporting import rotor_loss_scope_note, run_rotor_iron_loss
 
 router = APIRouter(tags=["thermal"])
 
@@ -56,7 +57,8 @@ class ThermalRatingRequest(ThermalModel):
     inputs: ThermalInputs
     limits: DriveLimits
     low_C: float = 20
-    high_C: float = 80
+    # None: the magnet grade's highest operating temperature (hot_map_default_C).
+    high_C: float | None = None
     preset: Literal["preview", "standard"] = "preview"
     coupling: CouplingSettings = Field(default_factory=CouplingSettings)
     control: Literal["mtpa", "least_loss"] = "mtpa"
@@ -99,7 +101,8 @@ def _freeze(kind, config, inputs, result, *, saved_run=None, **extra):
     # that provenance separate so correcting it neither invalidates EM maps nor
     # repins EM guards. Older frozen records retain their original identities.
     backend_root = Path(__file__).resolve().parents[1]
-    sources = ("thermal_network.py", "models/thermal.py", "winding_resistance.py", "loss_breakdown.py", "public_routes/thermal.py")
+    sources = ("thermal_network.py", "thermal_guidance.py", "models/thermal.py", "winding_resistance.py", "loss_breakdown.py",
+               "public_routes/thermal.py")
     if kind == "rating":
         sources += ("thermal_rating.py",)
     record["computation_identity"][f"thermal_{kind}_processing"] = {
@@ -171,10 +174,11 @@ async def thermal_point(body: ThermalPointRequest):
             raise ValueError("Thermal estimates use this run's torque, and this run has none. Solve the operating "
                              "point with torque and losses, then try again.")
         iron = IronLoss.model_validate(summary["iron_loss"])
-        winding, losses = operating_point_losses(config, float(torque), iron)
+        winding, losses = operating_point_losses(config, float(torque), iron, rotor_iron_loss=run_rotor_iron_loss(summary))
         if winding is None or losses is None:
             raise ValueError("Solve this operating point with winding and iron-loss outputs first")
         result = await asyncio.to_thread(thermal_estimate, config, body.inputs, winding, losses, iron, with_copper_feedback=True)
+        result = await asyncio.to_thread(explain_unavailable, result, config, body.inputs, winding, losses, iron)
         result.notes.append("Uses the original saved electromagnetic run." if saved else
                             "Uses the supplied run summary; its match to this design has not been independently verified.")
         if note := rotor_loss_scope_note(summary):
@@ -193,6 +197,8 @@ async def thermal_stream(body: ThermalRatingRequest):
     try:
         saved = await asyncio.to_thread(_saved_report, body.saved_run) if body.saved_run else None
         config = _config({"config": saved["request"]["resolved_config"]} if saved else body.request)
+        if body.high_C is None:
+            body = body.model_copy(update={"high_C": hot_map_default_C(config.materials.magnet_grade)})
         if body.low_C >= body.high_C:
             raise ValueError("Temperature brackets must be strictly increasing")
         for temperature in (body.low_C, body.high_C):
@@ -221,15 +227,18 @@ async def thermal_stream(body: ThermalRatingRequest):
             # cancelling the solver alone does not reach it.
             return stream_closed.is_set() or bool(solve_routes._ACTIVE_SOLVE["cancelled"])
 
+        # The drive limits its line current and voltage; the design's connection says what each winding sees.
+        limits = body.limits.for_connection(config.winding.connection)
+
         def work():
             progress("Solving the cold and hot torque-speed maps")
             # Both maps have the same grid, so the two counts run on as one.
-            bracket = solve_temperature_bracket(config, body.low_C, body.high_C, peak_current_A=body.limits.peak_current_A,
+            bracket = solve_temperature_bracket(config, body.low_C, body.high_C, peak_current_A=limits.peak_winding_current_A,
                 solve=solver.solve, store_root=user_data_root() / "performance_maps", preset=body.preset,
                 should_stop=should_stop,
                 progress=lambda index, done, total: progress(f"Solving the {'hot' if index else 'cold'} map", done + index * total, 2 * total))
             progress("Finding the torque each speed can hold")
-            rating = thermal_rating(bracket, body.inputs, body.limits, coupling=body.coupling, control=body.control,
+            rating = thermal_rating(bracket, body.inputs, limits, coupling=body.coupling, control=body.control,
                 speed_samples=body.speed_samples, user_magnet_C=body.user_magnet_C, acceptance=_acceptance(bracket),
                 direct_solve=solver.solve, should_stop=should_stop,
                 progress=lambda done, total: progress("Checking each speed's limiting point with a direct solve", done, total))

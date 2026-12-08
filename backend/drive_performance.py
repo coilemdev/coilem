@@ -309,7 +309,7 @@ def _boundary_speed(predicate, low: float, high: float, iterations: int = 40) ->
 
 def _curve(model: MapModel, limits: DriveLimits, resistance_ohm: float, current_limit_A: float, label: str, samples: int) -> TorqueSpeedCurve:
     plane = _plane(model, current_limit_A, _ANGLE_STEP_DEG, _CURRENT_SAMPLES)
-    v_max = limits.modulation_index_max * limits.dc_bus_V / 2
+    v_max = limits.winding_voltage_limit_peak_V
     top = limits.max_speed_rpm
 
     def best(rpm: float) -> _EnvelopePoint | None:
@@ -370,12 +370,12 @@ def torque_speed_envelope(
     """Peak (and, when set, continuous) torque–speed curves under the drive limits."""
 
     model = MapModel.from_map(flux_map)
-    peak = min(limits.peak_current_A, float(model.currents_A[-1]))
+    peak = min(limits.peak_winding_current_A, float(model.currents_A[-1]))
     curves = [_curve(model, limits, phase_resistance_ohm, peak, "peak", speed_samples)]
-    if limits.continuous_current_A is not None:
-        continuous = min(limits.continuous_current_A, float(model.currents_A[-1]))
+    if limits.continuous_winding_current_A is not None:
+        continuous = min(limits.continuous_winding_current_A, float(model.currents_A[-1]))
         curves.append(_curve(model, limits, phase_resistance_ohm, continuous, "continuous", speed_samples))
-    status, reason = _status(model, limits.peak_current_A)
+    status, reason = _status(model, limits.peak_winding_current_A)
     return TorqueSpeedEnvelope(
         map_scope_key=flux_map.scope_key,
         limits=limits,
@@ -423,7 +423,7 @@ def efficiency_map(
     """
 
     model = MapModel.from_map(flux_map)
-    current_limit = min(limits.peak_current_A, float(model.currents_A[-1]))
+    current_limit = min(limits.peak_winding_current_A, float(model.currents_A[-1]))
     envelope = envelope or torque_speed_envelope(
         flux_map, limits, phase_resistance_ohm=phase_resistance_ohm, winding_temperature_C=winding_temperature_C
     )
@@ -435,7 +435,7 @@ def efficiency_map(
     speeds = np.linspace(top_speed / speed_points, top_speed, speed_points)
     torques = np.linspace(top_torque / torque_points, top_torque, torque_points)
     plane = _plane(model, current_limit, _MAP_ANGLE_STEP_DEG, _MAP_CURRENT_SAMPLES)
-    v_max = limits.modulation_index_max * limits.dc_bus_V / 2
+    v_max = limits.winding_voltage_limit_peak_V
     shape = (torques.size, speeds.size)
     efficiency = np.full(shape, np.nan)
     copper = np.full(shape, np.nan)

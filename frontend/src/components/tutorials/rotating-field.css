@@ -48,8 +48,71 @@
   stroke-width: 4;
 }
 
-.rotating-field-motor-coils.is-a circle { stroke: #22d3ee; }
-.rotating-field-motor-coils.is-b circle { stroke: #f59e0b; }
+.rotating-field-motor-coils.is-a circle { stroke: #f0a030; fill: rgba(240, 160, 48, 0.24); }
+.rotating-field-motor-coils.is-b circle { stroke: #34d399; fill: rgba(52, 211, 153, 0.24); }
+.rotating-field-motor-yoke { fill: none; stroke: #526074; stroke-width: 44; }
+.rotating-field-motor-yoke-edge { fill: none; stroke: rgba(148, 163, 184, 0.55); stroke-width: 1.8; }
+
+.rotating-field-recap-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding-top: 44px;
+  box-sizing: border-box;
+}
+
+.rotating-field-recap-switch {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 6;
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+  background: rgba(8, 13, 22, 0.88);
+  backdrop-filter: blur(8px);
+}
+
+.rotating-field-recap-switch button {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
+  font: 700 11px var(--font-ui);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.rotating-field-recap-switch button.is-active {
+  background: rgba(240, 160, 48, 0.2);
+  color: #fde68a;
+}
+
+.rotating-field-recap-switch button:hover:not(.is-active) {
+  color: #e2e8f0;
+}
+
+.rotating-field-angle-readout p.is-a span { color: #f0a030; }
+.rotating-field-angle-readout p.is-a b { color: #f0a030; }
+.rotating-field-angle-readout p.is-b span { color: #34d399; }
+.rotating-field-angle-readout p.is-b b { color: #34d399; }
+
+.rotating-field-lab .lesson-lab-viewport-hint {
+  padding: 3px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  background: rgba(8, 13, 22, 0.84);
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  backdrop-filter: blur(6px);
+}
 
 .rotating-field-motor-rotor > circle {
   fill: #111827;
@@ -311,11 +374,13 @@
   white-space: nowrap;
 }
 
-.two-phase-motor-three-axis,
-.two-phase-motor-three-hint {
+.two-phase-motor-three-axis {
   position: absolute;
   z-index: 4;
   bottom: 18px;
+  left: 20px;
+  display: flex;
+  gap: 12px;
   padding: 8px 11px;
   border: 1px solid rgba(71, 85, 105, 0.72);
   border-radius: 7px;
@@ -325,17 +390,7 @@
   backdrop-filter: blur(10px);
 }
 
-.two-phase-motor-three-axis {
-  left: 20px;
-  display: flex;
-  gap: 12px;
-}
-
 .two-phase-motor-three-axis b { color: #67e8f9; }
-
-.two-phase-motor-three-hint {
-  right: 20px;
-}
 
 @media (max-width: 1120px) {
   .two-phase-motor-three-legend em { display: none; }
@@ -352,9 +407,9 @@
 .rotating-field-waveform { display: block; width: 100%; height: auto; }
 .rotating-field-waveform-grid line { stroke: rgba(71, 85, 105, 0.36); stroke-dasharray: 4 6; }
 .rotating-field-waveform polyline { fill: none; stroke-width: 3; }
-.rotating-field-waveform polyline.is-a { stroke: #22d3ee; }
+.rotating-field-waveform polyline.is-a { stroke: #f0a030; }
 .rotating-field-waveform polyline.is-b { stroke: #34d399; }
-.rotating-field-waveform circle.is-a { fill: #22d3ee; }
+.rotating-field-waveform circle.is-a { fill: #f0a030; }
 .rotating-field-waveform circle.is-b { fill: #34d399; }
 .rotating-field-waveform-cursor { stroke: #f8fafc; stroke-width: 1.5; opacity: 0.74; }
 .rotating-field-waveform-ticks text { fill: #94a3b8; font: 700 10px var(--font-mono); }
@@ -369,7 +424,7 @@
   font: 800 10px var(--font-mono);
 }
 
-.rotating-field-waveform-legend .is-a { color: #22d3ee; }
+.rotating-field-waveform-legend .is-a { color: #f0a030; }
 .rotating-field-waveform-legend .is-b { color: #34d399; }
 
 .rotating-field-angle-readout {
@@ -457,7 +512,7 @@
 .rotating-field-lab .rotating-field-coils-three-legend,
 .rotating-field-lab .two-phase-motor-three-legend { top: 52px; }
 
-/* The flat diagrams, centred in the canvas. */
+/* The flat diagrams, centered in the canvas. */
 .rotating-field-lab .rotating-field-prediction,
 .rotating-field-lab .rotating-field-motor-geometry {
   display: block;
@@ -487,6 +542,89 @@
 .rotating-field-lab .rotating-field-control-row span { color: var(--text-secondary); font: 600 12px var(--font-ui); }
 .rotating-field-lab .rotating-field-control-row strong { color: var(--text-primary); font: 700 12px var(--font-mono); }
 .rotating-field-lab .rotating-field-controls input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent-primary); }
+
+.rotating-field-lab .rotating-field-amplitude-group {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
+}
+
+.rotating-field-lab .rotating-field-amplitude-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rotating-field-lab .rotating-field-amplitude-header > span {
+  color: var(--text-secondary);
+  font: 600 12px var(--font-ui);
+}
+
+.rotating-field-lab .rotating-field-amplitude-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rotating-field-lab .rotating-field-amplitude-chip {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font: 600 11px var(--font-ui);
+  cursor: pointer;
+}
+
+.rotating-field-lab .rotating-field-amplitude-chip:hover {
+  border-color: var(--border-accent);
+  color: var(--text-primary);
+}
+
+.rotating-field-lab .rotating-field-amplitude-chip[aria-pressed="true"] {
+  border-color: var(--border-accent);
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--text-accent);
+}
+
+.rotating-field-lab .rotating-field-amplitude-slider {
+  display: grid;
+  gap: 4px;
+}
+
+.rotating-field-lab .rotating-field-amplitude-slider label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 11.5px var(--font-ui);
+}
+
+.rotating-field-lab .rotating-field-amplitude-slider label strong {
+  font: 700 11.5px var(--font-mono);
+}
+
+.rotating-field-lab .rotating-field-amplitude-slider.is-a label span,
+.rotating-field-lab .rotating-field-amplitude-slider.is-a label strong {
+  color: #f0a030;
+}
+
+.rotating-field-lab .rotating-field-amplitude-slider.is-a input[type="range"] {
+  accent-color: #f0a030;
+}
+
+.rotating-field-lab .rotating-field-amplitude-slider.is-b label span,
+.rotating-field-lab .rotating-field-amplitude-slider.is-b label strong {
+  color: #34d399;
+}
+
+.rotating-field-lab .rotating-field-amplitude-slider.is-b input[type="range"] {
+  accent-color: #34d399;
+}
 
 .rotating-field-lab .rotating-field-play {
   height: 34px;

@@ -178,3 +178,16 @@ assert.equal(solvedPointOutsideNote(solvedPointOutsideMap({ ...spm, envelope: sp
 assert.equal(solvedPointOutsideMap({ ...spm, torqueNm: 0 }), null);
 assert.equal(solvedPointOutsideMap({ ...spm, torqueNm: Number.NaN }), null);
 console.log('performance view: solved point outside the map ok');
+
+// A delta winding (0.5.11): defaults are the drive's line current and a bus sized on the
+// line-to-line voltage, which for delta is the winding voltage itself.
+{
+  const wyeDefaults = defaultDriveLimits({ ratedSpeedRpm: 3000, phaseCurrentRmsA: 10, backEmfRmsV: 7.5 });
+  const deltaDefaults = defaultDriveLimits({ ratedSpeedRpm: 3000, phaseCurrentRmsA: 10, backEmfRmsV: 7.5, connection: 'delta' });
+  assert.equal(deltaDefaults.phase_connection, 'delta');
+  assert.equal(wyeDefaults.phase_connection, undefined, 'wye limits stay as they were');
+  assert.equal(deltaDefaults.continuous_current_A, Math.ceil((10 * Math.SQRT2 * Math.sqrt(3)) / 0.5) * 0.5, 'line current');
+  assert.equal(deltaDefaults.dc_bus_V, Math.ceil((7.5 * Math.SQRT2 * 1.3) / 10) * 10, 'bus from the winding voltage');
+  assert.ok(deltaDefaults.dc_bus_V < wyeDefaults.dc_bus_V);
+}
+console.log('performance view delta checks passed');

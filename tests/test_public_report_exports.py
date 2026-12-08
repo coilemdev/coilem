@@ -688,10 +688,11 @@ def test_pdf_settings_keep_fields_this_report_does_not_know_yet() -> None:
     assert "Nested" not in groups["Solve plan"]
 
 
-def test_pdf_first_page_holds_the_whole_provenance_table() -> None:
+@pytest.mark.parametrize("connection", ["wye", "delta"])
+def test_pdf_first_page_holds_the_whole_provenance_table(connection: str) -> None:
     """Owner QA of #61: the provenance table split across pages 1 and 2."""
 
-    config = _resolved(CONFIG)
+    config = _resolved(CONFIG | {"winding": CONFIG["winding"] | {"connection": connection}})
     manifest = {
         "run_id": "20261013t000000000000z-qa",
         "project_name": "A project name long enough to take a full line in the header table",
@@ -717,6 +718,8 @@ def test_pdf_first_page_holds_the_whole_provenance_table() -> None:
         "bindings": {"result_sha256": "d" * 64, "resolved_request_sha256": "e" * 64},
     }
     result = _result()
+    # A delta run's first page also gives its line current: the fixture asks for rms, the metadata holds the peak.
+    result["solve_metadata"] |= {"current_amplitude_A": 10.0 * 2**0.5, "phase_connection": "delta" if connection == "delta" else None}
     # The longest setup name the app accepts (100 characters) is shortened to one line.
     result["solve_metadata"]["run_setup"] = {"id": "user-1", "name": "Wide " * 19 + "name.", "version": 12, "kind": "user", "includes_numerics": True}
     pdf = build_public_run_pdf(
@@ -727,6 +730,7 @@ def test_pdf_first_page_holds_the_whole_provenance_table() -> None:
         assert row in first_page, row
     assert "Torque method requested" in first_page
     assert "Run setup" in first_page and "… · version 12" in first_page
+    assert ("Delta, line current 17.321 A rms" in first_page) == (connection == "delta")
 
 
 def test_pdf_names_the_run_setup_as_the_results_page_does() -> None:
@@ -785,6 +789,64 @@ def test_torque_constant_states_its_current_convention_in_pdf_and_csv() -> None:
     assert "0.601 N m/A rms" in text
     assert _plain(0.425 * 2**0.5) not in text
     assert "0.425 N m/A peak" in text
+
+
+def _report_of(connection: str) -> tuple[dict[str, list[str]], dict[str, list[str]], str]:
+    """The CSV's summary and terminal rows and the PDF's first page, for one run solved at 30 A rms per winding."""
+
+    result = _result()
+    result["summary"] |= {"Ke_Vs_per_rad_mech": 0.2, "winding_resistance": {"phase_resistance_ohm": 0.03, "phase_resistance_20C_ohm": 0.024}}
+    # A sinusoidal run records only a delta; the six-step convention field in solve_params stays "wye".
+    result["solve_metadata"] |= {"current_amplitude_A": 30.0 * 2**0.5, "phase_connection": "delta" if connection == "delta" else None}
+    raw = deepcopy(CONFIG)
+    raw["winding"]["connection"] = connection
+    raw["solve_params"] |= {"current_amplitude_A": 30.0, "current_amplitude_convention": "rms"}
+    config = _resolved(raw)
+    assert config["solve_params"]["phase_connection"] == "wye"
+    arguments = {"project": {}, "request": {"resolved_config": config}, "result": result, "material": {}, "manifest": {}}
+    rows = list(csv.reader(io.StringIO(build_public_run_csv(**arguments).decode("utf-8"))))
+    first_page = pypdf.PdfReader(io.BytesIO(build_public_run_pdf(**arguments))).pages[0].extract_text() or ""
+    return ({row[1]: row for row in rows if row[0] == "summary"}, {row[1]: row for row in rows if row[0] == "terminal"},
+            " ".join(first_page.split()))
+
+
+def test_a_delta_run_is_reported_at_its_leads() -> None:
+    """QA of 0.5.11: a delta run's PDF said "Phase connection Wye" and gave Kt per winding ampere, not as Results does."""
+
+    summary, terminal, page = _report_of("delta")
+    kt_rms_winding = 0.425 * 2**0.5
+    assert "Phase connection Delta, line current 51.962 A rms" in page and "Phase connection Wye" not in page
+    assert "Winding current 30 A rms" in page and "Phase current" not in page
+    assert "Torque constant, per line ampere 0.347 N m/A rms 0.425 N m/A peak winding" in page
+    assert "Back EMF fundamental, line to line 18.75 V" in page
+
+    assert summary["Kt_Nm_per_A"][2:4] == ["N m/A peak winding", "0.425"]
+    assert summary["Kt_Nm_per_A_rms"][2] == "N m/A rms winding"
+    assert float(summary["Kt_Nm_per_A_rms"][3]) == pytest.approx(kt_rms_winding)
+    assert terminal["connection"][3] == "delta"
+    assert terminal["Kt_Nm_per_A_rms_line"][2] == "N m/A rms line"
+    assert float(terminal["Kt_Nm_per_A_rms_line"][3]) == pytest.approx(kt_rms_winding / 3**0.5)
+    assert float(terminal["line_current_rms_A"][3]) == pytest.approx(30.0 * 3**0.5)
+    assert float(terminal["back_emf_line_to_line_rms_V"][3]) == pytest.approx(18.75)
+    assert float(terminal["line_to_line_resistance_ohm"][3]) == pytest.approx(0.02)
+    assert float(terminal["line_to_line_resistance_20C_ohm"][3]) == pytest.approx(0.016)
+
+
+def test_a_wye_run_keeps_its_first_page_and_gains_the_terminal_rows() -> None:
+    summary, terminal, page = _report_of("wye")
+    assert "Phase connection Wye" in page and "Phase current 30 A rms" in page
+    assert "line current" not in page and "Winding current" not in page
+    assert "Torque constant 0.601 N m/A rms 0.425 N m/A peak" in page and "peak winding" not in page
+    assert "Back EMF fundamental 18.75 V" in page
+
+    assert summary["Kt_Nm_per_A"][2] == "N m/A peak" and summary["Kt_Nm_per_A_rms"][2] == "N m/A rms"
+    assert terminal["connection"][3] == "wye"
+    assert float(terminal["Kt_Nm_per_A_rms_line"][3]) == pytest.approx(float(summary["Kt_Nm_per_A_rms"][3]))
+    assert float(terminal["line_current_rms_A"][3]) == pytest.approx(30.0)
+    assert float(terminal["back_emf_line_to_line_rms_V"][3]) == pytest.approx(18.75 * 3**0.5)
+    assert float(terminal["Ke_V_per_krpm"][3]) == pytest.approx(0.2 * 1000 * 2 * 3.141592653589793 / 60 * 3**0.5 / 2**0.5)
+    assert float(terminal["Kv_rpm_per_V"][3]) == pytest.approx(1000 / 2**0.5 / float(terminal["Ke_V_per_krpm"][3]))
+    assert float(terminal["line_to_line_resistance_ohm"][3]) == pytest.approx(0.06)
 
 
 @pytest.mark.parametrize(("current", "expected_label"), [(0.0, "Cogging torque p-p"), (10.0, "Torque p-p")])

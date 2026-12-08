@@ -227,3 +227,12 @@ def test_a_cancel_during_a_direct_solve_stops_the_rating_instead_of_becoming_a_r
     checked = [row for row in rating.points if row.limiting_constraint == "cancelled"]
     assert checked and all(row.status == "unavailable" and row.point is None for row in checked)
     assert all(row.speed_rpm >= checked[0].speed_rpm for row in checked) and len(rating.points) == 2
+
+
+def test_hot_map_default_is_the_magnet_grade_limit():
+    from backend.thermal_rating import hot_map_default_C
+
+    assert hot_map_default_C("N42") == 80
+    assert hot_map_default_C("N52") == 60
+    assert hot_map_default_C("N48SH") == 150
+    assert hot_map_default_C("no such grade") == 80

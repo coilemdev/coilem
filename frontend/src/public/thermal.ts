@@ -1,5 +1,12 @@
 import type { MotorConfig, SolveResult } from './model';
 import { temperatureIn, unitSymbol, type TemperatureUnit } from './thermalUnits';
+import { GRADE_TEMPERATURE } from './magnetTemperature';
+
+/** The hot map's starting temperature: the magnet grade's highest operating temperature, so the curve can
+ *  reach the magnets' own limit. 80 °C for a grade without one. The backend uses the same rule (hot_map_default_C). */
+export function hotMapDefaultC(grade: string): number {
+  return GRADE_TEMPERATURE[grade]?.maxOperating ?? 80;
+}
 
 export interface ThermalNode {
   temperature_C: number | null; heat_W: number; status: 'experimental' | 'unavailable'; status_reason: string;
@@ -16,8 +23,8 @@ export interface ThermalEstimate {
   kind: 'steady_state_thermal'; status: 'experimental' | 'unavailable'; status_reason: string;
   nodes: Record<string, ThermalNode>; hottest_node: string | null; inputs: Record<string, unknown>;
   copper_feedback?: CopperFeedback | null;
-  rotor_heating?: {basis: 'heat_transfer_only' | 'heat_transfer_plus_supplied_heat'; additional_heat_W: number;
-    mechanical_heat_to_rotor_W: number; internal_loss_status: 'not_modelled'; status_reason: string} | null;
+  rotor_heating?: {basis: 'heat_transfer_only' | 'heat_transfer_plus_supplied_heat' | 'heat_transfer_plus_rotor_iron_loss'; additional_heat_W: number;
+    mechanical_heat_to_rotor_W: number; rotor_iron_loss_W?: number; internal_loss_status: 'not_modelled' | 'rotor_iron_only'; status_reason: string} | null;
   calibrated: boolean; notes: string[]; baseline_without_extra_rotor_C: Record<string, number> | null;
 }
 export interface CoupledThermalPoint {
@@ -431,4 +438,46 @@ export function unavailableEstimateReason(analysis: ThermalAnalysis | null): str
   if (analysis?.result.kind !== 'steady_state_thermal') return null;
   const result = analysis.result;
   return result.status === 'unavailable' || Object.keys(result.nodes).length === 0 ? result.status_reason : null;
+}
+
+
+const RECORDED_INPUT_LABELS: Record<string, string> = {
+  cooling: 'Cooling', insulation_class: 'Insulation class', mechanical_split: 'Mechanical loss goes to',
+  conductor_k_W_mK: 'Conductor conductivity', housing_k_W_mK: 'Housing conductivity', magnet_k_W_mK: 'Magnet conductivity',
+  slot_k_model: 'Slot conductivity from', calibration_source: 'Calibration', end_winding_exposed_fraction: 'Exposed end-winding share',
+  impregnation_k_W_mK: 'Impregnation conductivity', liner_k_W_mK: 'Slot liner conductivity', magnet_frequency_limit_Hz: 'Magnet frequency limit',
+};
+const RECORDED_INPUT_UNITS: Record<string, string> = {
+  conductor_k_W_mK: 'W/mK', housing_k_W_mK: 'W/mK', magnet_k_W_mK: 'W/mK', impregnation_k_W_mK: 'W/mK', liner_k_W_mK: 'W/mK', magnet_frequency_limit_Hz: 'Hz',
+};
+const recordedNumber = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 4 });
+const sentence = (text: string) => { const plain = text.replace(/_/g, ' '); return plain.charAt(0).toUpperCase() + plain.slice(1); };
+
+/**
+ * The inputs a thermal result recorded, as a reader's label and value: the setup's own
+ * labels and units, shares as percentages, and no row for an input that was not set.
+ */
+export function recordedInputRows(inputs: Record<string, unknown>, unit: TemperatureUnit = 'C'): Array<[string, string]> {
+  const layout: RotorLayout = inputs.mount_to_ambient_K_W == null ? 'inner' : 'outer';
+  const support = layout === 'outer' ? 'mount' : 'housing';
+  const rows: Array<[string, string]> = [];
+  for (const [key, value] of Object.entries(inputs)) {
+    if (value == null || value === '') continue;
+    const meta = thermalFieldMeta(key, layout);
+    const label = meta?.label ?? RECORDED_INPUT_LABELS[key] ?? sentence(key);
+    const symbol = meta?.unit ?? RECORDED_INPUT_UNITS[key];
+    let text: string;
+    if (key === 'ambient_C' && typeof value === 'number') text = `${recordedNumber(temperatureIn(value, unit))} ${unitSymbol(unit)}`;
+    else if (key === 'hotspot_allowance_K' && typeof value === 'number') text = `${recordedNumber(unit === 'F' ? value * 9 / 5 : value)} ${unitSymbol(unit)}`;
+    else if (key === 'mechanical_split' && typeof value === 'object') {
+      text = Object.entries(value as Record<string, number>).filter(([, share]) => share > 0)
+        .map(([part, share]) => `${part === 'housing' ? support : part} ${recordedNumber(share * 100)}%`).join(', ') || 'no part';
+    } else if (key.endsWith('_fraction') && typeof value === 'number') text = `${recordedNumber(value * 100)}%`;
+    else if (typeof value === 'number') text = symbol && symbol !== '%' ? `${recordedNumber(value)} ${symbol}` : recordedNumber(value);
+    else if (typeof value === 'object') text = Object.values(value as Record<string, unknown>).filter((part) => part != null && part !== '').map(String).join('; ');
+    else if (typeof value === 'boolean') text = value ? 'Yes' : 'No';
+    else text = /^[a-z0-9]+(_[a-z0-9]+)+$/.test(String(value)) ? sentence(String(value)) : String(value);
+    rows.push([label, text]);
+  }
+  return rows;
 }

@@ -1,3 +1,4 @@
+import { offerCrashReport } from './crashReport';
 import { validationErrorMessage } from './apiErrors';
 import type { RunSetupProvenance, SolveProfileDocument } from './solveProfiles';
 import type { SolveResult } from './model';
@@ -6,7 +7,10 @@ import type { ComparisonInputs } from './runInputChanges';
 import type { CustomSteel } from './customSteel';
 import type { DrivePerformance, FluxLinkageMapPayload, MapSettings, PerformanceMapProgress, PerformanceMapStatus, PerformanceReportKind } from './performance';
 
-export function importPublicSteel(body: { name: string; source: string; csv_text: string; lamination_thickness_mm: number | null }): Promise<{ material: CustomSteel; warnings: string[] }> {
+export function importPublicSteel(body: {
+  name: string; source: string; csv_text: string; lamination_thickness_mm: number | null;
+  loss_csv_text?: string; density_kg_m3?: number; resistivity_ohm_m?: number;
+}): Promise<{ material: CustomSteel; warnings: string[] }> {
   return requestJson('/materials/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) as Promise<{ material: CustomSteel; warnings: string[] }>;
 }
 
@@ -140,6 +144,7 @@ async function parseApiError(response: Response): Promise<PublicApiError> {
     const rejected = validationErrorMessage(detail);
     if (rejected) return { ...fallback, message: rejected, validation: detail };
     if (detail && typeof detail === 'object') {
+      offerCrashReport(detail);
       return { ...fallback, ...(detail as PublicApiError) };
     }
     return { ...fallback, ...(payload as unknown as PublicApiError) };
@@ -454,6 +459,7 @@ function streamPublicRequest(
             handlers.onComplete(payload);
           } else if (eventType === 'error') {
             terminalEvent = true;
+            offerCrashReport(payload);
             handlers.onError(payload as unknown as PublicApiError);
           }
         } catch {

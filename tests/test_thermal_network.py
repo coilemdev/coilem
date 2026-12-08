@@ -93,6 +93,27 @@ def records(mechanical=0, split=True):
     return config, winding, losses, iron
 
 
+def test_calculated_rotor_iron_loss_is_rotor_heat_and_the_balance_closes():
+    config, winding, losses, iron = records(12)
+    with_rotor = losses.model_copy(update={"rotor_iron_loss_W": 4.0})
+    plain = thermal_estimate(config, inputs(mechanical_split=dict(bearings=0.25, housing=0.5, rotor=0.25)), winding, losses, iron)
+    result = thermal_estimate(config, inputs(mechanical_split=dict(bearings=0.25, housing=0.5, rotor=0.25), extra_rotor_heat_W=5),
+                              winding, with_rotor, iron)
+    # 3 W mechanical + 5 W entered + 4 W calculated, all in the rotor steel.
+    assert result.nodes["rotor"].heat_W == pytest.approx(12)
+    assert result.total_heat_W == pytest.approx(plain.total_heat_W + 9)
+    assert result.rejected_heat_W == pytest.approx(result.total_heat_W)
+    assert abs(result.energy_balance_error_W) < 1e-8
+    assert result.rotor_heating.basis == "heat_transfer_plus_rotor_iron_loss"
+    assert result.rotor_heating.rotor_iron_loss_W == 4
+    assert result.rotor_heating.internal_loss_status == "rotor_iron_only"
+    # The no-added-heat comparison removes only the entered heat, not the calculated loss.
+    only_calculated = thermal_estimate(config, inputs(mechanical_split=dict(bearings=0.25, housing=0.5, rotor=0.25)),
+                                       winding, with_rotor, iron)
+    assert result.baseline_without_extra_rotor_C["rotor"] == pytest.approx(only_calculated.nodes["rotor"].temperature_C)
+    assert plain.nodes["rotor"].temperature_C < only_calculated.nodes["rotor"].temperature_C < result.nodes["rotor"].temperature_C
+
+
 def test_geometry_network_conserves_every_heat_source_and_sensitivity():
     config, winding, losses, iron = records(12)
     settings = inputs(mechanical_split=dict(bearings=0.25, housing=0.5, rotor=0.25),

@@ -12,6 +12,11 @@ import pytest
 from tools.benchmark_suite import external
 from tools.benchmark_suite.external_contract import ROOT, read, run_lock, sha, write
 
+# How long two worker processes may take to start and write their results. Each is a new
+# Python process, which takes seconds on a loaded machine: at 5 s the wait failed about once
+# in a full-suite run beside a qualification. The limit only bounds a hang.
+WORKER_START_LIMIT_S = 60
+
 
 def setup_run(tmp_path, body, *, cases='{"a": "A", "b": "B", "c": "C"}', identity='{"fixed": 1}', timeout=10):
     producer = tmp_path / "producer.py"
@@ -177,7 +182,7 @@ def test_interrupt_retains_results_written_between_controller_polls(tmp_path, mo
         nonlocal interrupted
         if interrupted:
             return original_sleep(seconds)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + WORKER_START_LIMIT_S
         while len(list(args.out_dir.glob("jobs/*/result.json"))) != 2:
             assert time.monotonic() < deadline
             original_sleep(.02)
@@ -210,7 +215,7 @@ def test_resume_keeps_results_whose_worker_was_stopped_after_writing(tmp_path, m
         nonlocal interrupted
         if interrupted:
             return original_sleep(seconds)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + WORKER_START_LIMIT_S
         while len(list(args.out_dir.glob("jobs/*/result.json"))) != 2:
             assert time.monotonic() < deadline
             original_sleep(.02)

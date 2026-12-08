@@ -1,50 +1,13 @@
-.current-field-prediction {
-  width: min(100%, 820px);
-  max-height: 55vh;
-  overflow: visible;
-}
-
-.current-field-predict-orbit {
-  fill: none;
-  stroke: rgba(59, 130, 246, 0.5);
-  stroke-width: 3;
-}
-
-.current-field-predict-orbit.is-outer { opacity: 0.62; }
-
-.current-field-predict-hint {
-  fill: none;
-  stroke: #67e8f9;
-  stroke-width: 4;
-  stroke-dasharray: 8 9;
-}
-
-.current-field-wire {
-  fill: #b45309;
-  stroke: #fbbf24;
-  stroke-width: 4;
-}
-
-.current-field-current-dot { fill: #fef3c7; }
-
-.current-field-wire-label,
-.current-field-loop-label {
-  fill: #cbd5e1;
-  font: 800 13px var(--font-mono);
-  text-anchor: middle;
-  letter-spacing: 0.08em;
-}
-
-.current-field-loop-label { fill: #94a3b8; }
+/* Lesson 3: Current, Steel & Saturation (Charcoal + Amber + Motor Materials) */
 
 .current-field-viewer {
   position: relative;
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
-  background: #0a0f1a;
+  background: #0e1015;
 }
 
 .current-field-viewer .mesh-viewer-embedded-shell,
@@ -56,239 +19,456 @@
   border-radius: 0;
 }
 
-.current-field-results {
-  margin: 14px;
-  padding: 14px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--bg-surface-2);
-}
-.current-field-results header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.current-field-results h2 { margin: 0; font-size: 15px; line-height: 1.3; }
-.current-field-results header > span { color: #67e8f9; font: 700 12px var(--font-mono); }
-
-.current-field-plot-wrap {
-  margin-top: 12px;
-  padding: 8px 10px 7px;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: rgba(15, 23, 42, 0.66);
-}
-
-.current-field-plot-legend { display: flex; justify-content: flex-end; gap: 12px; min-height: 18px; padding: 0 4px; color: var(--text-secondary); font: 700 9px var(--font-mono); }
-.current-field-plot-legend span { display: inline-flex; align-items: center; gap: 7px; }
-.current-field-plot-legend span::before { width: 22px; border-top: 3px solid #22d3ee; content: ''; }
-.current-field-plot-legend .is-model::before { border-color: #f59e0b; border-top-style: dashed; }
-
-.current-field-plot { display: block; width: 100%; min-height: 210px; overflow: visible; }
-.current-field-plot-grid line { stroke: rgba(71, 85, 105, 0.42); stroke-width: 1; stroke-dasharray: 3 6; }
-.current-field-plot-axes line { stroke: #64748b; stroke-width: 1.5; }
-.current-field-plot-ticks,
-.current-field-axis-title,
-.current-field-points text { fill: #94a3b8; font: 700 11px var(--font-mono); }
-.current-field-axis-title { fill: #cbd5e1; font-size: 10px; }
-.current-field-model-line { fill: none; stroke: #f59e0b; stroke-width: 3; stroke-dasharray: 8 7; }
-.current-field-fem-line { fill: none; stroke: #22d3ee; stroke-width: 2; }
-.current-field-points > g { cursor: pointer; outline: none; }
-.current-field-point-hit { fill: transparent; }
-.current-field-point-dot { fill: #22d3ee; stroke: #cffafe; stroke-width: 2; }
-.current-field-points > g:hover .current-field-point-dot,
-.current-field-points > g:focus .current-field-point-dot,
-.current-field-points > g.is-active .current-field-point-dot { fill: #f59e0b; stroke: #fde68a; }
-.current-field-points > g.is-active text { fill: #67e8f9; }
-
-.current-field-plot-comparison { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px 14px; margin: -4px 8px 2px; color: var(--text-secondary); font: 700 10px var(--font-mono); }
-.current-field-plot-comparison strong:first-of-type { color: #67e8f9; }
-.current-field-plot-comparison strong:last-of-type { color: #fbbf24; }
-.current-field-plot-comparison em { color: #86efac; font-style: normal; }
-
-.current-field-control-card,
-.current-field-equation-card,
-.current-field-readout {
-  margin-top: 18px;
-  padding: 15px;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: var(--bg-surface-2);
-}
-
-.current-field-control-card label,
-.current-field-equation-card header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.current-field-control-card label span,
-.current-field-equation-card header span { color: var(--text-secondary); font-weight: 800; }
-.current-field-control-card label strong,
-.current-field-equation-card header strong,
-.current-field-readout strong { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.current-field-control-card input { width: 100%; margin: 16px 0 4px; accent-color: #22d3ee; }
-.current-field-scale { display: flex; justify-content: space-between; color: var(--text-muted); font: 700 10px var(--font-mono); }
-.current-field-control-card > button { width: 100%; min-height: 40px; margin-top: 11px; border: 1px solid rgba(245, 158, 11, 0.52); border-radius: 6px; background: linear-gradient(135deg, #f59e0b, #f97316); color: #111827; font-weight: 850; cursor: pointer; }
-.current-field-control-card > button:disabled { opacity: 0.54; cursor: not-allowed; }
-
-.current-field-selection-state {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 5px 9px;
-  align-items: center;
-  margin-top: 12px;
-  padding: 10px 11px;
-  border: 1px solid rgba(71, 85, 105, 0.68);
-  border-radius: 6px;
-  background: rgba(15, 23, 42, 0.42);
-}
-
-.current-field-selection-state span {
-  padding: 3px 6px;
-  border-radius: 999px;
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.12);
-  font: 800 9px var(--font-mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.current-field-selection-state.is-solved span {
-  color: #86efac;
-  background: rgba(34, 197, 94, 0.12);
-}
-
-.current-field-selection-state p {
-  margin: 0 !important;
-  color: var(--text-muted) !important;
-  font-size: 10px;
-  line-height: 1.4;
-}
-
-.current-field-equation-card header { font-size: 10px; letter-spacing: 0.06em; }
-.current-field-equation-card header span { color: #67e8f9; }
-.current-field-equation-card header strong { color: var(--text-muted); }
-.current-field-equation { display: flex; align-items: center; justify-content: center; gap: 13px; margin: 18px 0; color: var(--text-primary); font: 800 24px var(--font-mono); }
-.current-field-fraction { display: grid; min-width: 82px; }
-.current-field-fraction i { padding: 2px 8px; font-style: normal; text-align: center; }
-.current-field-fraction i:first-child { border-bottom: 1px solid #94a3b8; }
-.current-field-equation-card dl { display: grid; gap: 8px; margin: 0; }
-.current-field-equation-card dl div,
-.current-field-readout div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.current-field-equation-card dt,
-.current-field-readout span { color: var(--text-muted); font-size: 11px; }
-.current-field-equation-card dd { margin: 0; font: 700 11px var(--font-mono); }
-.current-field-equation-card > p { margin: 11px 0 0 !important; color: var(--text-muted) !important; font-size: 10px; line-height: 1.45; }
-.current-field-readout { display: grid; gap: 10px; }
-
-.current-field-results .current-field-readout {
-  margin-top: 12px;
-  padding: 10px;
-}
-
-.current-field-status-empty {
-  margin: 14px;
-  padding: 16px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--bg-surface-2);
-}
-
-.current-field-status-empty h2 {
-  margin: 5px 0 8px;
-  font-size: 16px;
-}
-
-.current-field-status-empty > p:not(.learning-kicker) {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.current-field-status-empty ol {
-  display: grid;
-  gap: 9px;
-  margin: 14px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.current-field-status-empty li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.current-field-status-empty li span {
-  width: 22px;
-  height: 22px;
+.cf-loading-state {
   display: grid;
   place-items: center;
-  border: 1px solid var(--border-default);
-  border-radius: 50%;
-  color: #67e8f9;
+  width: 100%;
+  height: 100%;
+  color: var(--text-muted);
+  font: 700 12px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+/* Step 1: 3D ↔ 2D Current Convention & Motor Slot Mapping Studio */
+.cf-convention-wrap {
+  display: grid;
+  gap: 10px;
+  width: min(100%, 880px);
+  padding: 12px 18px 8px;
+}
+
+.cf-convention-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.cf-convention-kicker {
+  color: var(--text-muted);
+  font: 800 10px var(--font-mono);
+  letter-spacing: 0.09em;
+}
+
+.cf-convention-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.cf-convention-toggle button {
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 700 10.5px var(--font-mono);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.cf-convention-toggle button.is-active {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.cf-convention-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 62vh;
+  overflow: visible;
+}
+
+.cf-card-bg {
+  fill: rgba(255, 255, 255, 0.025);
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 1.25;
+}
+.cf-card-bg.is-motor-bridge {
+  fill: rgba(245, 158, 11, 0.035);
+  stroke: rgba(245, 158, 11, 0.22);
+}
+
+.cf-card-kicker {
+  fill: #94a3b8;
+  font: 800 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+}
+.cf-card-kicker.is-amber { fill: #fbbf24; }
+
+.cf-card-sub {
+  fill: #cbd5e1;
+  font: 700 10.5px var(--font-mono);
+}
+
+.cf-card-footnote {
+  fill: #94a3b8;
+  font: 600 11px var(--font-sans, system-ui, sans-serif);
+}
+
+.cf-mini-head {
+  fill: #e2e8f0;
+  font: 700 11.5px var(--font-mono);
+}
+
+.cf-slice-plane {
+  fill: rgba(96, 165, 250, 0.12);
+  stroke: rgba(96, 165, 250, 0.55);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 4;
+}
+.cf-slice-tag {
+  fill: #93c5fd;
   font: 700 10px var(--font-mono);
 }
 
-.current-field-inspector-details {
-  margin: 14px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--bg-surface-2);
+.cf-current-callout {
+  fill: #fef3c7;
+  font: 900 16px var(--font-mono);
+}
+.cf-hint-small {
+  fill: #fde68a;
+  font: 700 10px var(--font-mono);
 }
 
-.current-field-inspector-details > summary {
-  padding: 13px;
-  color: #cbd5e1;
-  cursor: pointer;
+.cf-predict-ring {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.28);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+}
+.cf-predict-ring.is-outer { opacity: 0.85; }
+
+.cf-question-arc {
+  fill: none;
+  stroke: #94a3b8;
+  stroke-width: 2.6;
+  stroke-dasharray: 6 5;
+}
+.cf-q-tag {
+  fill: #cbd5e1;
+  font: 800 11px var(--font-mono);
+}
+
+.cf-revealed-arc {
+  fill: none;
+  stroke: #34d399;
+  stroke-width: 3.4;
+}
+.cf-revealed-tag {
+  fill: #6ee7b7;
+  font: 800 12px var(--font-mono);
+}
+
+.cf-slot-label {
+  fill: #e2e8f0;
+  font: 800 10.5px var(--font-mono);
+  letter-spacing: 0.06em;
+}
+.cf-slot-caption {
+  fill: #cbd5e1;
+  font: 700 10px var(--font-mono);
+}
+.cf-slot-caption.is-amber { fill: #fbbf24; }
+.cf-bridge-label {
+  fill: #fbbf24;
   font: 800 10px var(--font-mono);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
-.current-field-inspector-details .current-field-equation-card {
-  margin: 0 13px 13px;
+.cf-dock-flip {
+  padding: 4px 10px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  font: 700 10.5px var(--font-mono);
+  cursor: pointer;
+}
+.cf-dock-flip:hover {
+  background: rgba(245, 158, 11, 0.22);
 }
 
-/* ── Lesson 3 inside the shared lesson shell (lab/lesson-lab.css) ──────────
-   The layout, panels and dock are shared by every lesson. What is left here
-   fits this lesson's own content into them. */
-.current-field-lab .lesson-lab-panel-body > * {
-  margin: 0;
-}
-
-/* Canvas above, dock below (the old viewer had a header row above instead). */
-.current-field-lab .current-field-viewer {
+/* Compact discovery checklist inside left control cards */
+.cf-checklist {
   display: grid;
-  height: 100%;
-  grid-template-rows: minmax(0, 1fr) auto;
-  padding: 0;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.cf-checklist > div {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.cf-checklist > div span {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  font: 800 9.5px var(--font-mono);
+}
+.cf-checklist > div.is-done { color: var(--text-primary); }
+.cf-checklist > div.is-done span {
+  border-color: rgba(52, 211, 153, 0.52);
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+.cf-checklist > div strong { font-weight: 600; }
+
+/* Right-panel Plots (Charcoal + Amber + Blue + Emerald) */
+.cf-plot-wrap {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+}
+.cf-plot-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  color: var(--text-secondary);
+  font: 700 9.5px var(--font-mono);
+}
+.cf-plot-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cf-plot-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 13px;
+  height: 2.5px;
+  border-radius: 99px;
+}
+.cf-plot-legend .is-fem::before { background: #fbbf24; }
+.cf-plot-legend .is-emerald::before { background: #34d399; }
+.cf-plot-legend .is-model::before {
+  background: repeating-linear-gradient(90deg, #60a5fa 0 4px, transparent 4px 7px);
 }
 
-.current-field-lab .current-field-viewer .mesh-viewer-embedded-shell,
-.current-field-lab .current-field-viewer .mesh-viewer-container-embedded {
+.cf-plot {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.cf-plot-grid line {
+  stroke: rgba(148, 163, 184, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+}
+.cf-plot-axes line {
+  stroke: rgba(148, 163, 184, 0.45);
+  stroke-width: 1.25;
+}
+.cf-plot-ticks text {
+  fill: #94a3b8;
+  font: 700 9.5px var(--font-mono);
+}
+.cf-plot-axis-title {
+  fill: #cbd5e1;
+  font: 700 9.5px var(--font-mono);
+}
+.cf-plot-line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.cf-plot-line.is-fem { stroke: #fbbf24; stroke-width: 2.5; }
+.cf-plot-line.is-emerald { stroke: #34d399; stroke-width: 2; }
+.cf-plot-line.is-model { stroke: #60a5fa; stroke-width: 2; stroke-dasharray: 5 5; }
+
+.cf-plot-points > g { cursor: pointer; outline: none; }
+.cf-plot-hit { fill: transparent; }
+.cf-plot-dot {
+  fill: #fbbf24;
+  stroke: #0e1015;
+  stroke-width: 2;
+  transition: r 120ms ease;
+}
+.cf-plot-points.is-emerald .cf-plot-dot { fill: #34d399; }
+.cf-plot-points > g.is-active .cf-plot-dot {
+  fill: #fef3c7;
+  stroke: #f59e0b;
+  stroke-width: 2.4;
+}
+
+.cf-knee-badge circle {
+  fill: rgba(245, 158, 11, 0.1);
+  stroke: #f59e0b;
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+}
+.cf-knee-badge text {
+  fill: #fbbf24;
+  font: 800 9px var(--font-mono);
+}
+
+.cf-plot-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  font: 700 10px var(--font-mono);
+}
+.cf-plot-note strong { color: #fbbf24; }
+.cf-plot-note .is-good { color: #6ee7b7; font-style: normal; }
+
+/* 3D Motor Tooth legend & hint styling (when rendered inside Lesson 3) */
+.iron-tooth-three {
+  position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
-  border: 0;
-  border-radius: 0;
+  overflow: hidden;
+  background: #080d16;
 }
-
-/* The 3D picture's legend sits below the chip that names the canvas. */
+.iron-tooth-three-canvas {
+  position: absolute;
+  inset: 0;
+}
+.iron-tooth-three-legend,
 .current-field-lab .current-conductor-three-legend {
   top: 52px;
 }
+.iron-tooth-three-legend {
+  position: absolute;
+  z-index: 2;
+  top: 52px;
+  left: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  max-width: calc(100% - 28px);
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.8);
+  color: var(--text-secondary);
+  font: 700 10px var(--font-mono);
+  pointer-events: none;
+}
+.iron-tooth-three-legend .is-copper { color: #fbbf24; }
+.iron-tooth-three-legend .is-magnet { color: #fca5a5; }
+.iron-tooth-three-legend .is-flux { color: #67e8f9; }
+.iron-tooth-three-legend .is-saturated { color: #f87171; }
+.iron-tooth-three-legend .is-tooth { color: #6ee7b7; }
+.iron-tooth-three-legend em { color: var(--text-muted); font-style: normal; }
+.iron-tooth-three-hint {
+  position: absolute;
+  z-index: 2;
+  right: 12px;
+  bottom: 12px;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(10, 14, 22, 0.78);
+  color: var(--text-muted);
+  font: 700 10px var(--font-mono);
+  pointer-events: none;
+}
 
-/* The wire diagram never grows taller than the space the canvas gives it. */
-.current-field-lab .current-field-prediction {
+/* ── Clean 2D cross-section geometry views (separate from FEA tab) ── */
+.cf-geom2d-wrap {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 52px 18px 18px;
   min-height: 0;
-  max-height: min(55vh, 100%);
 }
 
-/* The panel is narrower than the old drawer, so the comparison drops its own
-   frame and gives the width to the plot. */
-.current-field-lab .current-field-results {
-  padding: 0;
-  border: 0;
-  background: none;
+.cf-geom2d-svg {
+  width: min(760px, 100%);
+  max-height: 100%;
+  height: auto;
 }
 
-.current-field-lab .current-field-plot-wrap {
-  padding: 8px 4px 7px;
+.cf-geom-domain {
+  fill: rgba(13, 19, 31, 0.82);
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 5;
+}
+
+.cf-geom-steel {
+  fill: #475569;
+  stroke: #94a3b8;
+  stroke-width: 2;
+  transition: fill 200ms ease, stroke 200ms ease;
+}
+
+.cf-geom-steel.is-sat {
+  fill: #5c4650;
+  stroke: #f87171;
+}
+
+.cf-geom-ref-ring {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.42);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+
+.cf-geom-tag {
+  fill: var(--text-muted);
+  font: 700 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.cf-geom-part-title {
+  fill: #e2e8f0;
+  font: 700 11px var(--font-mono);
+  letter-spacing: 0.06em;
+}
+
+.cf-geom-dim {
+  fill: #cbd5e1;
+  font: 700 11px var(--font-mono);
+}
+
+.cf-geom-accent-amber {
+  fill: #fbbf24;
+  font: 700 11.5px var(--font-mono);
+}
+
+.cf-geom-accent-blue {
+  fill: #38bdf8;
+  font: 700 11.5px var(--font-mono);
+}
+
+.cf-geom-accent-steel {
+  fill: #e2e8f0;
+  font: 700 12px var(--font-sans);
+}
+
+.cf-geom-magnet-text {
+  fill: #fef2f2;
+  font: 800 12px var(--font-mono);
+}
+
+.cf-geom-wire-zero {
+  fill: #fffbeb;
+  font: 800 13px var(--font-mono);
+}
+
+.cf-geom-sub {
+  fill: var(--text-secondary);
+  font: 500 11px var(--font-sans);
+}
+
+.cf-geom-foot {
+  fill: var(--text-muted);
+  font: 500 11px var(--font-sans);
 }

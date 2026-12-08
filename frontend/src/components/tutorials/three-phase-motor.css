@@ -516,7 +516,7 @@
   position: absolute;
   z-index: 3;
   right: 16px;
-  bottom: 47px;
+  bottom: 14px;
   display: grid;
   grid-template-columns: auto minmax(96px, 140px) auto auto;
   align-items: center;
@@ -570,26 +570,17 @@
   bottom: 14px;
   display: flex;
   gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid rgba(71, 85, 105, 0.72);
+  border-radius: 7px;
+  background: rgba(3, 7, 18, 0.8);
   color: #94a3b8;
-  font: 800 9px var(--font-mono);
+  font: 800 10px var(--font-mono);
+  backdrop-filter: blur(10px);
   pointer-events: none;
 }
 
 .three-phase-three-axis b { color: #67e8f9; }
-
-.three-phase-three-hint {
-  position: absolute;
-  z-index: 2;
-  right: 16px;
-  bottom: 14px;
-  padding: 6px 8px;
-  border: 1px solid rgba(51, 65, 85, 0.58);
-  border-radius: 5px;
-  background: rgba(3, 7, 18, 0.76);
-  color: #94a3b8;
-  font: 700 9px var(--font-mono);
-  pointer-events: none;
-}
 
 .three-phase-wye-card p,
 .three-phase-wye-card small {
@@ -678,14 +669,12 @@
   min-height: 0;
 }
 
-/* ── Lesson 8 inside the shared lesson shell (lab/lesson-lab.css) ──────────
-   The layout, panels and dock are shared by every lesson. What is left here
-   fits this lesson's own content into them. Everything is scoped to
-   .three-phase-motor-lab; the older rules above are kept but no longer match
-   the lesson's root element. */
+/* ── Lesson 7 inside the shared lesson shell (lab/lesson-lab.css) ──────────
+   Consistent phase colors with Lesson 6 and MeshViewer:
+   Phase A = amber (#f0a030), Phase B = emerald (#34d399), Phase C = violet (#a78bfa). */
 .three-phase-motor-lab {
-  --phase-a: #22d3ee;
-  --phase-b: #f59e0b;
+  --phase-a: #f0a030;
+  --phase-b: #34d399;
   --phase-c: #a78bfa;
 }
 
@@ -713,6 +702,31 @@
   border-radius: 0;
 }
 
+/* Step 1 setup diagram */
+.three-phase-setup-diagram {
+  width: min(100%, 860px);
+  max-height: 64vh;
+  overflow: visible;
+}
+
+.three-phase-setup-yoke {
+  fill: none;
+  stroke: #4f5b6d;
+  stroke-width: 52;
+}
+
+.three-phase-setup-yoke-edge {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.55);
+  stroke-width: 1.8;
+}
+
+.three-phase-setup-tooth {
+  fill: #6b778a;
+  stroke: rgba(203, 213, 225, 0.58);
+  stroke-width: 1.6;
+}
+
 /* The 3D picture fills the canvas; its legend starts below the name chip. */
 .three-phase-motor-lab .three-phase-three-viewport {
   position: absolute;
@@ -721,46 +735,160 @@
   height: auto;
 }
 
-.three-phase-motor-lab .three-phase-three-legend { top: 52px; }
+.three-phase-motor-lab .three-phase-three-legend {
+  top: 52px;
+  padding: 6px 10px;
+  border: 1px solid rgba(71, 85, 105, 0.52);
+  border-radius: 7px;
+  background: rgba(3, 7, 18, 0.72);
+  backdrop-filter: blur(8px);
+}
 
 .three-phase-motor-lab .lesson-lab-viewport .rotating-field-solving-indicator { margin-top: 0; }
 
-/* Left card: plain control cards, label and value on a line, then the control. */
+/* Left card: compact single-card control rhythm fitting cleanly above the fold. */
 .three-phase-motor-lab .three-phase-control-card {
   display: grid;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  padding: 11px 12px;
   border: 1px solid var(--border-default);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.025);
 }
 
-.three-phase-motor-lab .three-phase-control-card > label:not(.three-phase-control-check) {
+.three-phase-motor-lab .three-phase-control-head,
+.three-phase-motor-lab .three-phase-control-card > label {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+}
+
+.three-phase-motor-lab .three-phase-control-head strong,
+.three-phase-motor-lab .three-phase-control-card > label strong {
+  color: var(--text-primary);
+  font: 700 12px var(--font-mono);
 }
 
 .three-phase-motor-lab .three-phase-control-card > label span,
-.three-phase-motor-lab .three-phase-control-label { color: var(--text-secondary); font: 600 12px var(--font-ui); }
-.three-phase-motor-lab .three-phase-control-card > label strong { color: var(--text-primary); font: 700 12px var(--font-mono); }
-.three-phase-motor-lab .three-phase-control-card input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent-primary); }
-.three-phase-motor-lab .three-phase-control-card .lesson-lab-segmented + .three-phase-control-label { margin-top: 4px; }
-
-.three-phase-motor-lab .three-phase-control-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.three-phase-motor-lab .three-phase-control-label {
   color: var(--text-secondary);
   font: 600 12px var(--font-ui);
+}
+
+.three-phase-motor-lab .three-phase-control-divider {
+  height: 1px;
+  margin: 2px 0;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.three-phase-motor-lab .three-phase-control-card input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent-primary);
+}
+
+.three-phase-motor-lab .three-phase-single-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.three-phase-motor-lab .three-phase-single-chip {
+  min-height: 27px;
+  padding: 0 6px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 7px;
+  background: rgba(10, 12, 17, 0.56);
+  color: var(--text-secondary);
+  font: 700 11px var(--font-mono);
   cursor: pointer;
 }
 
-.three-phase-motor-lab .three-phase-control-check input { margin: 0; accent-color: var(--accent-primary); }
+.three-phase-motor-lab .three-phase-single-chip.is-a[aria-pressed="true"] {
+  border-color: rgba(240, 160, 48, 0.65);
+  background: rgba(240, 160, 48, 0.16);
+  color: #f0a030;
+}
+
+.three-phase-motor-lab .three-phase-single-chip.is-b[aria-pressed="true"] {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+
+.three-phase-motor-lab .three-phase-single-chip.is-c[aria-pressed="true"] {
+  border-color: rgba(167, 139, 250, 0.65);
+  background: rgba(167, 139, 250, 0.16);
+  color: #a78bfa;
+}
+
+.three-phase-motor-lab .three-phase-single-chip:hover:not(:disabled) {
+  border-color: rgba(148, 163, 184, 0.45);
+  color: var(--text-primary);
+}
+
+.three-phase-motor-lab .three-phase-angle-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 0.72fr)) minmax(0, 1.3fr);
+  gap: 5px;
+}
+
+.three-phase-motor-lab .three-phase-angle-presets button {
+  min-height: 28px;
+  padding: 0 6px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 7px;
+  background: rgba(10, 12, 17, 0.6);
+  color: var(--text-secondary);
+  font: 700 11px var(--font-mono);
+  cursor: pointer;
+}
+
+.three-phase-motor-lab .three-phase-angle-presets button[aria-pressed="true"] {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--text-accent);
+}
+
+.three-phase-motor-lab .three-phase-angle-presets button.three-phase-play-chip {
+  font-family: var(--font-ui);
+  font-weight: 600;
+}
+
+.three-phase-motor-lab .three-phase-angle-presets button:hover:not(:disabled) {
+  border-color: var(--border-accent);
+  color: var(--text-accent);
+}
+
+.three-phase-motor-lab .three-phase-angle-presets button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.three-phase-motor-lab .three-phase-amp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.three-phase-motor-lab .three-phase-amp-reset {
+  padding: 1px 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+  background: rgba(10, 12, 17, 0.6);
+  color: var(--text-secondary);
+  font: 700 10px var(--font-mono);
+  cursor: pointer;
+}
+
+.three-phase-motor-lab .three-phase-amp-reset:hover {
+  border-color: var(--border-accent);
+  color: var(--text-accent);
+}
 
 .three-phase-motor-lab .three-phase-control-button {
-  min-height: 34px;
+  min-height: 32px;
   padding: 0 12px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 8px;
@@ -770,15 +898,106 @@
   cursor: pointer;
 }
 
-.three-phase-motor-lab .three-phase-control-button:hover:not(:disabled) { border-color: var(--border-accent); color: var(--text-accent); }
-
-.three-phase-motor-lab .three-phase-control-button[aria-pressed="true"] {
-  border-color: rgba(245, 158, 11, 0.42);
+.three-phase-motor-lab .three-phase-control-button:hover:not(:disabled) {
+  border-color: var(--border-accent);
   color: var(--text-accent);
-  background: rgba(245, 158, 11, 0.12);
 }
 
-.three-phase-motor-lab .three-phase-control-button:disabled { color: var(--text-disabled); cursor: not-allowed; }
+.three-phase-motor-lab .three-phase-fault-button.is-fault {
+  border-color: rgba(248, 113, 113, 0.58);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+
+.three-phase-motor-lab .three-phase-control-button:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+/* Step 1 quick prediction card */
+.three-phase-motor-lab .three-phase-predict-options {
+  display: grid;
+  gap: 6px;
+}
+
+.three-phase-motor-lab .three-phase-predict-option {
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 8px;
+  background: rgba(10, 12, 17, 0.58);
+  color: var(--text-secondary);
+  font: 500 12px/1.38 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.three-phase-motor-lab .three-phase-predict-option:hover {
+  border-color: rgba(148, 163, 184, 0.45);
+  color: var(--text-primary);
+}
+
+.three-phase-motor-lab .three-phase-predict-option.is-correct {
+  border-color: rgba(52, 211, 153, 0.62);
+  background: rgba(52, 211, 153, 0.12);
+  color: #a7f3d0;
+}
+
+.three-phase-motor-lab .three-phase-predict-option.is-wrong {
+  border-color: rgba(248, 113, 113, 0.58);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fecaca;
+}
+
+.three-phase-motor-lab .three-phase-predict-feedback {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.three-phase-motor-lab .three-phase-predict-feedback.is-correct { color: #86efac; }
+.three-phase-motor-lab .three-phase-predict-feedback.is-wrong { color: #fca5a5; }
+
+.three-phase-motor-lab .learning-metric-list {
+  display: grid;
+  gap: 0;
+  margin-bottom: 2px;
+}
+
+.three-phase-motor-lab .learning-metric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.three-phase-motor-lab .learning-metric-row:last-child {
+  border-bottom: 0;
+}
+
+.three-phase-motor-lab .learning-metric-row span {
+  color: var(--text-secondary);
+  font: 500 12px/1.35 var(--font-ui);
+}
+
+.three-phase-motor-lab .learning-metric-row strong {
+  color: var(--text-primary);
+  font: 700 12px/1.35 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.three-phase-motor-lab .learning-metric-row.is-balance strong {
+  color: #86efac;
+}
+
+.three-phase-motor-lab .three-phase-fault-explain {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
 
 /* Right card. The evidence was laid out for a wide drawer; here it stacks in
    one column at the width of the card, with text at the app's reading sizes

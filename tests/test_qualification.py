@@ -226,6 +226,21 @@ def test_preview_plan_carries_a_mesh_caveat_without_changing_status(measured_bui
     assert standard["caveats"] == []
 
 
+def test_v_angle_outside_the_measured_fixtures_carries_a_caveat() -> None:
+    v_shape = _with(_fixture("ipm_vshape_8p12s_baseline_contract.json"), "solve_params", solve_quality="standard", mesh_density="normal")
+    for measured in (45.0, 60.0, 75.0):
+        assert classify_qualification(_with(v_shape, "rotor", v_angle_deg=measured))["caveats"] == []
+    for unmeasured in (44.0, 145.1, 175.0):
+        wide = classify_qualification(_with(v_shape, "rotor", v_angle_deg=unmeasured))
+        assert wide["status"] == "experimental" and wide["reason"].startswith("V-shape IPM: all 6")
+        assert wide["caveats"] == [
+            f"The benchmark's V-shape fixtures use V angles of 45° to 75°; a V angle of {unmeasured:g}° was not measured."
+        ]
+    # The angle is a V-shape input; a flat-buried rotor keeps its saved default.
+    flat = _with(_fixture("ipm_flat_8p12s_fsae_contract.json"), "solve_params", solve_quality="standard", mesh_density="normal")
+    assert classify_qualification(_with(flat, "rotor", v_angle_deg=175.0))["caveats"] == []
+
+
 def test_preview_and_validate_return_the_status() -> None:
     client = TestClient(app, base_url="http://127.0.0.1")
     v_shape = json.loads(

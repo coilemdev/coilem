@@ -7,6 +7,10 @@ import { deriveMagneticPolarityCues } from './fieldPolarityCues';
 import { buildDominantFieldLinePath } from './fieldLineStitching';
 import type { FieldLinePathSegment } from './fieldLineStitching';
 import { FIELD_LINE_STRENGTH_PALETTE } from './fieldLineStyle';
+import { concentratedCoilSides, slotPlaceAt } from './slotCoilSides';
+import { concentratedSlotSides } from '../../public/toothCoils';
+import { PUBLIC_MOTOR_COLORS } from '../../public/motorPalette';
+import { FLUX_OVER_RANGE_COLOR, FLUX_SCALE_MAX_T, HEAT_COLORS } from '../../public/fluxColorScale';
 import './meshviewer.css';
 
 /** Color map for mesh regions — matches the motor schematic palette. */
@@ -23,8 +27,8 @@ const REGION_COLORS: Record<string, string> = {
   magnet: '#3b82f6',
   magnet_n: '#ef4444',
   magnet_s: '#3b82f6',
-  // Lesson 1's second magnet. Same pole colours as the first: an unmapped region
-  // falls back to pale grey, which read as an unidentified blob rather than a magnet.
+  // Lesson 1's second magnet. Same pole colors as the first: an unmapped region
+  // falls back to pale gray, which read as an unidentified blob rather than a magnet.
   magnet2_n: '#ef4444',
   magnet2_s: '#3b82f6',
   force_magnet_n: '#ef4444',
@@ -32,9 +36,11 @@ const REGION_COLORS: Record<string, string> = {
   magnet_pocket_air: '#1f2937',
   airgap: '#ffffff',
   air_gap: '#ffffff',
-  stator_tooth: '#9ca3af',
-  two_phase_stator_tooth_a: '#22d3ee',
-  two_phase_stator_tooth_b: '#f59e0b',
+  stator_tooth: '#6b778a',
+  two_phase_stator_tooth_a: BACK_EMF_PHASE_COLORS.A,
+  two_phase_stator_tooth_b: BACK_EMF_PHASE_COLORS.B,
+  motor_stator_pole: '#6b778a',
+  motor_stator_yoke: '#4f5b6d',
   stator_yoke: '#4b5563',
   slot_winding: '#f59e0b',
   slot_winding_a: BACK_EMF_PHASE_COLORS.A,
@@ -73,6 +79,8 @@ const REGION_LABELS: Record<string, string> = {
   stator_tooth: 'Stator Tooth',
   two_phase_stator_tooth_a: 'Phase A Stator Iron',
   two_phase_stator_tooth_b: 'Phase B Stator Iron',
+  motor_stator_pole: 'M350-50A Stator Pole',
+  motor_stator_yoke: 'M350-50A Circular Back Iron',
   stator_yoke: 'Stator Yoke',
   slot_winding: 'Winding',
   slot_winding_a: 'Phase A Winding',
@@ -144,6 +152,10 @@ export interface MeshViewerPointLabel {
   scale?: number;
   textScale?: number;
   showBadge?: boolean;
+  /** World-scaled geometric current marker (`⊙` / `⊗` / `○`) that stays crisp at every zoom level. */
+  symbol?: 'current-out' | 'current-in' | 'current-zero';
+  /** World-space radius in mm for `symbol` (e.g. coil wire radius). */
+  symbolRadiusMm?: number;
 }
 
 export interface MeshViewerMeasurementGate {
@@ -201,12 +213,14 @@ export interface MeshViewerDipoleMarker {
   angleDeg: number;
   lengthMm: number;
   thicknessMm: number;
-  shape?: 'bar' | 'surface-arcs';
+  shape?: 'bar' | 'surface-arcs' | 'disc';
   rotorRadiusMm?: number;
   poleArcDeg?: number;
   poleThicknessMm?: number;
   torqueDirection?: 'cw' | 'ccw';
   animateTorque?: boolean;
+  /** Draw the bar as an outline only, so the field colors under it stay visible. */
+  outlineOnly?: boolean;
 }
 
 const annularSectorPath = (
@@ -236,21 +250,9 @@ const annularSectorPath = (
   ].join(' ');
 };
 
-/** Turbo-like ramp for the |B| intensity layer, low to high. */
-const FIELD_INTENSITY_COLORS = [
-  '#30123b',
-  '#4145ab',
-  '#4675ed',
-  '#39a2fc',
-  '#1bcdd4',
-  '#24f894',
-  '#7dff5f',
-  '#c1f334',
-  '#f8ca25',
-  '#f39411',
-  '#e64c02',
-  '#a21401',
-];
+/** Fixed 0–2.0 T flux-density palette shared with coilEM's motor 2D FEA view. */
+const FIELD_INTENSITY_COLORS = HEAT_COLORS;
+const DEFAULT_FLUX_DENSITY_RANGE = { low: 0, high: FLUX_SCALE_MAX_T } as const;
 
 const interpolateHexColor = (start: string, end: string, t: number) => {
   const channel = (color: string, offset: number) => Number.parseInt(color.slice(offset, offset + 2), 16);
@@ -308,20 +310,30 @@ interface MeshViewerProps {
   pointLabels?: readonly MeshViewerPointLabel[];
   /** Geometry-anchored integration surfaces used by teaching measurements. */
   measurementGates?: readonly MeshViewerMeasurementGate[];
+  /** SVG drawn over the field in the solver's millimeter coordinates (y up), e.g. FieldTools. */
+  modelOverlay?: React.ReactNode;
   /** Geometry-anchored force arrows used by teaching fixtures. */
   forceVectors?: readonly MeshViewerForceVector[];
   /** Geometry-anchored directional arrows used to explain field paths. */
   directionVectors?: readonly MeshViewerDirectionVector[];
   /** Geometry-anchored permanent-magnet dipoles used by teaching overlays. */
   dipoleMarkers?: readonly MeshViewerDipoleMarker[];
+  /** Show the solved field alone: no labels, vectors, markers or model overlay drawn over it. */
+  overlaysHidden?: boolean;
   /** Presentation zoom supplied by an embedding workflow. */
   viewScale?: number;
   /** Let presentation zoom extend beyond the viewer's internal SVG bounds. */
   allowOverflow?: boolean;
   /** Color winding regions with the A/B/C phase palette. */
   colorCodeWindings?: boolean;
-  /** Split each concentrated-winding slot between its two adjacent tooth coils. */
-  splitConcentratedSlotWindings?: boolean;
+  /**
+   * A concentrated winding as the solver winds it: each slot's coil sides drawn
+   * as the Design view draws them, in their phase colors, with a dot per turn
+   * and a ⊙ / ⊗ mark at the slot opening. A full-pitch layout (2p/6s) fills each
+   * slot with one side; tooth coils on every tooth split each slot in two.
+   * Mesh edges show the raw triangles instead.
+   */
+  concentratedWinding?: { layers: number; turnsPerCoil: number };
   /** Allow mouse-drag panning even in fixedView (zoom stays host-controlled). */
   panEnabled?: boolean;
   /** Disable camera panning while preserving toolbar zoom. */
@@ -556,15 +568,17 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
   toolbarLabel,
   zoomControlsSlot,
   showMeshEdges = true,
-  pointLabels = [],
+  pointLabels: pointLabelsProp = [],
   measurementGates = [],
-  forceVectors = [],
-  directionVectors = [],
-  dipoleMarkers = [],
+  modelOverlay: modelOverlayProp,
+  forceVectors: forceVectorsProp = [],
+  directionVectors: directionVectorsProp = [],
+  dipoleMarkers: dipoleMarkersProp = [],
+  overlaysHidden = false,
   viewScale = 1,
   allowOverflow = false,
   colorCodeWindings = false,
-  splitConcentratedSlotWindings = false,
+  concentratedWinding,
   panEnabled = false,
   viewportPanEnabled = true,
   draggableRegionGroups,
@@ -587,6 +601,11 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
   windingCurrentCuesMuted = false,
   windingMmfSampleSector = null,
 }) => {
+  const pointLabels = overlaysHidden ? [] : pointLabelsProp;
+  const modelOverlay = overlaysHidden ? null : modelOverlayProp;
+  const forceVectors = overlaysHidden ? [] : forceVectorsProp;
+  const directionVectors = overlaysHidden ? [] : directionVectorsProp;
+  const dipoleMarkers = overlaysHidden ? [] : dipoleMarkersProp;
   const svgRef = useRef<SVGSVGElement>(null);
   const [pixelsPerMm, setPixelsPerMm] = useState<number | null>(null);
   const animationFrameRef = useRef<number | null>(null);
@@ -941,6 +960,19 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
   }, [meshData, showMagnetizationLabels, statorPoleLabelsFromField]);
   // Built once per mesh: playback re-renders this viewer many times a second,
   // and frames of one sweep share their mesh arrays.
+  const windingLayers = concentratedWinding?.layers;
+  const windingTurns = concentratedWinding?.turnsPerCoil;
+  // Each slot side's phase, keyed `slot:place`, for coloring the raw triangles.
+  const windingSlotPhases = useMemo(() => {
+    if (!windingLayers) return null;
+    const phases = new Map<string, 'a' | 'b' | 'c'>();
+    for (const side of concentratedSlotSides(
+      Math.round(meshData.config_summary.slots),
+      Math.round(meshData.config_summary.poles),
+      windingLayers,
+    )) phases.set(`${side.slot}:${side.place}`, side.phase.toLowerCase() as 'a' | 'b' | 'c');
+    return phases;
+  }, [meshData.config_summary.poles, meshData.config_summary.slots, windingLayers]);
   const { regionGroups, triangleRegions, regionPaths } = useMemo(() => {
     const regionGroups: Record<string, string[]> = {};
     const triangleRegions: string[] = new Array(meshData.triangles.length);
@@ -954,20 +986,12 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
           meshData.triangles[index],
           meshData.config_summary.poles,
         );
-      } else if (sourceRegion === 'slot_winding' && splitConcentratedSlotWindings) {
+      } else if (sourceRegion === 'slot_winding' && windingSlotPhases) {
         const centroidX = (meshData.nodes_mm[a][0] + meshData.nodes_mm[b][0] + meshData.nodes_mm[c][0]) / 3;
         const centroidY = (meshData.nodes_mm[a][1] + meshData.nodes_mm[b][1] + meshData.nodes_mm[c][1]) / 3;
-        const slotCount = Math.max(3, Math.round(meshData.config_summary.slots));
-        const slotPitchDeg = 360 / slotCount;
-        const angleDeg = ((Math.atan2(centroidY, centroidX) * 180) / Math.PI + 360) % 360;
-        const slotIndex = Math.round(angleDeg / slotPitchDeg) % slotCount;
-        const slotCenterDeg = slotIndex * slotPitchDeg;
-        const signedOffsetDeg = ((angleDeg - slotCenterDeg + 540) % 360) - 180;
-        const toothIndex = signedOffsetDeg < 0
-          ? (slotIndex + slotCount - 1) % slotCount
-          : slotIndex;
-        const phase = (['a', 'c', 'b'] as const)[toothIndex % 3];
-        region = `slot_winding_${phase}`;
+        const { slot, place } = slotPlaceAt((Math.atan2(centroidY, centroidX) * 180) / Math.PI, meshData.config_summary.slots);
+        const phase = windingSlotPhases.get(`${slot}:whole`) ?? windingSlotPhases.get(`${slot}:${place}`);
+        region = phase ? `slot_winding_${phase}` : region;
       } else if (sourceRegion === 'slot_winding' && colorCodeWindings) {
         const centroidX = (meshData.nodes_mm[a][0] + meshData.nodes_mm[b][0] + meshData.nodes_mm[c][0]) / 3;
         const centroidY = (meshData.nodes_mm[a][1] + meshData.nodes_mm[b][1] + meshData.nodes_mm[c][1]) / 3;
@@ -1000,68 +1024,113 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
     magnetArcAssignments,
     showMagnetizationLabels,
     neutralMagnets,
-    splitConcentratedSlotWindings,
+    windingSlotPhases,
     colorCodeWindings,
     solverYSign,
   ]);
 
+  // Clean coil sides, as the Design view draws them. Built once per mesh.
+  const coilSides = useMemo(() => (
+    windingLayers && windingTurns
+      ? concentratedCoilSides(
+        meshData.nodes_mm,
+        meshData.triangles,
+        meshData.regions,
+        meshData.config_summary.slots,
+        meshData.config_summary.poles,
+        windingLayers,
+        windingTurns,
+        // An outer rotor opens its slots outward.
+        meshData.config_summary.rotor_od_mm > meshData.config_summary.stator_od_mm,
+      )
+      : null
+  ), [meshData.config_summary, meshData.nodes_mm, meshData.regions, meshData.triangles, windingLayers, windingTurns]);
+  const coilSidePaths = useMemo(() => {
+    if (!coilSides?.length) return null;
+    const paths: Record<string, string> = {};
+    for (const side of coilSides) {
+      const region = `slot_winding_${side.phase}`;
+      paths[region] = (paths[region] ?? '') + side.loops.map((loop) => (
+        `M${loop.map(([x, y]) => `${x},${solverYSign * y}`).join('L')}Z`
+      )).join('');
+    }
+    let dots = '';
+    for (const side of coilSides) {
+      if (!side.turns) continue;
+      const r = side.turns.radius;
+      for (const [x, y] of side.turns.points) {
+        const sy = solverYSign * y;
+        dots += `M${x + r},${sy}a${r},${r} 0 1 0 ${-2 * r},0a${r},${r} 0 1 0 ${2 * r},0Z`;
+      }
+    }
+    return { regions: paths, dots };
+  }, [coilSides, solverYSign]);
+  // Mesh edges show the raw triangles, so the clean sides give way to them.
+  const cleanCoilSidesShown = Boolean(coilSidePaths) && !showMeshEdges;
+
   const uniqueRegions = Object.keys(regionGroups);
   const rotorRegions = uniqueRegions.filter((region) => ROTOR_REGIONS.has(region));
   const stationaryRegions = uniqueRegions.filter((region) => !ROTOR_REGIONS.has(region));
-  // |B| intensity layer: quantile-scaled heat buckets merged into one path per
-  // level, split rotor/stationary so each follows the same transform as the
-  // region fills underneath it.
+  // |B| intensity layer: fixed 0–2.0 T heat scale by default (matching coilEM's
+  // motor 2D FEA view, with > 2.0 T painted in magenta), split rotor/stationary
+  // so each follows the same transform as the region fills underneath it.
   const fieldIntensity = useMemo(() => {
     let result: {
       high: number;
       low: number;
+      overRangeAboveT: number | null;
       rotorBuckets: string[];
+      rotorOverRange: string;
       stationaryBuckets: string[];
+      stationaryOverRange: string;
     } | null = null;
     if (showFieldIntensity && hasFieldLines(meshData)) {
       const bValues = meshData.element_b_mag_t;
       if (bValues && bValues.length === meshData.triangles.length) {
-        const sorted = bValues.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
-        if (sorted.length > 0) {
-          const quantile = (fraction: number) => {
-            const index = (sorted.length - 1) * fraction;
-            const lower = Math.floor(index);
-            const upper = Math.ceil(index);
-            if (lower === upper) return sorted[lower];
-            return sorted[lower] * (upper - index) + sorted[upper] * (index - lower);
-          };
-          const hasFixedRange = fieldIntensityRange
-            && Number.isFinite(fieldIntensityRange.low)
-            && Number.isFinite(fieldIntensityRange.high)
-            && fieldIntensityRange.high > fieldIntensityRange.low;
-          const low = hasFixedRange ? fieldIntensityRange.low : quantile(0.04);
-          const high = hasFixedRange ? fieldIntensityRange.high : quantile(0.96);
-          const span = high - low > 1e-9 ? high - low : 1;
-          const bucketCount = fieldIntensityColors.length;
-          const rotorBuckets: string[][] = Array.from({ length: bucketCount }, () => []);
-          const stationaryBuckets: string[][] = Array.from({ length: bucketCount }, () => []);
-          for (let index = 0; index < meshData.triangles.length; index += 1) {
-            const region = triangleRegions[index];
-            // Keep the A/B/C phase fills readable: windings carry negligible |B|
-            // anyway, so the heat layer skips them instead of washing them out.
-            if (region.startsWith('slot_winding')) continue;
-            const bMag = bValues[index];
-            if (!Number.isFinite(bMag)) continue;
+        const hasExplicitRange = fieldIntensityRange
+          && Number.isFinite(fieldIntensityRange.low)
+          && Number.isFinite(fieldIntensityRange.high)
+          && fieldIntensityRange.high > fieldIntensityRange.low;
+        const low = hasExplicitRange ? fieldIntensityRange.low : DEFAULT_FLUX_DENSITY_RANGE.low;
+        const high = hasExplicitRange ? fieldIntensityRange.high : DEFAULT_FLUX_DENSITY_RANGE.high;
+        const overRangeAboveT = high >= FLUX_SCALE_MAX_T - 1e-6 ? high : null;
+        const span = high - low > 1e-9 ? high - low : 1;
+        const bucketCount = fieldIntensityColors.length;
+        const rotorBuckets: string[][] = Array.from({ length: bucketCount }, () => []);
+        const stationaryBuckets: string[][] = Array.from({ length: bucketCount }, () => []);
+        const rotorOverRange: string[] = [];
+        const stationaryOverRange: string[] = [];
+        let hasFiniteValue = false;
+        for (let index = 0; index < meshData.triangles.length; index += 1) {
+          const region = triangleRegions[index];
+          // Keep the A/B/C phase fills readable: windings carry negligible |B|
+          // anyway, so the heat layer skips them instead of washing them out.
+          if (region.startsWith('slot_winding')) continue;
+          const bMag = bValues[index];
+          if (!Number.isFinite(bMag)) continue;
+          hasFiniteValue = true;
+          const [a, bIdx, c] = meshData.triangles[index];
+          const na = meshData.nodes_mm[a];
+          const nb = meshData.nodes_mm[bIdx];
+          const nc = meshData.nodes_mm[c];
+          const path = `M${na[0]},${solverYSign * na[1]}L${nb[0]},${solverYSign * nb[1]}L${nc[0]},${solverYSign * nc[1]}Z`;
+          if (overRangeAboveT !== null && bMag > overRangeAboveT) {
+            (ROTOR_REGIONS.has(region) ? rotorOverRange : stationaryOverRange).push(path);
+          } else {
             const t = Math.max(0, Math.min(1, (bMag - low) / span));
             const bucket = Math.min(bucketCount - 1, Math.floor(t * bucketCount));
-            const [a, bIdx, c] = meshData.triangles[index];
-            const na = meshData.nodes_mm[a];
-            const nb = meshData.nodes_mm[bIdx];
-            const nc = meshData.nodes_mm[c];
-            (ROTOR_REGIONS.has(region) ? rotorBuckets : stationaryBuckets)[bucket].push(
-              `M${na[0]},${solverYSign * na[1]}L${nb[0]},${solverYSign * nb[1]}L${nc[0]},${solverYSign * nc[1]}Z`,
-            );
+            (ROTOR_REGIONS.has(region) ? rotorBuckets : stationaryBuckets)[bucket].push(path);
           }
+        }
+        if (hasFiniteValue) {
           result = {
             high,
             low,
+            overRangeAboveT,
             rotorBuckets: rotorBuckets.map((paths) => paths.join('')),
+            rotorOverRange: rotorOverRange.join(''),
             stationaryBuckets: stationaryBuckets.map((paths) => paths.join('')),
+            stationaryOverRange: stationaryOverRange.join(''),
           };
         }
       }
@@ -1077,8 +1146,8 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
     solverYSign,
   ]);
   const fieldIntensityLegendScale = fieldIntensity && fieldIntensity.high < 0.01
-    ? { multiplier: 1_000, unit: 'mT' }
-    : { multiplier: 1, unit: 'T' };
+    ? { multiplier: 1_000, unit: 'mT', decimals: 2 }
+    : { multiplier: 1, unit: 'T', decimals: 1 };
   const shouldRenderShaftOverlay = Boolean(shaftRadiusMm && shaftRadiusMm > 0 && !uniqueRegions.includes('shaft'));
   const vbX = minX - pad;
   const vbY = useSolverScreenCoordinates ? minY - pad : -(maxY + pad);
@@ -1473,7 +1542,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
     return (
     <path
       key={region}
-      d={regionPaths[region]}
+      d={(cleanCoilSidesShown && coilSidePaths?.regions[region]) || regionPaths[region]}
       className={dragKey ? 'mesh-viewer-draggable-region' : undefined}
       transform={dragIsActive
         ? `translate(${activeRegionDrag?.deltaXMm ?? 0} ${solverYSign * (activeRegionDrag?.deltaYMm ?? 0)})`
@@ -1647,6 +1716,18 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
 
             {showMesh && stationaryRegions.map(renderRegion)}
 
+            {showMesh && cleanCoilSidesShown && coilSidePaths?.dots ? (
+              // One dot per turn, schematic copper as in the Design view.
+              <path
+                className="mesh-coil-turns"
+                d={coilSidePaths.dots}
+                fill={PUBLIC_MOTOR_COLORS.windingTurn}
+                stroke="rgba(247, 185, 111, 0.45)"
+                strokeWidth={Math.min(0.12, (coilSides?.[0]?.turns?.radius ?? 0.5) * 0.22)}
+                pointerEvents="none"
+              />
+            ) : null}
+
             {fieldIntensity && (
               <g
                 className="mesh-field-intensity"
@@ -1664,8 +1745,45 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                     />
                   ) : null
                 ))}
+                {fieldIntensity.stationaryOverRange.length > 0 ? (
+                  <path
+                    key="intensity-s-over"
+                    d={fieldIntensity.stationaryOverRange}
+                    fill={FLUX_OVER_RANGE_COLOR}
+                    stroke="none"
+                  />
+                ) : null}
               </g>
             )}
+
+            {showMesh && cleanCoilSidesShown && coilSides ? (
+              // ⊙ current out of the screen, ⊗ into it, at each side's slot opening.
+              <g className="mesh-coil-directions" pointerEvents="none">
+                {coilSides.map((side) => {
+                  if (!side.turns) return null;
+                  const [x, rawY] = side.turns.marker.point;
+                  const y = solverYSign * rawY;
+                  const r = Math.max(side.turns.marker.radius, 0.9);
+                  const reach = r * 0.52;
+                  return (
+                    <g key={`${side.slotIndex}-${side.place}`}>
+                      <title>{`Phase ${side.phase.toUpperCase()} coil side · current ${side.outOfPage ? 'out of' : 'into'} the screen`}</title>
+                      <circle cx={x} cy={y} r={r} fill="rgba(8, 10, 14, 0.82)" stroke="rgba(226, 232, 240, 0.8)" strokeWidth={r * 0.18} />
+                      {side.outOfPage ? (
+                        <circle cx={x} cy={y} r={r * 0.34} fill="#f8fafc" />
+                      ) : (
+                        <path
+                          d={`M${x - reach},${y - reach}L${x + reach},${y + reach}M${x + reach},${y - reach}L${x - reach},${y + reach}`}
+                          stroke="#f8fafc"
+                          strokeWidth={r * 0.22}
+                          strokeLinecap="round"
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            ) : null}
 
             {showMeshEdges && fieldIntensity ? (
               <path
@@ -1680,6 +1798,37 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
             {showMesh && (
               <g transform={`rotate(${effectiveRotorAngleDeg} 0 0)`}>
                 {rotorRegions.map(renderRegion)}
+                {!fieldIntensity && dipoleMarkers.some((marker) => marker.shape === 'disc' && !marker.outlineOnly) ? (
+                  <g
+                    className="mesh-viewer-dipole-disc-underlay"
+                    pointerEvents="none"
+                    opacity={canShowFieldLines && effectiveShowFieldLines ? 0.84 : 0.96}
+                  >
+                    {dipoleMarkers.map((marker, index) => {
+                      if (marker.shape !== 'disc' || marker.outlineOnly) return null;
+                      const r = (marker.rotorRadiusMm ?? (marker.lengthMm / 2)) * 0.99;
+                      const screenAngleDeg = solverYSign * marker.angleDeg;
+                      return (
+                        <g
+                          key={`disc-fill-${marker.xMm}-${marker.yMm}-${index}`}
+                          transform={`translate(${marker.xMm} ${solverYSign * marker.yMm}) rotate(${screenAngleDeg})`}
+                        >
+                          <path d={`M 0 ${-r} A ${r} ${r} 0 0 0 0 ${r} Z`} fill="#2563eb" />
+                          <path d={`M 0 ${-r} A ${r} ${r} 0 0 1 0 ${r} Z`} fill="#ef4444" />
+                        </g>
+                      );
+                    })}
+                  </g>
+                ) : null}
+                {showMeshEdges && !fieldIntensity && dipoleMarkers.some((marker) => marker.shape === 'disc' && !marker.outlineOnly) ? (
+                  <path
+                    d={rotorRegions.map((region) => regionPaths[region]).join('')}
+                    fill="none"
+                    stroke="rgba(15, 23, 42, 0.72)"
+                    strokeWidth={0.085 / effectiveScale}
+                    pointerEvents="none"
+                  />
+                ) : null}
                 {fieldIntensity && (
                   <g
                     className="mesh-field-intensity"
@@ -1697,6 +1846,14 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                         />
                       ) : null
                     ))}
+                    {fieldIntensity.rotorOverRange.length > 0 ? (
+                      <path
+                        key="intensity-r-over"
+                        d={fieldIntensity.rotorOverRange}
+                        fill={FLUX_OVER_RANGE_COLOR}
+                        stroke="none"
+                      />
+                    ) : null}
                   </g>
                 )}
                 {showMeshEdges && fieldIntensity ? (
@@ -1738,28 +1895,17 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
             {canShowFieldLines && effectiveShowFieldLines && hasFieldLines(meshData) && (
               <g className="mesh-field-lines" opacity={0.96}>
                 <g transform={`scale(1 ${solverYSign})`}>
+                  {/* A thin dark rim keeps the white line readable over bright flux density. */}
                   {stitchedFieldLinePaths.map(({ d, key, style }) => (
                     <path
-                      key={`field-glow-${key}`}
+                      key={`field-rim-${key}`}
                       d={d}
                       fill="none"
-                      stroke="rgba(96, 165, 250, 0.14)"
-                      strokeWidth={(0.28 * style.widthScale) / effectiveScale}
+                      stroke="rgba(3, 7, 15, 0.59)"
+                      strokeWidth={(0.141 * style.widthScale) / effectiveScale}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      opacity={0.5}
-                    />
-                  ))}
-                  {stitchedFieldLinePaths.map(({ d, key, style }) => (
-                    <path
-                      key={`field-halo-${key}`}
-                      d={d}
-                      fill="none"
-                      stroke="rgba(186, 230, 253, 0.22)"
-                      strokeWidth={(0.155 * style.widthScale) / effectiveScale}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      opacity={0.62}
+                      opacity={style.opacity}
                     />
                   ))}
                   {stitchedFieldLinePaths.map(({ d, key, style }) => (
@@ -1772,7 +1918,6 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       opacity={style.opacity}
-                      style={{ filter: 'drop-shadow(0 0 1.2px rgba(96, 165, 250, 0.24))' }}
                     />
                   ))}
                 </g>
@@ -2011,6 +2156,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                   const screenAngleDeg = solverYSign * marker.angleDeg;
                   const labelFontSize = 1.55 / effectiveScale;
                   const isSurfaceArcRotor = marker.shape === 'surface-arcs';
+                  const isDiscRotor = marker.shape === 'disc';
                   const rotorRadius = marker.rotorRadiusMm ?? halfLength;
                   const poleArcDeg = Math.min(160, Math.max(70, marker.poleArcDeg ?? 132));
                   const poleOuterRadius = rotorRadius * 0.96;
@@ -2019,9 +2165,9 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                     Math.max(rotorRadius * 0.1, marker.poleThicknessMm ?? rotorRadius * 0.19),
                   );
                   const poleInnerRadius = poleOuterRadius - poleThickness;
-                  const poleLabelRadius = (poleOuterRadius + poleInnerRadius) / 2;
-                  const torqueRadius = isSurfaceArcRotor
-                    ? Math.max(rotorRadius * 1.24, marker.thicknessMm * 1.25)
+                  const poleLabelRadius = isDiscRotor ? rotorRadius * 0.54 : (poleOuterRadius + poleInnerRadius) / 2;
+                  const torqueRadius = isSurfaceArcRotor || isDiscRotor
+                    ? Math.max(rotorRadius * 1.18, marker.thicknessMm * 1.25)
                     : Math.max(marker.lengthMm * 0.69, marker.thicknessMm * 1.25);
                   const torqueArrowReach = 1.7 / effectiveScale;
                   const torqueArrowWing = 0.82 / effectiveScale;
@@ -2072,25 +2218,104 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                       ) : null}
                       <g
                         transform={`rotate(${screenAngleDeg})`}
-                        style={{ filter: 'drop-shadow(0 0 4px rgba(245, 158, 11, 0.72))' }}
+                        style={marker.outlineOnly ? undefined : { filter: 'drop-shadow(0 0 4px rgba(245, 158, 11, 0.72))' }}
+                        opacity={marker.outlineOnly ? 0.62 : 1}
                       >
-                        {isSurfaceArcRotor ? (
+                        {isDiscRotor ? (
+                          <>
+                            <path
+                              d={`M 0 ${-poleOuterRadius} A ${poleOuterRadius} ${poleOuterRadius} 0 0 0 0 ${poleOuterRadius} Z`}
+                              fill="none"
+                              stroke={marker.outlineOnly
+                                ? 'rgba(148, 163, 184, 0.78)'
+                                : showFieldIntensity
+                                  ? 'rgba(96, 165, 250, 0.96)'
+                                  : 'rgba(219, 234, 254, 0.92)'}
+                              strokeWidth={(showFieldIntensity && !marker.outlineOnly ? 0.28 : 0.18) / effectiveScale}
+                              strokeDasharray={marker.outlineOnly ? `${1.4 / effectiveScale} ${1.2 / effectiveScale}` : undefined}
+                            />
+                            <path
+                              d={`M 0 ${-poleOuterRadius} A ${poleOuterRadius} ${poleOuterRadius} 0 0 1 0 ${poleOuterRadius} Z`}
+                              fill="none"
+                              stroke={marker.outlineOnly
+                                ? 'rgba(148, 163, 184, 0.78)'
+                                : showFieldIntensity
+                                  ? 'rgba(248, 113, 113, 0.96)'
+                                  : 'rgba(254, 226, 226, 0.92)'}
+                              strokeWidth={(showFieldIntensity && !marker.outlineOnly ? 0.28 : 0.18) / effectiveScale}
+                              strokeDasharray={marker.outlineOnly ? `${1.4 / effectiveScale} ${1.2 / effectiveScale}` : undefined}
+                            />
+                            <line
+                              x1={0}
+                              y1={-poleOuterRadius}
+                              x2={0}
+                              y2={poleOuterRadius}
+                              stroke={marker.outlineOnly ? 'rgba(148, 163, 184, 0.56)' : 'rgba(255, 255, 255, 0.72)'}
+                              strokeWidth={0.14 / effectiveScale}
+                              strokeDasharray={marker.outlineOnly ? `${1.1 / effectiveScale} ${1.1 / effectiveScale}` : undefined}
+                            />
+                            <circle
+                              r={poleOuterRadius * 0.19}
+                              fill={marker.outlineOnly ? 'rgba(15, 23, 42, 0.5)' : '#1e293b'}
+                              stroke={marker.outlineOnly ? 'rgba(148, 163, 184, 0.65)' : 'rgba(226, 232, 240, 0.85)'}
+                              strokeWidth={0.16 / effectiveScale}
+                            />
+                            <text
+                              x={-poleLabelRadius}
+                              y={(labelFontSize * 1.25) * 0.36}
+                              transform={`rotate(${-screenAngleDeg} ${-poleLabelRadius} 0)`}
+                              fill={marker.outlineOnly
+                                ? '#cbd5e1'
+                                : showFieldIntensity
+                                  ? '#93c5fd'
+                                  : '#ffffff'}
+                              stroke="rgba(3, 7, 18, 0.94)"
+                              strokeWidth={0.48 / effectiveScale}
+                              paintOrder="stroke"
+                              fontFamily="var(--font-mono)"
+                              fontSize={labelFontSize * 1.28}
+                              fontWeight={900}
+                              textAnchor="middle"
+                            >
+                              S
+                            </text>
+                            <text
+                              x={poleLabelRadius}
+                              y={(labelFontSize * 1.25) * 0.36}
+                              transform={`rotate(${-screenAngleDeg} ${poleLabelRadius} 0)`}
+                              fill={marker.outlineOnly
+                                ? '#cbd5e1'
+                                : showFieldIntensity
+                                  ? '#fca5a5'
+                                  : '#ffffff'}
+                              stroke="rgba(3, 7, 18, 0.94)"
+                              strokeWidth={0.48 / effectiveScale}
+                              paintOrder="stroke"
+                              fontFamily="var(--font-mono)"
+                              fontSize={labelFontSize * 1.28}
+                              fontWeight={900}
+                              textAnchor="middle"
+                            >
+                              N
+                            </text>
+                          </>
+                        ) : isSurfaceArcRotor ? (
                           <>
                             <circle
                               r={poleInnerRadius}
-                              fill="rgba(71, 85, 105, 0.42)"
+                              fill={showFieldIntensity ? 'none' : 'rgba(71, 85, 105, 0.42)'}
                               stroke="rgba(203, 213, 225, 0.5)"
                               strokeWidth={0.14 / effectiveScale}
                             />
                             <path
                               d={annularSectorPath(180, poleArcDeg, poleInnerRadius, poleOuterRadius)}
-                              fill="#2563eb"
+                              fill={showFieldIntensity ? 'none' : '#2563eb'}
                               stroke="rgba(219, 234, 254, 0.9)"
                               strokeWidth={0.16 / effectiveScale}
                             />
                             <path
                               d={annularSectorPath(0, poleArcDeg, poleInnerRadius, poleOuterRadius)}
-                              fill="#ef4444"
+                              fill={showFieldIntensity ? 'none' : '#ef4444'}
                               stroke="rgba(254, 226, 226, 0.9)"
                               strokeWidth={0.16 / effectiveScale}
                             />
@@ -2133,7 +2358,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                               width={halfLength}
                               height={marker.thicknessMm}
                               rx={0.7}
-                              fill="#2563eb"
+                              fill={marker.outlineOnly || showFieldIntensity ? 'none' : '#2563eb'}
                             />
                             <rect
                               x={0}
@@ -2141,7 +2366,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                               width={halfLength}
                               height={marker.thicknessMm}
                               rx={0.7}
-                              fill="#ef4444"
+                              fill={marker.outlineOnly || showFieldIntensity ? 'none' : '#ef4444'}
                             />
                             <rect
                               x={-halfLength}
@@ -2265,6 +2490,85 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                   const pointDrag = point.dragKey && activeRegionDrag?.dragKey === point.dragKey
                     ? activeRegionDrag
                     : null;
+                  if (
+                    point.symbol === 'current-out'
+                    || point.symbol === 'current-in'
+                    || point.symbol === 'current-zero'
+                  ) {
+                    const r = Math.max(0.5, point.symbolRadiusMm ?? 1.35);
+                    const arm = r * 0.56;
+                    return (
+                      <g
+                        key={`${point.label}-${point.xMm}-${point.yMm}-${index}`}
+                        data-symbol={point.symbol}
+                        transform={`translate(${point.xMm + (pointDrag?.deltaXMm ?? 0)} ${solverYSign * (point.yMm + (pointDrag?.deltaYMm ?? 0))})`}
+                      >
+                        <title>{point.label}</title>
+                        {showFieldIntensity ? (
+                          <circle
+                            r={r * 0.94}
+                            fill="rgba(9, 14, 26, 0.28)"
+                            stroke="rgba(255, 255, 255, 0.72)"
+                            strokeWidth={r * 0.1}
+                          />
+                        ) : null}
+                        {point.symbol === 'current-out' ? (
+                          <circle
+                            r={r * 0.42}
+                            fill="#ffffff"
+                            stroke="#090e1a"
+                            strokeWidth={r * 0.18}
+                          />
+                        ) : point.symbol === 'current-zero' ? (
+                          <circle
+                            r={r * 0.44}
+                            fill="rgba(9, 14, 26, 0.45)"
+                            stroke="#ffffff"
+                            strokeWidth={r * 0.16}
+                          />
+                        ) : (
+                          <>
+                            <line
+                              x1={-arm}
+                              y1={-arm}
+                              x2={arm}
+                              y2={arm}
+                              stroke="#090e1a"
+                              strokeWidth={r * 0.42}
+                              strokeLinecap="round"
+                            />
+                            <line
+                              x1={-arm}
+                              y1={arm}
+                              x2={arm}
+                              y2={-arm}
+                              stroke="#090e1a"
+                              strokeWidth={r * 0.42}
+                              strokeLinecap="round"
+                            />
+                            <line
+                              x1={-arm}
+                              y1={-arm}
+                              x2={arm}
+                              y2={arm}
+                              stroke="#ffffff"
+                              strokeWidth={r * 0.22}
+                              strokeLinecap="round"
+                            />
+                            <line
+                              x1={-arm}
+                              y1={arm}
+                              x2={arm}
+                              y2={-arm}
+                              stroke="#ffffff"
+                              strokeWidth={r * 0.22}
+                              strokeLinecap="round"
+                            />
+                          </>
+                        )}
+                      </g>
+                    );
+                  }
                   const pointScale = point.scale ?? 1;
                   const textScale = point.textScale ?? 1;
                   const radius = 2.25 * pointScale / effectiveScale;
@@ -2355,6 +2659,9 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
                   );
                 })}
               </g>
+            ) : null}
+            {modelOverlay ? (
+              <g className="mesh-viewer-model-overlay" transform={`scale(1 ${solverYSign})`}>{modelOverlay}</g>
             ) : null}
             {measurementGates.length > 0 ? (
               <g className="mesh-viewer-measurement-gates" pointerEvents="none">
@@ -2469,14 +2776,24 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
 
         {fieldIntensity && (
           <div className="mesh-viewer-intensity-legend" aria-hidden="true">
-            <span className="mesh-viewer-intensity-legend-label">|B| {(fieldIntensity.low * fieldIntensityLegendScale.multiplier).toFixed(2)}</span>
+            <span className="mesh-viewer-intensity-legend-label">
+              |B| {(fieldIntensity.low * fieldIntensityLegendScale.multiplier).toFixed(fieldIntensityLegendScale.decimals)}
+            </span>
             <span
               className="mesh-viewer-intensity-legend-ramp"
               style={{
                 background: `linear-gradient(90deg, ${fieldIntensityColors.join(', ')})`,
               }}
             />
-            <span className="mesh-viewer-intensity-legend-label">{(fieldIntensity.high * fieldIntensityLegendScale.multiplier).toFixed(2)} {fieldIntensityLegendScale.unit}</span>
+            <span className="mesh-viewer-intensity-legend-label">
+              {(fieldIntensity.high * fieldIntensityLegendScale.multiplier).toFixed(fieldIntensityLegendScale.decimals)} {fieldIntensityLegendScale.unit}
+            </span>
+            {fieldIntensity.overRangeAboveT !== null ? (
+              <span className="mesh-viewer-intensity-legend-over">
+                <i style={{ background: FLUX_OVER_RANGE_COLOR }} />
+                &gt; {fieldIntensity.overRangeAboveT.toFixed(1)} T
+              </span>
+            ) : null}
           </div>
         )}
       </div>
@@ -2492,9 +2809,9 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
       ) : null}
       {!fixedView && !zoomControlsSlot && <div className={`mesh-viewer-toolbar${toolbarMode === 'zoom-only' ? ' is-zoom-only' : ''}`}>
         <div className="mesh-viewer-controls">
-          <button onClick={zoomIn} title="Zoom in" type="button">+</button>
-          <button onClick={zoomOut} title="Zoom out" type="button">−</button>
-          <button onClick={fitToView} title="Fit to view" type="button">Fit</button>
+          <button onClick={zoomIn} title="Zoom in" aria-label="Zoom in" type="button">+</button>
+          <button onClick={zoomOut} title="Zoom out" aria-label="Zoom out" type="button">−</button>
+          <button onClick={fitToView} title="Fit to view" aria-label="Fit to view" type="button">Fit</button>
           {toolbarMode === 'full' ? (
             <button
               className={showMesh ? 'active' : ''}
@@ -2531,16 +2848,18 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({
               <button
                 onClick={() => setIsAnimating((value) => !value)}
                 title={isAnimating ? 'Pause rotor animation' : 'Play rotor animation'}
+                aria-label={isAnimating ? 'Pause rotor animation' : 'Play rotor animation'}
                 type="button"
               >
-                {isAnimating ? '⏸' : '▶'}
+                <span aria-hidden="true">{isAnimating ? '⏸' : '▶'}</span>
               </button>
               <button
                 onClick={resetAnimation}
                 title="Stop and reset rotor animation"
+                aria-label="Stop and reset rotor animation"
                 type="button"
               >
-                ⏹
+                <span aria-hidden="true">⏹</span>
               </button>
               <select
                 className="mesh-viewer-speed-select"

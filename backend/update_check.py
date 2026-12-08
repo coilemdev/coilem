@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from backend import __version__
-from backend.solve_workspace import _atomic_write_json, user_data_root
+from backend.solve_workspace import _atomic_write_json, default_user_data_root, user_data_root
 
 UPDATE_URL = "https://coilem.com/api/latest-version"
 SWITCH = "COILEM_UPDATE_CHECK"
@@ -50,6 +50,11 @@ REQUEST_TIMEOUT_S = 5.0
 MAX_RESPONSE_BYTES = 2048
 
 _FILE_NAME = "update_check.json"
+#: An empty file in this user account's default data folder saying coilEM has
+#: run here, so a second data folder (COILEM_USER_DATA_ROOT) is not a new install.
+_MARKER_NAME = ".coilem-ran-here"
+#: Where the marker goes instead; the test suite sets it so it never touches the real folder.
+_MARKER_DIR_ENV = "COILEM_INSTALL_MARKER_DIR"
 _RELEASED_VERSION = re.compile(r"(\d{1,4})\.(\d{1,4})\.(\d{1,4})")
 _OFF_VALUES = frozenset({"0", "false", "no", "off"})
 _STATE_KEYS = frozenset({"checked_at", "answered_at", "latest", "new_install"})
@@ -250,19 +255,45 @@ def check_if_due(fetch: Fetch = _fetch) -> threading.Thread | None:
     return thread
 
 
+def install_marker() -> Path:
+    override = os.environ.get(_MARKER_DIR_ENV)
+    return (Path(override).expanduser() if override else default_user_data_root()) / _MARKER_NAME
+
+
+def _ran_here_before() -> bool:
+    try:
+        return install_marker().exists()
+    except OSError:
+        return True  # cannot tell: do not claim a new install
+
+
+def _mark_ran_here() -> None:
+    try:
+        marker = install_marker()
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch(exist_ok=True)
+    except OSError:
+        pass
+
+
 def arm(*, first_run: bool = False) -> None:
     """Allow checks in this process. Only the ``coilem`` launcher calls this.
 
-    ``first_run`` says the launcher found no earlier coilEM on this computer:
-    its data folder did not exist or was empty. That is remembered until the
-    first answered check, which then says ``install``. Upgrading, or a
-    version from before the update check, leaves files there, so neither is
-    counted as a new install.
+    ``first_run`` says the launcher found its data folder missing or empty. It
+    is a new install only if coilEM has not run under this user account
+    before either: :func:`install_marker` is left in the account's default
+    data folder, so a second data folder on the same computer is not counted
+    again. A new install is remembered until the first answered check, which
+    then says ``install``. Upgrading, or a version from before the update
+    check, leaves files in the data folder, so neither is counted.
     """
 
     global _armed
     _armed = True
-    if first_run and _stamp(_read(), "answered_at") is None:
+    seen_before = _ran_here_before()
+    if version_key(__version__) is not None and disabled_by() is None:
+        _mark_ran_here()
+    if first_run and not seen_before and _stamp(_read(), "answered_at") is None:
         try:
             _write({"new_install": True})
         except OSError:

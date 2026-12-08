@@ -2,6 +2,7 @@ import React from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { FLUX_OVER_RANGE_COLOR, FLUX_SCALE_MAX_T, HEAT_COLORS } from '../../public/fluxColorScale';
 import type { LinearMotorCapstoneFieldData } from './lessonSolveTypes';
 
 interface LinearMotorCapstone3DProps {
@@ -73,12 +74,13 @@ function tubeBetween(a: THREE.Vector3, b: THREE.Vector3, radius: number, materia
   return mesh;
 }
 
-function fieldColor(value: number, high: number) {
-  const t = Math.min(1, Math.max(0, value / Math.max(high, 1e-9)));
-  const color = new THREE.Color();
-  if (t < 0.34) return color.lerpColors(new THREE.Color(0x2563eb), new THREE.Color(0x22d3ee), t / 0.34);
-  if (t < 0.68) return color.lerpColors(new THREE.Color(0x22d3ee), new THREE.Color(0xfde047), (t - 0.34) / 0.34);
-  return color.lerpColors(new THREE.Color(0xfde047), new THREE.Color(0xf97316), (t - 0.68) / 0.32);
+function fieldColor(value: number) {
+  if (value > FLUX_SCALE_MAX_T) return new THREE.Color(FLUX_OVER_RANGE_COLOR);
+  const t = Math.min(1, Math.max(0, value / FLUX_SCALE_MAX_T));
+  const pos = t * (HEAT_COLORS.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(HEAT_COLORS.length - 1, Math.ceil(pos));
+  return new THREE.Color(HEAT_COLORS[lo]).lerp(new THREE.Color(HEAT_COLORS[hi]), pos - lo);
 }
 
 function addSolvedMagnetoField(
@@ -88,14 +90,10 @@ function addSolvedMagnetoField(
   showBMap: boolean,
 ) {
   if (showBMap && data.element_b_mag_t?.length) {
-    const finite = data.element_b_mag_t.filter(Number.isFinite).sort((a, b) => a - b);
-    const high = finite[Math.max(0, Math.floor(finite.length * 0.96) - 1)]
-      ?? finite[finite.length - 1]
-      ?? 1;
     const positions: number[] = [];
     const colors: number[] = [];
     data.triangles.forEach((triangle, index) => {
-      const color = fieldColor(data.element_b_mag_t?.[index] ?? 0, high);
+      const color = fieldColor(data.element_b_mag_t?.[index] ?? 0);
       triangle.forEach((nodeIndex) => {
         const [xMm, yMm] = data.nodes_mm[nodeIndex] ?? [0, 0];
         positions.push(xMm, yMm, 0);
@@ -199,7 +197,7 @@ function VectorGuide3D({
           <p><i className="is-force" /><b>F</b><small>{forceLabel}</small></p>
         </div>
       </div>
-      <small>I × B → F · verified by Magneto2D</small>
+      <small>I × B → F · verified by FEA</small>
     </div>
   );
 }
@@ -560,7 +558,7 @@ export const LinearMotorCapstone3D: React.FC<LinearMotorCapstone3DProps> = ({
         <span>Stator · magnets + back iron</span>
         <span>Mover · continuous 3-turn winding</span>
         <span>Guides · rails + 4 bearings</span>
-        <span>{fieldData ? `Magneto2D · ${Math.abs(fieldData.current_a) < 0.01 ? 'PM only' : 'PM + winding'}` : 'Field not solved'}</span>
+        <span>{fieldData ? `FEA · ${Math.abs(fieldData.current_a) < 0.01 ? 'PM only' : 'PM + winding'}` : 'Field not solved'}</span>
         <span>Force {motionLabel}</span>
       </div>
       <div className="linear-capstone-three-mode" role="group" aria-label="Three-dimensional assembly view">
@@ -569,7 +567,7 @@ export const LinearMotorCapstone3D: React.FC<LinearMotorCapstone3DProps> = ({
       </div>
       {forceLabel && forceDirection !== 0 ? (
         <div className={`linear-capstone-three-force${forceDirection > 0 ? ' is-right' : ' is-left'}`} role="status">
-          <span>Magneto2D net force</span>
+          <span>FEA net force</span>
           <strong><b aria-hidden="true">{forceDirection > 0 ? '⟶' : '⟵'}</b>{forceLabel}</strong>
           <small>∫ winding J × B dV</small>
         </div>

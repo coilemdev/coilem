@@ -27,11 +27,13 @@ Non-sensitive defects belong in
 questions in [GitHub Discussions](https://github.com/coilemdev/coilem/discussions).
 See [SUPPORT.md](SUPPORT.md) for the information that makes a report actionable.
 
-The public runtime is designed to bind only to loopback. It makes one outbound
-request of its own: the daily [update check](README.md#updates), which
+The public runtime is designed to bind only to loopback. It makes two kinds of
+outbound request of its own. The daily [update check](README.md#updates)
 sends coilem.com the coilEM version, the operating system and whether it is
 the first check that week or month or the first run on that computer, with no
-identifier, and is turned off with
-`COILEM_UPDATE_CHECK=0`. Reports about any other network access, path traversal,
+identifier, and is turned off with `COILEM_UPDATE_CHECK=0`. A
+[crash report](README.md#crash-reports-and-the-log-file) is sent only when the
+user clicks **Send report** for that error, and holds versions, error type
+names and code locations, with no error text, paths or design data. Reports about any other network access, path traversal,
 unsafe artifact handling, dependency compromise, or exposure of local run data
 should be treated as security reports.

@@ -14,6 +14,11 @@ import {
   airgapHarmonic,
   strongestAirgapPolePairs,
 } from '../components/tutorials/fieldPolarityCues';
+import {
+  selectRenderableFieldLinePolylines,
+  stitchFieldLineSegments,
+  type FieldLinePathSegment,
+} from '../components/tutorials/fieldLineStitching';
 import type { AirgapBrBtProfile } from '../components/tutorials/lessonSolveTypes';
 import type {
   GeometryPreview,
@@ -100,6 +105,9 @@ export interface FieldProbe {
   byT: number | null;
   /** The element's distance from the axis (its centroid), in mm. */
   radiusMm?: number | null;
+  /** Pointer location in model millimetres (y up), when sampled from a pointer event. */
+  xMm?: number | null;
+  yMm?: number | null;
 }
 
 export interface FieldProbeDescription {
@@ -482,6 +490,115 @@ function drawMeshEdges(
   context.restore();
 }
 
+interface PreparedFluxLineLayer {
+  path: Path2D;
+  opacity: number;
+  widthScale: number;
+}
+
+const FLUX_LINE_CORE_LOOP_SUPPRESS_RADIUS_RATIO = 0.52;
+const FLUX_LINE_CORE_LOOP_KEEP_PER_LEVEL = 2;
+
+function buildFluxLineLayers(plot: PublicFieldLinePlot | null | undefined): PreparedFluxLineLayer[] {
+  const levels = plot?.contour_levels;
+  if (!levels?.length) return [];
+
+  let maxRadiusMm = 0;
+  const allStrengths: number[] = [];
+  for (const level of levels) {
+    for (const [x1, y1, x2, y2] of level.segments_mm) {
+      maxRadiusMm = Math.max(maxRadiusMm, Math.hypot(x1, y1), Math.hypot(x2, y2));
+    }
+    if (level.segment_b_mag_t) {
+      for (const value of level.segment_b_mag_t) {
+        if (Number.isFinite(value) && value > 0) allStrengths.push(value);
+      }
+    }
+  }
+  allStrengths.sort((a, b) => a - b);
+  const quantile = (fraction: number): number => {
+    if (!allStrengths.length) return 0;
+    const index = (allStrengths.length - 1) * fraction;
+    const lower = Math.floor(index);
+    const upper = Math.ceil(index);
+    if (lower === upper) return allStrengths[lower];
+    return allStrengths[lower] + (allStrengths[upper] - allStrengths[lower]) * (index - lower);
+  };
+  const lowB = quantile(0.08);
+  const highB = quantile(0.94);
+  const suppressClosedLoopsInsideRadiusMm = maxRadiusMm * FLUX_LINE_CORE_LOOP_SUPPRESS_RADIUS_RATIO;
+
+  const layers: PreparedFluxLineLayer[] = [];
+  for (const level of levels) {
+    if (!level.segments_mm.length) continue;
+    const segments: FieldLinePathSegment[] = level.segments_mm.map(([x1, y1, x2, y2], idx) => ({
+      x1,
+      y1,
+      x2,
+      y2,
+      bMagT: level.segment_b_mag_t?.[idx],
+    }));
+    const stitched = stitchFieldLineSegments(segments, {
+      coreLoopKeepPerLevel: FLUX_LINE_CORE_LOOP_KEEP_PER_LEVEL,
+      suppressClosedLoopsInsideRadiusMm,
+    });
+    const polylines = selectRenderableFieldLinePolylines(stitched, FLUX_LINE_CORE_LOOP_KEEP_PER_LEVEL);
+    if (!polylines.length) continue;
+
+    const path = new Path2D();
+    const strengths: number[] = [];
+    for (const polyline of polylines) {
+      if (polyline.points.length < 2) continue;
+      path.moveTo(polyline.points[0][0], -polyline.points[0][1]);
+      for (let i = 1; i < polyline.points.length; i += 1) {
+        path.lineTo(polyline.points[i][0], -polyline.points[i][1]);
+      }
+      if (polyline.closed) path.closePath();
+      if (polyline.strengthT !== null && Number.isFinite(polyline.strengthT)) {
+        strengths.push(polyline.strengthT);
+      }
+    }
+    strengths.sort((a, b) => a - b);
+    const repB = strengths.length ? strengths[Math.floor((strengths.length - 1) * 0.82)] : null;
+    const normalized = repB !== null && highB > lowB
+      ? Math.max(0, Math.min(1, (repB - lowB) / (highB - lowB)))
+      : 0.65;
+    layers.push({
+      path,
+      opacity: 0.56 + normalized * 0.36,
+      widthScale: 0.86 + normalized * 0.44,
+    });
+  }
+  return layers;
+}
+
+function drawFluxLineLayers(
+  context: CanvasRenderingContext2D,
+  prepared: PreparedFieldPlot,
+  fluxLayers: readonly PreparedFluxLineLayer[],
+  viewportScale = 1,
+  pmLines = false,
+): void {
+  if (!fluxLayers.length) return;
+  const zoomDivisor = Math.sqrt(Math.max(viewportScale, 1));
+  const baseWidth = (0.24 * prepared.strokeScale) / zoomDivisor;
+  context.save();
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  for (const layer of fluxLayers) {
+    const strokeWidth = baseWidth * layer.widthScale;
+    context.strokeStyle = `rgba(6,10,18,${(layer.opacity * 0.52).toFixed(3)})`;
+    context.lineWidth = strokeWidth * 2.15;
+    context.stroke(layer.path);
+    context.strokeStyle = pmLines
+      ? `rgba(210,245,255,${layer.opacity.toFixed(3)})`
+      : `rgba(241,245,249,${layer.opacity.toFixed(3)})`;
+    context.lineWidth = strokeWidth;
+    context.stroke(layer.path);
+  }
+  context.restore();
+}
+
 /**
  * Draw the field's B arrows through the context's world transform, over the
  * part of the plot the canvas shows. Zooming in adds arrows in half-octave
@@ -642,6 +759,7 @@ export function FieldResultPlot({
   showHeatmap: controlledShowHeatmap,
   showMesh: controlledShowMesh,
   showFieldLines: controlledShowFieldLines,
+  showFluxLines = false,
   fieldLineDensity = 'medium',
   colorRangeMode = 'fixed',
   fixedScale = FIXED_FLUX_SCALE,
@@ -667,6 +785,9 @@ export function FieldResultPlot({
   showHeading = true,
   showStatistics = true,
   probeEnabled = true,
+  showProbeVector = false,
+  showFloatingProbe = true,
+  onProbeChange,
   magnifier = false,
   magnifierSlot = null,
   probeSlot = null,
@@ -687,6 +808,8 @@ export function FieldResultPlot({
   showHeatmap?: boolean;
   showMesh?: boolean;
   showFieldLines?: boolean;
+  /** Draw smoothed iso-Az magnetic field contour lines when the plot carries contour_levels. */
+  showFluxLines?: boolean;
   fieldLineDensity?: FieldLineDensity;
   colorRangeMode?: FieldColorRangeMode;
   /** The view's fixed scale: 0–2.0 T, or the stator-only field's own (fluxColorScale.ts fixedFluxScaleFor). */
@@ -716,6 +839,12 @@ export function FieldResultPlot({
   showHeading?: boolean;
   showStatistics?: boolean;
   probeEnabled?: boolean;
+  /** Draw a live B-field compass vector arrow right at the hovered pointer position. */
+  showProbeVector?: boolean;
+  /** Show the built-in bottom-left probe overlay card when no probeSlot portal is provided. */
+  showFloatingProbe?: boolean;
+  /** Receive live probe updates for an external readout panel. */
+  onProbeChange?: (probe: FieldProbe | null, description: FieldProbeDescription | null) => void;
   /** Show the area under the pointer enlarged in a corner of the view. */
   magnifier?: boolean;
   magnifierSlot?: HTMLElement | null;
@@ -760,6 +889,10 @@ export function FieldResultPlot({
     if (!raster) warmPreparedFieldPlot(value);
     return value;
   }, [sourcePlot, raster]);
+  const fluxLineLayers = useMemo(
+    () => (showFluxLines ? buildFluxLineLayers(sourcePlot) : []),
+    [showFluxLines, sourcePlot],
+  );
   const overlayPrepared = useMemo(
     () => (overlay?.plot ? cachedFieldPlot(overlay.plot) : null),
     [overlay?.plot],
@@ -874,9 +1007,19 @@ export function FieldResultPlot({
     && Number.isFinite(airgapEdges[0]) && Number.isFinite(airgapEdges[1])
     && airgapEdges[0] > 0 && airgapEdges[1] > airgapEdges[0];
 
+  const probeDescription = useMemo(
+    () => (probe ? describeProbe(probe) : null),
+    [describeProbe, probe],
+  );
   useEffect(() => {
     if (!probeEnabled || !sourcePlot) setProbe(null);
   }, [probeEnabled, sourcePlot]);
+  useEffect(() => {
+    onProbeChange?.(probe, probeDescription);
+  }, [onProbeChange, probe, probeDescription]);
+  useEffect(() => () => {
+    onProbeChange?.(null, null);
+  }, [onProbeChange]);
   useEffect(() => {
     if (magnifier) return;
     loupePointRef.current = null;
@@ -957,6 +1100,9 @@ export function FieldResultPlot({
             : null,
           showMesh ? navigation.scale * LOUPE_MAGNIFICATION : null,
         );
+        if (showFluxLines && fluxLineLayers.length) {
+          drawFluxLineLayers(context, prepared, fluxLineLayers, navigation.scale * LOUPE_MAGNIFICATION, pmLines);
+        }
         if (showFieldLines) {
           drawFieldArrowLayer(context, prepared, fieldLineDensity, primaryTone, navigation.scale * LOUPE_MAGNIFICATION);
           if (overlayPrepared) {
@@ -1071,6 +1217,9 @@ export function FieldResultPlot({
     phases,
     scheduleLoupeDraw,
     toothOverlay,
+    fluxLineLayers,
+    pmLines,
+    showFluxLines,
     showFieldLines,
     showHeatmap,
     showMesh,
@@ -1204,6 +1353,9 @@ export function FieldResultPlot({
         drawBase(context, prepared);
         if (showHeatmap) drawHeat(context, prepared, visibleRange ? fittedFluxScale(visibleRange.minB, visibleRange.maxB) : fixedScale);
         if (showMesh) drawMeshEdges(context, prepared, navigation.scale);
+        if (showFluxLines && fluxLineLayers.length) {
+          drawFluxLineLayers(context, prepared, fluxLineLayers, navigation.scale, pmLines);
+        }
         if (showFieldLines) drawFieldArrowLayer(context, prepared, fieldLineDensity, primaryTone, navigation.scale);
         drawOverlayLines(context, true);
         context.restore();
@@ -1252,6 +1404,25 @@ export function FieldResultPlot({
         } else if (prepared?.renderedLayers?.mesh) {
           context.drawImage(prepared.renderedLayers.mesh, x, y, drawSize, drawSize);
         }
+      }
+      if (showFluxLines && prepared && fluxLineLayers.length) {
+        const [viewX, viewY, viewWidth, viewHeight] = prepared.viewBox.split(' ').map(Number);
+        const baseScale = Math.min(size / viewWidth, size / viewHeight);
+        const baseOffsetX = (pixelWidth - viewWidth * baseScale) / 2;
+        const baseOffsetY = (pixelHeight - viewHeight * baseScale) / 2;
+        const centerX = pixelWidth / 2;
+        const centerY = pixelHeight / 2;
+        context.save();
+        setWorldTransform(
+          baseScale * navigation.scale,
+          0,
+          0,
+          baseScale * navigation.scale,
+          centerX + (baseOffsetX - viewX * baseScale - centerX) * navigation.scale + panX,
+          centerY + (baseOffsetY - viewY * baseScale - centerY) * navigation.scale + panY,
+        );
+        drawFluxLineLayers(context, prepared, fluxLineLayers, navigation.scale, pmLines);
+        context.restore();
       }
       // Arrows come from the exact frame when there is one, else from the
       // playback image, which carries them at the medium spacing.
@@ -1389,6 +1560,9 @@ export function FieldResultPlot({
     primaryTone,
     raster,
     rotorMarkDeg,
+    fluxLineLayers,
+    pmLines,
+    showFluxLines,
     showFieldLines,
     showHeatmap,
     showMesh,
@@ -1608,6 +1782,7 @@ export function FieldResultPlot({
   const visibleLayerLabel = [
     showHeatmap && hasHeatmap ? 'flux-density heatmap' : null,
     showMesh && hasMesh ? 'solver mesh edges' : null,
+    showFluxLines && fluxLineLayers.length > 0 ? 'magnetic field lines' : null,
     showFieldLines && hasFieldLines ? (overlay ? 'stator field arrows in amber and PM field arrows in cyan' : 'field-direction arrows') : null,
     showMagnets && magnetOverlay.length > 0
       ? magnetReference ? 'dimmed permanent-magnet reference geometry' : 'permanent magnets'
@@ -1669,8 +1844,8 @@ export function FieldResultPlot({
       setProbe(null);
       return;
     }
-    // Still over the same element of the same frame: nothing new to show.
-    if (probe?.elementIndex === record.index && probePlotRef.current === sourcePlot) return;
+    // Still over the same element of the same frame: nothing new to show unless tracking the cursor vector.
+    if (!showProbeVector && probe?.elementIndex === record.index && probePlotRef.current === sourcePlot) return;
     probePlotRef.current = sourcePlot;
     const bxT = sourcePlot.element_bx_t?.[record.index];
     const byT = sourcePlot.element_by_t?.[record.index];
@@ -1682,9 +1857,36 @@ export function FieldResultPlot({
       bxT: Number.isFinite(bxT) ? bxT ?? null : null,
       byT: Number.isFinite(byT) ? byT ?? null : null,
       radiusMm: Math.hypot((ax + bx + cx) / 3, (ay + by + cy) / 3),
+      xMm: worldX,
+      yMm: worldY,
     });
   };
-  const probeDescription = probe ? describeProbe(probe) : null;
+  const probeVector = (() => {
+    if (!showProbeVector || !probe || probe.xMm == null || probe.yMm == null || !prepared) return null;
+    const px = probe.xMm;
+    const py = -probe.yMm;
+    const unitMm = (prepared.viewSize / 100) / Math.sqrt(Math.max(1, navigation.scale));
+    const ringR = 2.0 * unitMm;
+    const dotR = 0.72 * unitMm;
+    if (probe.bMagT <= 1e-6 || probe.bxT === null || probe.byT === null) {
+      return { px, py, ringR, dotR, arrow: null };
+    }
+    const ux = probe.bxT / probe.bMagT;
+    const uy = -probe.byT / probe.bMagT;
+    const len = (4.2 + Math.min(4.2, Math.log10(1 + probe.bMagT * 20) * 2.6)) * unitMm;
+    const tipX = px + ux * len;
+    const tipY = py + uy * len;
+    const backX = px - ux * (len * 0.42);
+    const backY = py - uy * (len * 0.42);
+    const perpX = -uy;
+    const perpY = ux;
+    const headLen = 1.95 * unitMm;
+    const headHalfW = 1.15 * unitMm;
+    const headBaseX = tipX - ux * headLen;
+    const headBaseY = tipY - uy * headLen;
+    const head = `${tipX.toFixed(2)},${tipY.toFixed(2)} ${(headBaseX + perpX * headHalfW).toFixed(2)},${(headBaseY + perpY * headHalfW).toFixed(2)} ${(headBaseX - perpX * headHalfW).toFixed(2)},${(headBaseY - perpY * headHalfW).toFixed(2)}`;
+    return { px, py, ringR, dotR, arrow: { backX, backY, tipX, tipY, head } };
+  })();
   const probeReadout = probe && probeDescription ? (
     <div className={`public-field-probe is-${probeDescription.saturationTone}`} role="status">
       <header>
@@ -1730,7 +1932,7 @@ export function FieldResultPlot({
         </div>}
       </div>}
       <div
-        className={`public-field-result-canvas public-viewport-navigation${navigation.panEnabled ? ' is-pannable' : ''}${navigation.isDragging ? ' is-dragging' : ''}`}
+        className={`public-field-result-canvas public-viewport-navigation${navigation.panEnabled ? ' is-pannable' : ''}${navigation.isDragging ? ' is-dragging' : ''}${showProbeVector && probeEnabled && !navigation.isDragging ? ' is-probe-cursor' : ''}`}
         ref={navigation.viewportRef}
         style={motorFitWidth === null && !driveMarginPx
           ? undefined
@@ -1744,7 +1946,7 @@ export function FieldResultPlot({
       >
         <canvas ref={canvasRef} role="img" aria-label={`Solved ${visibleLayerLabel}`} />
         <div className="public-viewport-navigation-content public-field-overlay-navigation" style={navigation.contentStyle}>
-          {((showMagnets && magnetOverlay.length > 0) || hasAirgapOverlay || toothOverlay.length > 0 || hasFieldAxes) && <svg viewBox={`0 0 ${FIELD_RASTER_SIZE} ${FIELD_RASTER_SIZE}`} className="public-field-result-overlay" style={fitScale === 1 ? undefined : { transform: `scale(${fitScale})` }} aria-hidden="true">
+          {((showMagnets && magnetOverlay.length > 0) || hasAirgapOverlay || toothOverlay.length > 0 || hasFieldAxes || Boolean(probeVector)) && <svg viewBox={`0 0 ${FIELD_RASTER_SIZE} ${FIELD_RASTER_SIZE}`} className="public-field-result-overlay" style={fitScale === 1 ? undefined : { transform: `scale(${fitScale})` }} aria-hidden="true">
             <g className="public-field-result-overlay-world" transform={`matrix(${overlayTransform})`}>
               {toothOverlay.map((tooth) => (
                 <g className="public-field-tooth-pole" key={tooth.index}>
@@ -1804,6 +2006,32 @@ export function FieldResultPlot({
                   </g>
                 </g>
               )}
+              {probeVector && (
+                <g className="public-field-probe-vector" pointerEvents="none">
+                  <circle className="public-field-probe-ring-halo" cx={probeVector.px} cy={probeVector.py} r={probeVector.ringR} />
+                  <circle className="public-field-probe-ring" cx={probeVector.px} cy={probeVector.py} r={probeVector.ringR} />
+                  {probeVector.arrow && (
+                    <>
+                      <line
+                        className="public-field-probe-shaft-halo"
+                        x1={probeVector.arrow.backX}
+                        y1={probeVector.arrow.backY}
+                        x2={probeVector.arrow.tipX}
+                        y2={probeVector.arrow.tipY}
+                      />
+                      <line
+                        className="public-field-probe-shaft"
+                        x1={probeVector.arrow.backX}
+                        y1={probeVector.arrow.backY}
+                        x2={probeVector.arrow.tipX}
+                        y2={probeVector.arrow.tipY}
+                      />
+                      <polygon className="public-field-probe-head" points={probeVector.arrow.head} />
+                    </>
+                  )}
+                  <circle className="public-field-probe-dot" cx={probeVector.px} cy={probeVector.py} r={probeVector.dotR} />
+                </g>
+              )}
             </g>
           </svg>}
         </div>
@@ -1835,7 +2063,7 @@ export function FieldResultPlot({
         {magnifier && (
           <ViewportMagnifier slot={magnifierSlot} canvasRef={loupeCanvasRef} hasPoint={hasLoupePoint} magnification={LOUPE_MAGNIFICATION} label="Field magnifier" />
         )}
-        {!probeSlot && probeReadout}
+        {!probeSlot && showFloatingProbe && probeReadout}
       </div>
       {driveFrame && <canvas ref={driveCanvasRef} className="public-field-drive-panel" role="img"
         aria-label={`Recorded phase currents${phaseHistory?.gaps.length ? '. Gaps: Outside solved sweep' : ''}`} />}

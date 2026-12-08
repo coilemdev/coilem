@@ -49,6 +49,10 @@
 }
 
 .current-conductor-three-legend .is-copper::before { background: #d97706; }
+.current-conductor-three-legend .is-charge::before {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.85);
+}
 .current-conductor-three-legend .is-air::before {
   border: 1px solid #38bdf8;
   background: rgba(56, 189, 248, 0.18);

@@ -1,8 +1,177 @@
-# coilEM 0.5.10 Developer Preview — release candidate
+# coilEM 0.5.11 Developer Preview — release candidate
 
-This candidate bundles Magneto2D 0.6.0, as 0.5.9 did. Platform wheel acceptance,
+This candidate bundles Magneto2D 0.6.0, as 0.5.10 did. Platform wheel acceptance,
 the private release review and publication are pending; see
 [release status](PUBLICATION_STATUS.md).
+
+- **Crash reports you choose to send.** When coilEM hits an error it did not
+  expect, it asks whether to send a report to coilem.com. Nothing is sent
+  without a click on **Send report**, and **What is sent** shows the report
+  first: the coilEM, Python and operating system versions and where in coilEM's
+  code the error happened, with no error text, file paths or design data. See
+  the [README](README.md#crash-reports-and-the-log-file).
+- **A log file on your computer.** coilEM writes `logs/coilem.log` in its data
+  folder, with full error details, including solve failures that were not
+  logged before. It is never sent; attach it to an issue if you like.
+- **Chapter 0 (Lessons 0.1 to 0.5): Maxwell's Equations & Field Units.**
+  Five interactive primers before Chapter 1 covering Gauss's law, no magnetic
+  monopoles (with 3D cut-magnet and solved-field views), Faraday's law,
+  Ampère-Maxwell's law, and **What is a Tesla?** (tesla, weber, and
+  ampere-turns on a wound ring solved by Magneto2D).
+- **Revamped Lessons 1 to 9 (Chapters 1 and 2, and the Back-EMF lesson that
+  opens Chapter 3).** All foundational field and motor lessons now share a
+  zero-scroll guided accordion, collapsible side panels, fixed-height viewport
+  dock, 2D/3D motor and coil views, live quiz progress tracking, and
+  96-position Magneto2D FEA playback for the 2p/6s three-phase motor and
+  Back-EMF lessons.
+- **Lesson 10: What Kv Really Measures.** Continues the Motor Constants chapter
+  on the 2p/6s motor from Lesson 8. Spin it to read its back-EMF and Kv, drive
+  current to read its torque and Kt, check that Kt = 11.7 ÷ Kv and that
+  electrical power in equals mechanical power out, repeat it on a 12-slot/14-pole
+  outrunner, then decide which battery can do a job. Every number comes from
+  the field solver, and the solved field plays above the phase voltages.
+- **Lesson 11: Turns Trade Volts for Amps.** Rewind the same motor with half
+  the turns of wire twice as thick. At the same current it makes half the
+  torque; at the same copper heat it makes exactly the same torque. Then pick
+  the turns that fit a battery and a controller: too many run out of volts,
+  too few run out of amps.
+- **Lesson 12: Km: Torque for the Heat.** The motor as a robot joint holding
+  a load: zero speed, so every watt becomes copper heat. Km = torque ÷ √heat
+  predicts the heat of any load. Rewinding and wye or delta leave it alone;
+  more copper in the slot raises it. Then choose a joint motor from two
+  datasheets, where the higher-Kv motor is the better one.
+- **Lesson 13: Magnets, Gap and Steel.** What sets the field the coils sit
+  in. Follow the magnet's flux round its loop, then change one part at a time
+  at the same 5 A: twice the gap costs 6% of the torque, twice the magnet buys
+  8%, and a 10% stronger magnet buys only 3%, because the back iron is full.
+  More back iron lifts the torque per amp by 23% but takes the copper's room,
+  and Km peaks at the back iron the motor already has.
+- **Lesson 14: Peak Torque: Where the Line Bends.** Push the motor to 8 and
+  16 times its continuous current: the torque comes back 7.3 and 11.9 times
+  larger as the steel fills, while the heat rises 64 and 256 times. A burst
+  runs on the heat its copper can soak up, so twice the current lasts a
+  quarter as long. More back iron raises the peak and shortens the burst.
+  Then pick a motor for a 3-second jump.
+- **Lesson 15: Continuous Torque: Where the Heat Goes.** Follow a held load's
+  heat from the copper to the air and find the current the winding can take
+  all day: 11 A and 1.67 N·m in still air. A fan adds 41%; a liquid jacket on
+  top adds only 14%, because the slot has become the hardest step, and
+  potting it adds 39%. Four times the heat shed buys twice the torque.
+- **Lesson 16: Slots and Poles: Many Small Magnets.** The same magnets, steel
+  and copper cut into 14 poles and 12 slots make 80% more torque for the
+  heat than the two-pole motor, and then let the back iron thin from 12 mm to
+  4 mm for 38% more: 2.5 times in all. Twelve slots suit 10 or 14 poles
+  better than 8, and 28 poles add only 4% while doubling the frequency.
+- **Lesson 17: Inrunner or Outrunner: Where the Gap Sits.** The same motor
+  with its rotor inside and outside the stator, in the same envelope. The
+  outrunner's longer lever makes 34% more torque per amp, its pinched slots
+  hold half the copper, and the two tie on torque for the heat. What
+  separates them is the rotor's inertia, 3.3 times larger outside, and the
+  heat's way out: with a fan the inrunner holds 32% more all day. Built as
+  thin rings round a hole, the two converge.
+- **Lesson 18: Cogging: Why Motors Feel Notchy.** Turn a 12-slot, 8-pole
+  motor by hand with no current and it pushes back and forth by 1.9 N·m, 24
+  times a turn. Ten poles cut that to 0.32 N·m and fourteen to 0.07. On
+  the 8-pole rotor, magnets covering 70% of the pole halve it and 85%
+  triple it, and a twist of one notch along the rotor averages it away.
+  Switching the current on does not remove it.
+- **Lesson 19: Torque–Speed & Power Envelope.** Put Lesson 17's inrunner on
+  a 48 V battery and trace MTPA, the base-speed corner (8.7 N·m up to
+  1,064 rpm), field weakening, peak vs. continuous envelopes, and DC bus
+  voltage scaling on coilEM's motor map.
+- **Lesson 20: Losses & 2D Efficiency Map.** Hold a load still at 0%
+  efficiency (every watt becomes copper heat), spin under load up to 93%
+  efficiency at 900 rpm, separate copper, hysteresis, and lamination eddy
+  losses on the spatial loss map, and read coilEM's 2D efficiency map.
+- **Primer: Gear Ratios & Transmissions + Lesson 21: Actuators: Gearboxes,
+  Inertia & Holding Heat.** Explore meshing gears and planetary stages in 2D
+  and 3D, map gear ratios along a constant-power hyperbola for a 60 N·m /
+  90 rpm knee joint, and balance N² reflected rotor inertia against 1/N²
+  holding copper heat.
+- **Lesson 22: Capstone: A Motor for a Robot Arm.** The capstone of the
+  track. A bench-top arm that carries 1 kg at 0.5 m asks its shoulder to
+  hold 10 N·m all day with no fan, lift it at 60 rpm and give 20 N·m in a
+  burst, on 24 V and 15 A, without the rotor feeling heavy to a hand. Size a
+  motor, a gearbox and a winding by hand with the rules of Chapters 1 to 7,
+  then verify every line on coilEM's torque–speed and efficiency maps.
+- **Custom steel loss tables** ([#309](https://github.com/coilemdev/coilem/issues/309)).
+  Import a measured core-loss table (`f_Hz,B_T,P_W_per_kg`) with a custom
+  steel and its mass density. coilEM fits its loss model to the table, shows
+  the fit and the range it covers, and then gives that steel iron loss, the
+  loss breakdown, efficiency and the efficiency map, all Experimental. A loose
+  fit carries a warning. Also `coilem.custom_steel(...)` in the
+  [Python client](docs/PYTHON_CLIENT.md). See
+  [Materials](MATERIALS.md#a-core-loss-table-for-a-custom-steel).
+- **Thermal follow-through.** A thermal estimate made from a run that
+  calculated rotor iron loss now puts that loss into the rotor as heat. The
+  torque curve's hot map starts at the magnet grade's highest operating
+  temperature instead of a fixed 80 °C (N52: 60 °C, N48SH: 150 °C). Every speed
+  without a torque gives its reason in the app and the PDF.
+- **Why a thermal estimate has no temperatures.** When the copper loss is more
+  than the cooling can carry away, the Thermal card now says how many watts of
+  copper loss the run has and how hot the winding would get. It also says what
+  to change: a phase current that keeps the winding within its insulation class
+  with this cooling, stronger cooling, or a design with less copper loss, such
+  as a shorter coil span when most of the loss is in the end turns.
+- **Rotor iron loss in about half the time.** Each of the 385 rotor positions
+  no longer copies the whole mesh before connecting the air gap. A 6-pole,
+  36-slot motor's rotor-loss turn took 173 s instead of 377 s on an Apple M-series
+  Mac, with a bit-for-bit identical loss history.
+- **Wye or delta windings.** Design → Winding → Connection chooses how the
+  three windings connect to the drive. The current you enter and the field
+  solve stay per winding; Solve shows the line current (√3 × for delta), and
+  Results quote the back-EMF, Kt, Ke and Kv at the terminals as a datasheet
+  does. Torque–speed and thermal limits are the drive's line current and DC
+  bus, and each delta winding gets 1/√3 of the current and the full line
+  voltage. The Winding panel adds the resistance between two leads. The PDF
+  report of a delta run names the connection and its line current and gives
+  Kt per line ampere, the CSV adds a `terminal` section, and the command line
+  and Python results carry the same values as `terminals`. The delta-wound
+  drone outrunner example (40p / 36s · B) now opens as a delta. Six-step
+  drive stays wye-only, and the current that 3rd-harmonic back-EMF can
+  circulate inside a delta is not included yet.
+- **Wider V angles on V-shape IPM rotors.** The V angle now goes up to 175°
+  instead of 120°. A design is accepted while every magnet pocket stays inside
+  its own pole and neighbouring poles keep the side bridge thickness of steel
+  between their pockets, so some narrow, deep V rotors that were refused before
+  now pass. The benchmark still covers V angles of 45° to 75° only.
+- **Thermal torque curve outside the app.** `coilem thermal-curve` and
+  `coilem.thermal_curve()`, with the app's drive limits and stored maps; saved
+  estimates and curves load back with `.load`. A misspelt thermal input names
+  the closest one, `coilem schema` gives thermal inputs their units, and
+  `--quiet` and `--progress json` control the solver's notes.
+- **Winding conductor in the app.** The Winding section offers copper or
+  aluminium. **Run again** waits while a torque curve runs, and a thermal
+  result's recorded inputs use the setup's labels and units.
+- **Install with one command** on macOS, Linux and Windows, from
+  [coilem.com/install](https://coilem.com/install). It also adds a coilEM
+  shortcut, so coilEM opens like any other app.
+- **New installs counted once per computer.** A second data folder on the same
+  computer no longer counts as a new install. Still no identifier is sent.
+- **Smaller fixes.** The Wound teeth hint says that both alternate and all
+  teeth are benchmark-qualified for outer rotors. The Design, Solve and
+  Results steps in the header sit over the centre of the motor panel. The 3D
+  view draws an outer rotor's end bell in machined aluminium instead of black.
+  Magneto2D is built with serde_json 1.0.157, which fixes three advisories
+  published on December 6, 2026; the solver's own code is unchanged. A release
+  job that GitHub cancels for lack of a runner is rerun by itself.
+
+## Known limitations
+
+Thermal estimates, the thermally limited torque curve, rotor iron loss and iron
+loss from a fitted loss table remain Experimental. Rotor iron loss still uses
+M350-50A only, and is unavailable on a sector solve
+([#319](https://github.com/coilemdev/coilem/issues/319)).
+**Upgrade and restart** stays off on Windows; there the Update tag gives the
+command to run.
+
+This build has no published benchmark qualification; the published A–F record
+remains protocol 1.10.0, measured at `5e6fab283d165dc9e2ccec7e1a477c7080a993c4`.
+See [Validation](docs/VALIDATION.md#qualification-status).
+
+# coilEM 0.5.10 Developer Preview
+
+Published November 25, 2026 (UTC). This release bundles Magneto2D 0.6.0, as 0.5.9 did.
 
 - **Experimental thermal estimate.** **Solve → Thermal** estimates the
   steady-state temperature of the winding, end winding, teeth, yoke, housing or
@@ -61,7 +230,7 @@ the private release review and publication are pending; see
   carries the coilEM version, the operating system and whether it is the first
   check that week or month or the first run on that computer, with no
   identifier and nothing about designs or runs. `COILEM_UPDATE_CHECK=0` turns it off. See the
-  [README](README.md#update-check).
+  [README](README.md#updates).
 
 ## Known limitations
 

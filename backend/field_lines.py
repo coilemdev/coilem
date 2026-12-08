@@ -13,6 +13,7 @@ triangle indices) take the Python path.
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -762,6 +763,11 @@ def _field_line_plot_fields(
     return _finite_or_zero(b_mag), element_bx_t, element_by_t, contours
 
 
+def _keep_frame_az_nodal() -> bool:
+    """Keep nodal A_z on FieldLinePlot when building web lesson caches."""
+    return os.environ.get("COILEM_KEEP_FRAME_AZ_NODAL") == "1"
+
+
 def build_field_line_plot(raw_report: dict[str, Any]) -> FieldLinePlot | None:
     """Build a SolveResult-ready field-line payload from a raw magneto2d report."""
     raw_plot = raw_report.get("field_plot")
@@ -822,6 +828,7 @@ def build_field_line_plot(raw_report: dict[str, Any]) -> FieldLinePlot | None:
         element_bx_t=element_bx_t,
         element_by_t=element_by_t,
         contour_levels=contours,
+        az_nodal=list(az_nodal) if _keep_frame_az_nodal() else None,
         az_min=min(az_nodal),
         az_max=max(az_nodal),
         n_pole_pitches=raw_plot.get("n_pole_pitches", mesh_info["n_pole_pitches"]),
@@ -874,6 +881,7 @@ def build_field_line_plot_from_mesh(
         element_bx_t=element_bx_t,
         element_by_t=element_by_t,
         contour_levels=contours,
+        az_nodal=list(az_nodal) if _keep_frame_az_nodal() else None,
         az_min=min(az_nodal),
         az_max=max(az_nodal),
         n_pole_pitches=n_pole_pitches,

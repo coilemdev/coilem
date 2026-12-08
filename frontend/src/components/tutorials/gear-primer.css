@@ -1,0 +1,265 @@
+/* Styles for Primer: Gear Ratios & Transmissions (Chapter 7 mechanical primer).
+   Shares the Charcoal + Amber + Cyan + Emerald visual tokens of `.mx-lab` / `.units-primer-lab`. */
+
+.gear-primer-svg {
+  display: block;
+  width: min(100%, 760px);
+  height: auto;
+  max-height: 100%;
+  overflow: visible;
+  user-select: none;
+}
+
+.gear-primer-caption {
+  fill: var(--text-secondary, #94a3b8);
+  font: 500 12px var(--font-ui, sans-serif);
+}
+
+.gear-primer-label {
+  fill: var(--text-primary, #e8ecf3);
+  font: 700 12px var(--font-ui, sans-serif);
+}
+
+.gear-primer-mono {
+  fill: var(--text-primary, #e8ecf3);
+  font: 700 12px var(--font-mono, monospace);
+}
+
+.gear-primer-mono.is-amber { fill: #fbbf24; }
+.gear-primer-mono.is-cyan { fill: #38bdf8; }
+.gear-primer-mono.is-emerald { fill: #34d399; }
+.gear-primer-mono.is-rose { fill: #f87171; }
+.gear-primer-mono.is-muted { fill: var(--text-muted, #64748b); }
+
+.gear-primer-gear-in {
+  fill: rgba(245, 158, 11, 0.22);
+  stroke: #fbbf24;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.gear-primer-gear-out {
+  fill: rgba(56, 189, 248, 0.18);
+  stroke: #38bdf8;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.gear-primer-gear-planet {
+  fill: rgba(52, 211, 153, 0.2);
+  stroke: #34d399;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.gear-primer-gear-ring {
+  fill: rgba(71, 85, 105, 0.24);
+  stroke: rgba(148, 163, 184, 0.65);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.gear-primer-pitch {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.2);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 4;
+}
+
+.gear-primer-spoke {
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.gear-primer-hub {
+  fill: #0f131c;
+  stroke: rgba(148, 163, 184, 0.55);
+  stroke-width: 1.8;
+}
+
+.gear-primer-marker-in { fill: #fbbf24; }
+.gear-primer-marker-out { fill: #38bdf8; }
+.gear-primer-marker-planet { fill: #34d399; }
+
+.gear-primer-card {
+  fill: rgba(15, 20, 30, 0.86);
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 1.2;
+}
+
+.gear-primer-card.is-amber {
+  fill: rgba(245, 158, 11, 0.08);
+  stroke: rgba(245, 158, 11, 0.42);
+}
+
+.gear-primer-card.is-cyan {
+  fill: rgba(56, 189, 248, 0.08);
+  stroke: rgba(56, 189, 248, 0.42);
+}
+
+.gear-primer-card.is-emerald {
+  fill: rgba(52, 211, 153, 0.08);
+  stroke: rgba(52, 211, 153, 0.42);
+}
+
+.gear-primer-card.is-rose {
+  fill: rgba(248, 113, 113, 0.08);
+  stroke: rgba(248, 113, 113, 0.42);
+}
+
+.gear-primer-axis {
+  stroke: rgba(148, 163, 184, 0.45);
+  stroke-width: 1.4;
+}
+
+.gear-primer-grid {
+  stroke: rgba(148, 163, 184, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.gear-primer-rect-in {
+  fill: rgba(245, 158, 11, 0.24);
+  stroke: #fbbf24;
+  stroke-width: 2;
+}
+
+.gear-primer-rect-out {
+  fill: rgba(56, 189, 248, 0.22);
+  stroke: #38bdf8;
+  stroke-width: 2;
+}
+
+.gear-primer-rect-loss {
+  fill: rgba(248, 113, 113, 0.22);
+  stroke: #f87171;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.gear-primer-carrier {
+  fill: none;
+  stroke: rgba(52, 211, 153, 0.55);
+  stroke-width: 2.2;
+  stroke-dasharray: 5 4;
+}
+
+.gear-primer-3d-wrap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+}
+
+.gear-primer-3d-note {
+  margin: 0;
+  padding: 6px 16px 12px;
+  color: var(--text-secondary, #94a3b8);
+  font: 500 12px var(--font-ui, sans-serif);
+  text-align: center;
+  white-space: normal;
+}
+
+.gear-primer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 10px;
+  background: rgba(15, 20, 30, 0.72);
+  color: var(--text-primary, #e8ecf3);
+  font: 500 12.5px var(--font-ui, sans-serif);
+  cursor: pointer;
+}
+
+.gear-primer-toggle input {
+  accent-color: #f59e0b;
+}
+
+.gear-primer-workbench {
+  display: grid;
+  width: min(100%, 660px);
+  gap: 12px;
+}
+
+.gear-primer-wb-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gear-primer-wb-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 12px;
+  background: rgba(15, 20, 30, 0.86);
+}
+
+.gear-primer-wb-card span {
+  color: var(--text-muted, #94a3b8);
+  font: 600 10.5px var(--font-ui, sans-serif);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.gear-primer-wb-card strong {
+  color: var(--text-primary, #e8ecf3);
+  font: 700 20px var(--font-mono, monospace);
+}
+
+.gear-primer-wb-card strong.is-amber { color: #fbbf24; }
+.gear-primer-wb-card strong.is-cyan { color: #38bdf8; }
+.gear-primer-wb-card strong.is-emerald { color: #34d399; }
+.gear-primer-wb-card strong.is-rose { color: #f87171; }
+
+.gear-primer-wb-card small {
+  color: var(--text-secondary, #94a3b8);
+  font: 500 11.5px var(--font-ui, sans-serif);
+}
+
+/* Primer callout banner inside Lesson 21 */
+.gear-primer-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.08);
+  color: var(--text-primary, #e8ecf3);
+  font: 500 12px/1.4 var(--font-ui, sans-serif);
+  text-decoration: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.gear-primer-callout:hover {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.gear-primer-callout strong {
+  display: block;
+  color: #fbbf24;
+  font-size: 12.5px;
+}
+
+.gear-primer-callout span {
+  color: var(--text-secondary, #94a3b8);
+  font-size: 11.5px;
+}
+
+.gear-primer-callout em {
+  flex: 0 0 auto;
+  color: #fbbf24;
+  font: 700 12px var(--font-ui, sans-serif);
+  font-style: normal;
+  white-space: nowrap;
+}

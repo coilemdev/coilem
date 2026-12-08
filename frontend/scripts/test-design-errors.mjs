@@ -112,6 +112,19 @@ const vMotor = cloneDefaultConfig();
 vMotor.topology = 'IPM'; vMotor.rotor.ipm_topology = 'v_shape';
 assert.match(designErrorText({ error_code: 'INVALID_GEOMETRY', message: 'V-shape IPM magnet does not fit below the outer bridge' }, vMotor), /Increase V Depth.*reduce Magnet Width/);
 assert.match(designErrorText({ error_code: 'INVALID_GEOMETRY', message: 'V-shape IPM pocket overlaps the shaft\/inner-rotor margin' }, vMotor), /Reduce V Depth.*outward/);
+// A wide V: the side bridge has no control in the app, so the text names V Angle and Magnet Width.
+assert.equal(designErrorText({
+  error_code: 'INVALID_GEOMETRY',
+  message: 'V-shape IPM magnet pockets of neighbouring poles are only 0.02mm apart, below the requested side bridge 1.20mm',
+  field: 'rotor.v_angle_deg',
+  suggestion: 'Reduce v_angle_deg or magnet_width_mm, or lower side_bridge_thickness_mm.',
+}, vMotor), 'The magnet pockets of neighbouring poles are only 0.02 mm apart; at least 1.20 mm is needed. Reduce V Angle or Magnet Width.');
+assert.equal(designErrorText({
+  error_code: 'INVALID_GEOMETRY',
+  message: 'V-shape IPM magnet pocket crosses into the adjacent pole pitch',
+  field: 'rotor.v_angle_deg',
+  suggestion: 'Reduce v_angle_deg, magnet_width_mm or inner_web_thickness_mm.',
+}, vMotor), 'A magnet pocket extends past its own pole into the next one. Reduce V Angle or Magnet Width.');
 assert.equal(designErrorSection({ error_code: 'LOCAL_REQUEST_FAILED', message: `${backendMessage} Use one of: [1]` }), 'winding');
 
 console.log('design error wording and section checks passed');

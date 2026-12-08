@@ -8,16 +8,16 @@ interface FluxPathSegment {
 }
 
 const FLUX_PATH_SEGMENTS: FluxPathSegment[] = [
-  { id: 'magnet', label: 'Magnet (MMF source)', detail: 'Flux leaves the N face — this is the source driving the loop.' },
+  { id: 'magnet', label: 'Magnet (MMF source)', detail: 'Flux leaves the N face; this is the source driving the loop.' },
   { id: 'airgap-out', label: 'Airgap (out)', detail: 'Crosses the gap into a stator tooth.', dominant: true },
-  { id: 'iron', label: 'Tooth + back iron', detail: 'Up the tooth, around the back iron, down the opposite tooth. Cheap reluctance — until it saturates.' },
+  { id: 'iron', label: 'Tooth + back iron', detail: 'Up the tooth, around the back iron, down the opposite tooth. Cheap reluctance, until it saturates.' },
   { id: 'airgap-return', label: 'Airgap (return)', detail: 'Crosses the gap again into the magnet S face, closing the loop.', dominant: true },
 ];
 
 export const FluxPathLegend: React.FC = () => (
   <div className="tutorial-flux-path" aria-label="Magnetic circuit flux path">
     <p className="tutorial-flux-path-intro">
-      One closed flux loop — a series chain of reluctances. The two airgaps dominate; iron is
+      One closed flux loop: a series chain of reluctances. The two airgaps dominate; iron is
       nearly free until it saturates.
     </p>
     <ol className="tutorial-flux-path-list">

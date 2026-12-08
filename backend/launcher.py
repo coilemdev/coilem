@@ -379,11 +379,21 @@ def first_run(root: Path) -> bool:
         return False
 
 
+def _start_log_file() -> None:
+    """Keep a log file in the data folder; it never leaves this computer."""
+
+    from backend import local_log
+    from backend.solve_workspace import user_data_root
+
+    local_log.start(user_data_root())
+
+
 def _start_update_check() -> None:
     """Allow the daily update check and say so the first time it runs."""
 
-    from backend import update_check
+    from backend import crash_report, update_check
 
+    crash_report.arm()
     update_check.arm(first_run=_FIRST_RUN)
     line = update_check.notice()
     if line is not None:
@@ -456,6 +466,8 @@ def serve(sock: socket.socket, port: int, ui_bundle: Path, root_id: str, *, open
         access_log=False,
         timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S,
     )
+    # After uvicorn.Config, which sets up the server's loggers and would drop a handler added earlier.
+    _start_log_file()
     server = _launcher_server_class()(config)
     app.state.request_upgrade = _accept_upgrade(server, port)
     threading.Thread(
@@ -541,7 +553,7 @@ def launch(args: argparse.Namespace) -> int:
 
 
 # `coilem <command>` runs these without starting the app (backend/client/_cli.py).
-HEADLESS_COMMANDS = ("check", "solve", "thermal", "setups", "schema", "version")
+HEADLESS_COMMANDS = ("check", "solve", "thermal", "thermal-curve", "setups", "schema", "version")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -558,7 +570,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="coilem",
         description="Start coilEM and open it in your browser.",
         epilog=(
-            "Headless commands: coilem check | solve | thermal | setups | schema | version (run `coilem solve --help`). "
+            "Headless commands: coilem check | solve | thermal | thermal-curve | setups | schema | version (run `coilem solve --help`). "
             "Run `coilem benchmark --help` to check this installation against the published benchmark."
         ),
     )

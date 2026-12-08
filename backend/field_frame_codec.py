@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import lzma
+import os
 import struct
 from itertools import chain
 from pathlib import Path
@@ -45,12 +46,17 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _exact_frame_floats() -> bool:
+    """Keep float64 precision in stored field frames when building web caches."""
+    return os.environ.get("COILEM_KEEP_FRAME_AZ_NODAL") == "1"
+
+
 def _numeric_dtype(values: list[Any]) -> str:
     if all(isinstance(value, int) for value in values):
         if values and _INT32.min <= min(values) and max(values) <= _INT32.max:
             return "<i4"
         return "<i8"
-    return "<f4"
+    return "<f8" if _exact_frame_floats() else "<f4"
 
 
 _PLAIN_NUMBERS = frozenset({int, float})
@@ -64,7 +70,7 @@ def _plain_numeric_dtype(values: list[Any], kinds: set[type]) -> str:
         if _INT32.min <= min(values) and max(values) <= _INT32.max:
             return "<i4"
         return "<i8"
-    return "<f4"
+    return "<f8" if _exact_frame_floats() else "<f4"
 
 
 def _escape_key(key: str) -> str:

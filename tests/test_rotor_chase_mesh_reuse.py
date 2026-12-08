@@ -82,3 +82,13 @@ def test_meshes_are_released_once_idle() -> None:
 
     assert build(size=3) is not first
     assert calls == [3, 3]
+
+
+def test_electromagnet_solenoid_places_distributed_turns_on_both_poles() -> None:
+    offsets = tutorial_fields._ROTOR_CHASE_SOLENOID_TURN_OFFSETS_MM
+    assert len(offsets) >= 4
+    # Distributed turns should be symmetric around the pole center so left-right
+    # quarter-turn mesh mirroring stays valid for any rotor angle.
+    assert [round(-x, 6) for x in reversed(offsets)] == [round(x, 6) for x in offsets]
+    assert tutorial_fields._ROTOR_CHASE_SOLENOID_COIL_RADIUS_MM < tutorial_fields._ROTOR_CHASE_COIL_RADIUS_MM
+

@@ -1,3 +1,5 @@
+import { CrashReportPrompt } from './CrashReportPrompt';
+import { watchForPageErrors } from './crashReport';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 
@@ -18,8 +20,11 @@ if (initialNewDesign) {
   window.history.replaceState(window.history.state, '', entryUrl.pathname + entryUrl.search + entryUrl.hash);
 }
 
+watchForPageErrors();
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App initialNewDesign={initialNewDesign} />
+    <CrashReportPrompt />
   </React.StrictMode>,
 );

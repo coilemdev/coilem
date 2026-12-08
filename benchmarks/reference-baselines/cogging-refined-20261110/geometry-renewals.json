@@ -84,6 +84,138 @@
           "old_graph_projection_differences": 0
         }
       }
+    },
+    {
+      "source": "backend/models/config.py",
+      "reviewed_sha256": "a701bd00888fdb727a083ac0e3220ccd5167011d43ed73b078f379137d6b3dd2",
+      "renewed_sha256": "3475e3831b64990e68c34e367a890fd31bd7d355ecedcf3e27a99458578fb214",
+      "decision": "GEOMETRY_UNCHANGED",
+      "date": "2026-11-28",
+      "change": "0.5.11 adds winding.connection ('wye' by default, left out of dumps when 'wye'), refuses six-step drive with a delta winding and keeps drive limits' connection in step with the winding. backend/geometry_ir.py and backend/geometry_drawer.py are unchanged.",
+      "method": "tools/rotor_default_geometry_proof.py run on release/v0.5.11 (010136e, config.py with the reviewed hash) and on the delta-winding change, same Python/Gmsh environment: for all three reviewed fixtures the default config dump, full-motor geometry IR and zero-pose solve-mesh artifact hashes are identical. No measured verdict is carried forward by this renewal.",
+      "reviewer": {
+        "name": "Claude (Claude Code)",
+        "owner_authorization": "Owner asked for wye and delta winding support in 0.5.11, 2026-11-28."
+      },
+      "evidence_sha256": {
+        "tools/rotor_default_geometry_proof.py": "8bf4df3435fe677512906003eb6d1ff5e4a0fbd51a6333596054d7488a54b553",
+        "delta-connection-geometry-before.json": "aa04069c0bf41eefe5ea66ec73ee9b3c697f96276fae40618cba9a0ebd3359f4",
+        "delta-connection-geometry-after.json": "692ad0b0805b153532f87b5b25293c010917ad0adcd1d1de3b7ed3d905eedabc"
+      },
+      "cases": {
+        "spm_8p24s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_8p24s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "7e1329e2eece8c1c7b23b0b7e862c82a3c659fced4b99b795238c4679ea3e15c",
+          "config_dump_sha256": "753429bdfdf8229ab7ea262450e26ef4e3299f6b321d44ffc74b5a656ec3fdbe",
+          "geometry_ir_sha256": "83d7492bea57352a7ae2c690f25c96143d6f322df462c0d240c923f5f7912c1e",
+          "full_motor_mesh_sha256": "ae9d41eb47ccb542b6861cf431e88479bdf63dad62ede7c82caa17399f53b1eb",
+          "old_graph_projection_differences": 0
+        },
+        "spm_8p48s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_8p48s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "851e55cebd81733996d8549f9153d2e9998b55094cc4e6332ae76cf1f76ebac1",
+          "config_dump_sha256": "86661c5fcb58edccc1abc21ae61880b0bd4ce1f4288d9a6248d69ad6bb0b613c",
+          "geometry_ir_sha256": "b48e0c33dc47447773b74bf6d2bca90a54db6b1d3c772164a331820d2d6db75c",
+          "full_motor_mesh_sha256": "ecb2d3ab8915570aebc53c58dd61db6d5f736af4c1865c25df103371da1235f9",
+          "old_graph_projection_differences": 0
+        },
+        "spm_12p36s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_12p36s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "4e27491c2d31ea3119a3034bbcda330c016db340aab51d9f3044686ef0bfdfd8",
+          "config_dump_sha256": "fe44e4fbf009e86402cbc33ce373a8146c99ffa889acddbbc5ffa15da819d9c6",
+          "geometry_ir_sha256": "eb7dc402ffd61f828dafa19b6d0e187810787417045f654ba7cb1975b7fc0395",
+          "full_motor_mesh_sha256": "0796cf48cbc10e096fc24ff51715c34cb80d1cd56d24f6af0f7f7aa757b6a9b4",
+          "old_graph_projection_differences": 0
+        }
+      }
+    },
+    {
+      "source": "backend/models/config.py",
+      "reviewed_sha256": "3475e3831b64990e68c34e367a890fd31bd7d355ecedcf3e27a99458578fb214",
+      "renewed_sha256": "ec850e395e1f0da045efe5cfc5793fecf5ecb4c83dd8b511bc90aaa2a7265169",
+      "decision": "GEOMETRY_UNCHANGED",
+      "date": "2026-12-05",
+      "change": "0.5.11 raises the RotorConfig.v_angle_deg validation upper bound from 120 to 175 degrees (default 60 degrees unchanged; backend/geometry_ir.py and backend/geometry_drawer.py are unchanged).",
+      "method": "tools/rotor_default_geometry_proof.py run on release/v0.5.11 (1474213, config.py with the reviewed hash) and on the v_angle_deg cap change, same Python/Gmsh environment: for all three reviewed fixtures the default config dump, full-motor geometry IR and zero-pose solve-mesh artifact hashes are identical. No measured verdict is carried forward by this renewal.",
+      "reviewer": {
+        "name": "Cursor Agent",
+        "owner_authorization": "Owner requested raising the V-shape IPM v_angle_deg cap from 120 to 175 degrees in 0.5.11, 2026-12-05."
+      },
+      "evidence_sha256": {
+        "tools/rotor_default_geometry_proof.py": "8bf4df3435fe677512906003eb6d1ff5e4a0fbd51a6333596054d7488a54b553",
+        "v-angle-cap-geometry-before.json": "692ad0b0805b153532f87b5b25293c010917ad0adcd1d1de3b7ed3d905eedabc",
+        "v-angle-cap-geometry-after.json": "4d88a450042152bd0e34d063d5d35455838222e6af4ee369495e4d4b89c6c21b"
+      },
+      "cases": {
+        "spm_8p24s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_8p24s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "7e1329e2eece8c1c7b23b0b7e862c82a3c659fced4b99b795238c4679ea3e15c",
+          "config_dump_sha256": "753429bdfdf8229ab7ea262450e26ef4e3299f6b321d44ffc74b5a656ec3fdbe",
+          "geometry_ir_sha256": "83d7492bea57352a7ae2c690f25c96143d6f322df462c0d240c923f5f7912c1e",
+          "full_motor_mesh_sha256": "ae9d41eb47ccb542b6861cf431e88479bdf63dad62ede7c82caa17399f53b1eb",
+          "old_graph_projection_differences": 0
+        },
+        "spm_8p48s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_8p48s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "851e55cebd81733996d8549f9153d2e9998b55094cc4e6332ae76cf1f76ebac1",
+          "config_dump_sha256": "86661c5fcb58edccc1abc21ae61880b0bd4ce1f4288d9a6248d69ad6bb0b613c",
+          "geometry_ir_sha256": "b48e0c33dc47447773b74bf6d2bca90a54db6b1d3c772164a331820d2d6db75c",
+          "full_motor_mesh_sha256": "ecb2d3ab8915570aebc53c58dd61db6d5f736af4c1865c25df103371da1235f9",
+          "old_graph_projection_differences": 0
+        },
+        "spm_12p36s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_12p36s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "4e27491c2d31ea3119a3034bbcda330c016db340aab51d9f3044686ef0bfdfd8",
+          "config_dump_sha256": "fe44e4fbf009e86402cbc33ce373a8146c99ffa889acddbbc5ffa15da819d9c6",
+          "geometry_ir_sha256": "eb7dc402ffd61f828dafa19b6d0e187810787417045f654ba7cb1975b7fc0395",
+          "full_motor_mesh_sha256": "0796cf48cbc10e096fc24ff51715c34cb80d1cd56d24f6af0f7f7aa757b6a9b4",
+          "old_graph_projection_differences": 0
+        }
+      }
+    },
+    {
+      "source": "backend/models/config.py",
+      "reviewed_sha256": "ec850e395e1f0da045efe5cfc5793fecf5ecb4c83dd8b511bc90aaa2a7265169",
+      "renewed_sha256": "1ffcaef603dbcb2de80974ea9f4347ceabc85ee00d5e6ed5fbb8cc05d0e27ecc",
+      "decision": "GEOMETRY_UNCHANGED",
+      "date": "2026-12-05",
+      "change": "0.5.11 rewords the RotorConfig.side_bridge_thickness_mm description: the geometry validator now also keeps this minimum steel web between the pockets of neighbouring V-shape poles (backend/geometry.py). Description text only; no default or bound changes, and backend/geometry_ir.py and backend/geometry_drawer.py are unchanged.",
+      "method": "tools/rotor_default_geometry_proof.py run on the v_angle_deg cap change (b1daa5c, config.py with the reviewed hash; its record is the previous renewal's v-angle-cap-geometry-after.json) and on the reworded description, same Python/Gmsh environment: for all three reviewed fixtures the default config dump, full-motor geometry IR and zero-pose solve-mesh artifact hashes are identical. No measured verdict is carried forward by this renewal.",
+      "reviewer": {
+        "name": "Claude (Claude Code)",
+        "owner_authorization": "Owner asked for the review findings on the v_angle_deg cap change (experiments PR #96) to be fixed, 2026-12-05."
+      },
+      "evidence_sha256": {
+        "tools/rotor_default_geometry_proof.py": "8bf4df3435fe677512906003eb6d1ff5e4a0fbd51a6333596054d7488a54b553",
+        "v-angle-cap-geometry-after.json": "4d88a450042152bd0e34d063d5d35455838222e6af4ee369495e4d4b89c6c21b",
+        "side-bridge-description-geometry-after.json": "e2df15d0969be0fce6e2c33b9d259026fa64cb751b36c1313ee29c8a93d9716a"
+      },
+      "cases": {
+        "spm_8p24s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_8p24s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "7e1329e2eece8c1c7b23b0b7e862c82a3c659fced4b99b795238c4679ea3e15c",
+          "config_dump_sha256": "753429bdfdf8229ab7ea262450e26ef4e3299f6b321d44ffc74b5a656ec3fdbe",
+          "geometry_ir_sha256": "83d7492bea57352a7ae2c690f25c96143d6f322df462c0d240c923f5f7912c1e",
+          "full_motor_mesh_sha256": "ae9d41eb47ccb542b6861cf431e88479bdf63dad62ede7c82caa17399f53b1eb",
+          "old_graph_projection_differences": 0
+        },
+        "spm_8p48s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_8p48s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "851e55cebd81733996d8549f9153d2e9998b55094cc4e6332ae76cf1f76ebac1",
+          "config_dump_sha256": "86661c5fcb58edccc1abc21ae61880b0bd4ce1f4288d9a6248d69ad6bb0b613c",
+          "geometry_ir_sha256": "b48e0c33dc47447773b74bf6d2bca90a54db6b1d3c772164a331820d2d6db75c",
+          "full_motor_mesh_sha256": "ecb2d3ab8915570aebc53c58dd61db6d5f736af4c1865c25df103371da1235f9",
+          "old_graph_projection_differences": 0
+        },
+        "spm_12p36s_distributed_femm_validation__cogging": {
+          "fixture": "benchmarks/abcd-v1.7/fixtures/spm_12p36s_distributed_femm_validation__cogging.json",
+          "fixture_sha256": "4e27491c2d31ea3119a3034bbcda330c016db340aab51d9f3044686ef0bfdfd8",
+          "config_dump_sha256": "fe44e4fbf009e86402cbc33ce373a8146c99ffa889acddbbc5ffa15da819d9c6",
+          "geometry_ir_sha256": "eb7dc402ffd61f828dafa19b6d0e187810787417045f654ba7cb1975b7fc0395",
+          "full_motor_mesh_sha256": "0796cf48cbc10e096fc24ff51715c34cb80d1cd56d24f6af0f7f7aa757b6a9b4",
+          "old_graph_projection_differences": 0
+        }
+      }
     }
   ]
 }

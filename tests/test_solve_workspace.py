@@ -894,3 +894,28 @@ def test_setup_metadata_must_be_finite_bounded_json(name: str, value: dict, mess
 
     with pytest.raises(PublicConfigError, match=message):
         parse_public_solve_request({"config": VALID_CONFIG, name: value})
+
+
+def test_run_list_reads_each_run_summary_once_until_it_changes(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    from backend import solve_workspace
+
+    workspace = SolveWorkspace(tmp_path / "data")
+    config = deepcopy(VALID_CONFIG)
+    writer = workspace.begin_run(project_name="cached", config=config, submitted_request={"config": config, "solver": "magneto2d"})
+    location = writer.complete(_result("cache-frame"))
+    solve_workspace._RUN_HEADLINE_CACHE.clear()
+    reads = []
+    real = solve_workspace._run_headline
+    monkeypatch.setattr(solve_workspace, "_run_headline", lambda report: reads.append(1) or real(report))
+    first = workspace.list_runs()[0]["headline"]
+    first["mean_torque_Nm"] = -1  # A caller's change must not reach the cached numbers.
+    assert workspace.list_runs()[0]["headline"]["mean_torque_Nm"] == 4.25
+    assert len(reads) == 1, "the second and third listings do not read the summary again"
+    summary = location.path / "report" / "summary.json"
+    report = json.loads(summary.read_text(encoding="utf-8"))
+    summary.write_text(json.dumps(report) + " ", encoding="utf-8")
+    os.utime(summary, ns=(summary.stat().st_atime_ns, summary.stat().st_mtime_ns + 1_000_000))
+    workspace.list_runs()
+    assert len(reads) == 2, "a changed summary is read again"

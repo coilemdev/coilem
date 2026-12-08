@@ -1,6 +1,7 @@
 import { validSlotCount, slotPitchText } from './designHealth';
 import { VersionLabel } from './VersionLabel';
 import { solveViewMemory } from './solveViewMemory';
+import { useWorkflowStepsCentre } from './useWorkflowStepsCentre';
 import { useTurningRotorAngle } from './useTurningRotorAngle';
 import { useLayerMenu } from './useLayerMenu';
 import { useFirstSolvedField } from './useFirstSolvedField';
@@ -46,13 +47,14 @@ import {
 } from './MotorCanvas';
 import { WindingLayoutView } from './WindingLayoutView';
 import { coilsPerPhase, wholeSlotConcentratedNote, windingLayerOptions, windingLayerWording } from './toothCoils';
+import { CONNECTION_HINT, DELTA_WINDING_CURRENT_HINT, lineCurrentPerWinding, runConnection, windingConnection } from './windingConnection';
+import { DimensionReadout } from './DimensionReadout';
 import {
   advancedGeometrySummary,
   buildDimensionAnnotations,
   designFieldDimension,
   deriveStatorSectionWidths,
   shownWidthMm,
-  type DimensionAnnotation,
   type DimensionId,
 } from './dimensionAnnotations';
 import { FIELD_FIT_LIKE_MOTOR_CANVAS, FieldResultPlot } from './FieldResultPlot';
@@ -91,6 +93,7 @@ import { ThermalRatingControls, ThermalRunControls, ThermalRunMonitor, useTherma
 import { TemperatureUnitPicker, ThermalAdvancedFields, ThermalConstructionFields, ThermalCoolingFields, ThermalInsulationFields, ThermalRotorFields, useThermalSetup } from './ThermalSetup';
 import { useTemperatureUnit } from './useTemperatureUnit';
 import { rotorLayoutOf, thermalProblemSection, thermalSectionSummary, type ThermalSetupSection } from './thermal';
+import { currentThermalJob, subscribeThermalJob } from './thermalJob';
 import { GRADE_TEMPERATURE, isDeratedRun, magnetTemperatureView } from './magnetTemperature';
 import { hasMotorConstants, motorConstantsView } from './machineConstants';
 import { rotorHistoryPositions, type TorqueSpeedAnalysisSettings, type WireSpec } from './performance';
@@ -134,7 +137,7 @@ import { LessonProgressStepper } from '../components/tutorials/LessonProgressSte
 import { designErrorSection, designErrorText, enteredGeometryError, humanizeGeometryMessage } from './designErrors';
 import { hasPoleCoverageEstimate, magnetPoleCoveragePct } from './magnetCoverage';
 import { RpmField } from './RpmField';
-import { formatVolts, solvedPhaseCurrent, torqueRippleView, waveformMeasure, type WaveformMeasure } from './resultMetrics';
+import { formatVolts, lineBackEmfWaveforms, solvedPhaseCurrent, torqueRippleView, waveformMeasure, type WaveformMeasure } from './resultMetrics';
 import type { LearningLessonHeaderProgress } from '../components/tutorials/lessonStage';
 import {
   publicMeshQualityBand,
@@ -416,15 +419,6 @@ const BACK_EMF_MEASURES: ReadonlyArray<{ measure: WaveformMeasure; label: string
   { measure: 'peak', label: 'Peak', title: "Each trace's largest magnitude, harmonics included: what papers and datasheets often quote. Peak-to-peak is twice it." },
 ];
 
-function lineBackEmf(result: SolveResult): { ab: number[]; bc: number[]; ca: number[] } {
-  const waveform = result.back_emf_waveform;
-  return {
-    ab: waveform.line_ab_V ?? waveform.phase_a_V.map((value, index) => value - waveform.phase_b_V[index]),
-    bc: waveform.line_bc_V ?? waveform.phase_b_V.map((value, index) => value - waveform.phase_c_V[index]),
-    ca: waveform.line_ca_V ?? waveform.phase_c_V.map((value, index) => value - waveform.phase_a_V[index]),
-  };
-}
-
 function IdealSixStepCommand() {
   const states = [
     ['S1', 'A+', 'B−', 'C open'],
@@ -600,6 +594,8 @@ export function CoilEmTopBar({
   };
   const designMenuRef = useRef<HTMLDivElement>(null);
   const designFileInputRef = useRef<HTMLInputElement>(null);
+  const topbarRef = useRef<HTMLElement>(null);
+  useWorkflowStepsCentre(topbarRef, `${activeStep}|${workflowDisabled}|${tutorialCatalog}|${tutorialProgress ? 'lesson' : ''}`);
   useEffect(() => {
     if (!designMenuOpen) return undefined;
     const onPointerDown = (event: PointerEvent) => {
@@ -635,7 +631,7 @@ export function CoilEmTopBar({
   };
   return (
     <>
-    <header className={`topbar public-coilem-topbar${tutorialCatalog ? ' is-tutorial-catalog' : ''}${designMenuOpen ? ' is-menu-open' : ''}`}>
+    <header ref={topbarRef} className={`topbar public-coilem-topbar${tutorialCatalog ? ' is-tutorial-catalog' : ''}${designMenuOpen ? ' is-menu-open' : ''}`}>
       <div className="topbar-left">
         <button className="logo public-logo-button" type="button" onClick={onHome} aria-label="Return to coilEM home">
           <img className="logo-mark" src="/brand/coilem-mark.svg" alt="" aria-hidden="true" />
@@ -647,7 +643,7 @@ export function CoilEmTopBar({
             type="button"
             className="tutorial-context-chip"
             onClick={onTutorialCatalog}
-            title="Back to all lessons"
+            title={`${tutorialProgress.title} — Back to all lessons`}
           >
             <span>Tutorials</span>
             <strong>{tutorialProgress.eyebrow ?? `Lesson ${tutorialProgress.lessonNumber} of ${tutorialProgress.lessonCount}`}</strong>
@@ -662,7 +658,6 @@ export function CoilEmTopBar({
           >
             <span>‹ Home</span>
             <strong>Tutorials</strong>
-            <em>Motor fundamentals</em>
           </button>
         ) : (
         <div className="public-project-chip-wrap" ref={designMenuRef}>
@@ -1023,6 +1018,9 @@ function NumberRow({ label, value, unit = '', hint, advisory, min, max, step = 1
   );
 }
 
+/** The catalogue's conductor ids as a reader's names. */
+const CONDUCTOR_LABELS: Record<string, string> = { copper: 'Copper', aluminum: 'Aluminium' };
+
 function SelectRow({ label, value, choices, hint, disabled, onChange, selectRef, entryOptional = false, entryAlias }: {
   label: string;
   value: string;
@@ -1082,6 +1080,10 @@ function componentFacts(
   geometry: GeometryPreview | null,
 ): Array<[string, string]> {
   const airgap = magneticAirgapMm(config);
+  // The entered current is one winding's, in the unit it was entered in; a delta's leads carry √3 times it.
+  const delta = windingConnection(config) === 'delta';
+  const currentLabel = delta ? 'Winding current' : 'Phase current';
+  const currentText = `${config.solve_params.current_amplitude_A} A ${config.solve_params.current_amplitude_convention}`;
   switch (selection.kind) {
     case 'stator': {
       // A tooth is picked as a stator part; the 2D canvas names it in region_type,
@@ -1126,17 +1128,17 @@ function componentFacts(
         ['Conductor', config.materials.conductor],
         ['Turns / coil', String(config.winding.turns_per_coil)],
         ['Winding', config.winding.type],
-        ['Phase current', `${config.solve_params.current_amplitude_A} A rms`],
+        [currentLabel, currentText],
       ];
       if (selection.windingModel) facts.push(['3D coil model', selection.windingModel]);
       return facts;
     }
     case 'harness':
       return [
-        ['Connection', 'Wye (star)'],
+        ['Connection', delta ? 'Delta' : 'Wye (star)'],
         ['Conductor', config.materials.conductor],
         ['Parallel paths', String(config.winding.parallel_paths)],
-        ['Phase current', `${config.solve_params.current_amplitude_A} A rms`],
+        [currentLabel, currentText],
       ];
     case 'shaft':
       return [
@@ -1342,9 +1344,10 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
   // describe the previous wire, so they wait for the new one (#136).
   const windingResistanceRecord = geometryStale ? null : readWindingResistance(geometry?.metadata?.winding_resistance);
   const windingTemperatureC = config.solve_params.winding_temperature_C ?? 20;
-  const windingRows = windingResistanceRecord ? windingReadout(windingResistanceRecord, windingTemperatureC) : [];
+  const windingRows = windingResistanceRecord ? windingReadout(windingResistanceRecord, windingTemperatureC, windingConnection(config)) : [];
   const wire = config.winding.wire ?? null;
   const setWire = (next: WireSpec | null) => set('winding', 'wire', 'winding')(next);
+  const sixStepDrive = config.solve_params.excitation_mode === 'ideal_six_step_120';
   // Every section header showed a green check, even beside "Winding needs
   // attention"; the one holding the faulty field now shows the warning instead.
   const errorSection = error ? designIssue?.section ?? designErrorSection(errorDetails) : null;
@@ -1418,7 +1421,7 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
     winding: 'winding type wound teeth alternate all coil sides slot layers layer single double tooth coils per phase turns coil parallel paths phase current amp rms',
     materials: 'materials stator steel rotor steel magnet grade conductor',
   };
-  const layerWording = windingLayerWording(config.stator.slot_count, config.rotor.pole_count, config.winding.type);
+  const layerWording = windingLayerWording(config.stator.slot_count, config.rotor.pole_count, config.winding.type, config.rotor_layout === 'outer');
   const layerCount: 1 | 2 = config.winding.layers === 2 ? 2 : 1;
   const showLayerRow = !(layerWording.hidden && layerCount === 1);
   const unavailableLayerReasons = windingLayerOptions(config.stator.slot_count, config.rotor.pole_count, config.winding.type)
@@ -1559,7 +1562,7 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
       {config.topology === 'IPM' && config.rotor.ipm_topology === 'v_shape' && <>
         <NumberRow entryOptional label="Minimum Outer Bridge" value={config.rotor.outer_bridge_thickness_mm} unit="mm" min={0.1} max={20} step={0.1} disabled={disabled} hint="Minimum clearance from a magnet pocket to the rotor surface. The actual bridge also depends on V Depth, V Angle and magnet dimensions." onChange={set('rotor', 'outer_bridge_thickness_mm', 'rotor')} />
         {!geometryStale && geometry?.metadata?.interpreted_rotor_inputs && <p className="ipm-layout-note">Actual outer bridge: {Number((geometry.metadata.interpreted_rotor_inputs as Record<string, number>).actual_outer_bridge_mm).toFixed(3)} mm. Coverage follows the slab geometry; the saved magnet coverage is not used for V-shape rotors.</p>}
-        <NumberRow label="V Angle" value={config.rotor.v_angle_deg} unit="deg" hint="Included angle between the paired magnets buried in each rotor pole." min={0} max={120} step={1} disabled={disabled} onChange={set('rotor', 'v_angle_deg', 'rotor')} />
+        <NumberRow label="V Angle" value={config.rotor.v_angle_deg} unit="deg" hint="Included angle between the paired magnets buried in each rotor pole." min={0} max={175} step={1} disabled={disabled} onChange={set('rotor', 'v_angle_deg', 'rotor')} />
         <NumberRow label="V Depth" value={config.rotor.v_depth_mm} unit="mm" hint="Radial depth of the magnet pair's V apex from the rotor outer surface." min={0} max={200} step={0.1} disabled={disabled} onChange={set('rotor', 'v_depth_mm', 'rotor')} />
       </>}
       {config.topology === 'IPM' && config.rotor.ipm_topology === 'flat_buried' && (
@@ -1692,7 +1695,7 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
       {(!entry || entry.ready) && <>
       {sectionsInOrder}
 
-      {matchesSearch('winding') && <ParameterSectionBlock id="winding" attention={errorSection === 'winding'} label="Winding" active={Boolean(normalizedSearch) || activeSection === 'winding'} onToggle={toggle} summary={`${config.winding.type}${showLayerRow ? ` · ${layerWording.summary[layerCount]}` : ''} · ${config.winding.turns_per_coil} turns × ${config.winding.parallel_paths}p`} nextLabel={normalizedSearch ? undefined : 'Materials'} onNext={normalizedSearch ? undefined : setNext('materials')}>
+      {matchesSearch('winding') && <ParameterSectionBlock id="winding" attention={errorSection === 'winding'} label="Winding" active={Boolean(normalizedSearch) || activeSection === 'winding'} onToggle={toggle} summary={`${config.winding.type}${showLayerRow ? ` · ${layerWording.summary[layerCount]}` : ''} · ${config.winding.turns_per_coil} turns × ${config.winding.parallel_paths}p${windingConnection(config) === 'delta' ? ' · delta' : ''}`} nextLabel={normalizedSearch ? undefined : 'Materials'} onNext={normalizedSearch ? undefined : setNext('materials')}>
         {/* Four steps, each what is set and then what follows from it: layout, turns, wire, resistance. */}
         <p className="public-param-group-label">Layout</p>
         <ChoiceRow label="Type" value={config.winding.type} choices={[{ value: 'concentrated', label: 'Concentrated' }, { value: 'distributed', label: 'Distributed' }]} disabled={disabled} onChange={set('winding', 'type', 'winding')} />
@@ -1713,10 +1716,29 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
           <span className="param-label">Coils per Phase<small>calc</small></span>
           <strong>{coilsPerPhase(config.stator.slot_count, config.rotor.pole_count, config.winding.type, config.winding.layers)}</strong>
         </div>
+        <ChoiceRow
+          label="Connection"
+          value={windingConnection(config)}
+          choices={[
+            { value: 'wye', label: 'Wye' },
+            { value: 'delta', label: 'Delta', disabled: sixStepDrive && windingConnection(config) !== 'delta' },
+          ]}
+          hint={CONNECTION_HINT + (sixStepDrive ? ' Six-step drive supports wye windings only.' : '')}
+          disabled={disabled}
+          onChange={set('winding', 'connection', 'winding')}
+        />
         <p className="public-param-group-label">Turns</p>
         <NumberRow label="Turns / Coil" value={config.winding.turns_per_coil} min={1} step={1} hint="How many times the conductor goes round each coil. Each dark copper dot in a coil-side region represents one turn, not one strand; dot sizes are schematic. More turns raise back-EMF and inductance; the field depends on turns × current." disabled={disabled} onChange={set('winding', 'turns_per_coil', 'winding')} />
         <NumberRow label="Parallel Paths" value={config.winding.parallel_paths} min={1} step={1} disabled={disabled} onChange={set('winding', 'parallel_paths', 'winding')} />
         <p className="public-param-group-label">Wire</p>
+        {materials.conductors.length > 1 && !(config.geometry_reference && !wire) && <SelectRow
+          label="Conductor"
+          value={config.materials.conductor}
+          choices={materials.conductors.map((value) => ({ value, label: CONDUCTOR_LABELS[value] ?? value }))}
+          hint="The metal of the wire. Aluminium has about 1.6 times copper's resistance for the same wire and about a third of its weight."
+          disabled={disabled}
+          onChange={set('materials', 'conductor', 'winding')}
+        />}
         {config.geometry_reference && !wire ? (
           // A pinned reference without its own wire uses its published conductor (backend/winding_resistance.py).
           <div className="param-row public-param-row public-derived-row" title={windingResistanceRecord?.notes[0] ?? "The reference's published conductor."}>
@@ -1727,7 +1749,7 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
           label="Wire"
           value={wire ? 'specified' : 'derived'}
           choices={[{ value: 'derived', label: 'Derived' }, { value: 'specified', label: 'Specified' }]}
-          hint="Derived sizes the wire to fill 45% of the slot with copper. Specify the wire for the real phase resistance."
+          hint="Derived sizes the wire so its metal fills 45% of the slot. Specify the wire for the real phase resistance."
           disabled={disabled}
           onChange={(value) => { entry?.forget('winding', ['Wire Gauge', 'Wire Ø (bare)', 'Strands in Hand', 'End-turn Extension']); setWire(value === 'specified'
             ? { wire_bare_diameter_mm: Number((windingResistanceRecord?.strand_diameter_mm ?? 1).toFixed(2)), strands_in_hand: 1 }
@@ -1784,7 +1806,7 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
           </div>
         ))}
         <p className="public-param-group-label">Drive</p>
-        <NumberRow label="Phase Current" value={config.solve_params.current_amplitude_A} unit={`A ${config.solve_params.current_amplitude_convention}`} min={0} step={0.5} disabled={disabled} onChange={set('solve_params', 'current_amplitude_A', 'winding')} />
+        <NumberRow label={windingConnection(config) === 'delta' ? 'Winding Current' : 'Phase Current'} value={config.solve_params.current_amplitude_A} unit={`A ${config.solve_params.current_amplitude_convention}`} min={0} step={0.5} hint={windingConnection(config) === 'delta' ? DELTA_WINDING_CURRENT_HINT : undefined} disabled={disabled} onChange={set('solve_params', 'current_amplitude_A', 'winding')} />
       </ParameterSectionBlock>}
 
       {matchesSearch('materials') && <ParameterSectionBlock id="materials" attention={errorSection === 'materials'} label="Materials" active={Boolean(normalizedSearch) || activeSection === 'materials'} onToggle={toggle} summary={`${steelDisplayName(config, config.materials.stator_steel)} stator · ${steelDisplayName(config, config.materials.rotor_steel)} rotor`}>
@@ -1822,53 +1844,6 @@ function ParameterPanel({ config, materials, geometry, geometryStale, busy, erro
     </aside>
     </DesignIssueContext.Provider>
     </NewDesignDraftContext.Provider>
-  );
-}
-
-/**
- * The Dims layer's numbers, read from the same annotation list the canvas draws
- * from so a value and its line cannot disagree.
- *
- * An overlay rather than canvas paint: the motor is fitted to the viewport and
- * leaves only the corners free, and a corner is not tall enough for this many rows
- * before it runs into the stator circle. Each row's swatch repeats its line's dash
- * rhythm, and selecting either the row or the line highlights both.
- */
-function DimensionReadout({ annotations, activeDimension, onSelect, onHover }: {
-  annotations: DimensionAnnotation[];
-  activeDimension: DimensionId | null;
-  onSelect: (dimension: DimensionId | null) => void;
-  onHover: (dimension: DimensionId | null) => void;
-}) {
-  return (
-    <div className="public-dimension-readout" aria-label="Main component dimensions">
-      {annotations.map((annotation) => {
-        const isActive = annotation.id === activeDimension;
-        const hasLine = annotation.shapes.length > 0;
-        return (
-          <button
-            type="button"
-            key={annotation.id}
-            className={`dim-row${isActive ? ' is-active' : ''}${hasLine ? '' : ' is-lineless'}`}
-            aria-pressed={isActive}
-            title={hasLine
-              ? (annotation.note
-                ? `${annotation.label}, ${annotation.note} — click to highlight it`
-                : 'Click to highlight this dimension on the motor')
-              : `${annotation.label} is ${annotation.note ?? 'not shown in cross-section'}`}
-            onClick={() => onSelect(isActive ? null : annotation.id)}
-            onPointerEnter={() => onHover(hasLine ? annotation.id : null)}
-            onPointerLeave={() => onHover(null)}
-            onFocus={() => onHover(hasLine ? annotation.id : null)}
-            onBlur={() => onHover(null)}
-          >
-            <span className="dim-swatch" aria-hidden="true" style={hasLine ? undefined : { borderTopColor: 'transparent' }} />
-            <span className="dim-label">{annotation.label}</span>
-            <span className="dim-value">{annotation.value}</span>
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -3517,7 +3492,7 @@ function CompletedResultMonitor({ result, onOpenReport, positionLink }: { result
   const preview = result.solve_metadata.loaded_cycle_complete === false ? ' · partial window' : '';
   // The panel opens on the few numbers people check first; the rest are one
   // click away, and Full results has everything.
-  const constants = hasMotorConstants(result.summary) ? motorConstantsView(result.summary) : null;
+  const constants = hasMotorConstants(result.summary) ? motorConstantsView(result.summary, runConnection(result)) : null;
   const showKt = constants !== null && constants.kt.value !== null;
   // With no current (or a near-zero average) ripple % means nothing: show the swing.
   const ripple = torqueRippleView(result);
@@ -3577,7 +3552,7 @@ function CompletedResultMonitor({ result, onOpenReport, positionLink }: { result
               </tbody>
             </table>
           </section>
-          <MotorConstants summary={result.summary} />
+          <MotorConstants summary={result.summary} connection={runConnection(result)} />
         </div>
       ) : (
         <section id={allResultsId} className="motor-constants public-result-list" aria-labelledby={resultsHeadingId}>
@@ -3903,6 +3878,7 @@ function SolveStage({ config, designName, runSetupControl, guidedActive, guidedS
     && elmerCapability.adapter_ready;
   const selectedSolverAvailable = selectedSolver === 'magneto2d' || elmerAvailable;
   const sixStepSelected = config.solve_params.excitation_mode === 'ideal_six_step_120';
+  const deltaWinding = windingConnection(config) === 'delta';
   const sixStepSupported = config.topology === 'SPM' && selectedSolver === 'magneto2d';
   const solverLabel = selectedSolver === 'elmer' ? 'Elmer FEM' : 'Magneto2D';
   const densityChoices: Array<{ value: MotorConfig['solve_params']['mesh_density']; label: string; title?: string }> = [
@@ -4023,8 +3999,12 @@ function SolveStage({ config, designName, runSetupControl, guidedActive, guidedS
   // (as when a saved run is opened); Run again waits for the mesh.
   const completedAnalysisAvailable = Boolean(result) && (busy === null || busy === 'mesh');
   const finalizingResults = solveInProgress && isPublicSolveFinalizing(progress);
+  // A torque curve holds the solver until it ends, so a solve started meanwhile would only be refused.
+  const [thermalJob, setThermalJob] = useState(currentThermalJob);
+  useEffect(() => subscribeThermalJob(setThermalJob), []);
+  const thermalCurveRunning = thermalJob?.phase === 'running';
   const runDisabled = busy === 'mesh'
-    || (busy !== 'solve' && busy !== 'field' && !runReady);
+    || (busy !== 'solve' && busy !== 'field' && (!runReady || thermalCurveRunning));
   // Mesh settings re-mesh on their own; with no mesh and nothing running (the guided setup
   // skipped it, or the last attempt failed) the run button prepares one, then becomes
   // Run analysis (#333).
@@ -4426,10 +4406,12 @@ function SolveStage({ config, designName, runSetupControl, guidedActive, guidedS
               type="button"
               role="radio"
               aria-checked={sixStepSelected}
-              aria-disabled={config.topology !== 'SPM' || busy !== null}
+              aria-disabled={config.topology !== 'SPM' || deltaWinding || busy !== null}
               className={sixStepSelected ? 'active' : ''}
-              disabled={config.topology !== 'SPM' || busy !== null}
-              title={config.topology !== 'SPM' ? 'Choose an SPM topology to enable ideal six-step excitation.' : undefined}
+              disabled={config.topology !== 'SPM' || deltaWinding || busy !== null}
+              title={config.topology !== 'SPM'
+                ? 'Choose an SPM topology to enable ideal six-step excitation.'
+                : deltaWinding ? 'Six-step drive supports wye windings only. Set Design → Winding → Connection to Wye to use it.' : undefined}
               onClick={() => onSolveSettingChange('excitation_mode', 'ideal_six_step_120')}
             >
               <strong>Ideal six-step (120°)</strong>
@@ -4437,7 +4419,11 @@ function SolveStage({ config, designName, runSetupControl, guidedActive, guidedS
             </button>
           </div>
           {!currentEnabled && <p className="public-design-notice">The selected analyses use zero current. Select Torque or Losses & efficiency to use the phase-current settings.</p>}
-          <NumberRow label={sixStepSelected ? 'Conducting phase current' : 'Phase Current'} value={config.solve_params.current_amplitude_A} unit={sixStepSelected ? 'A plateau' : `A ${config.solve_params.current_amplitude_convention}`} min={0} max={1000} step={0.5} disabled={busy !== null || !currentEnabled} onChange={(value) => onSolveSettingChange('current_amplitude_A', value)} />
+          <NumberRow label={sixStepSelected ? 'Conducting phase current' : deltaWinding ? 'Winding Current' : 'Phase Current'} value={config.solve_params.current_amplitude_A} unit={sixStepSelected ? 'A plateau' : `A ${config.solve_params.current_amplitude_convention}`} min={0} max={1000} step={0.5} hint={deltaWinding ? DELTA_WINDING_CURRENT_HINT : undefined} disabled={busy !== null || !currentEnabled} onChange={(value) => onSolveSettingChange('current_amplitude_A', value)} />
+          {deltaWinding && !sixStepSelected && <div className="param-row public-param-row public-derived-row" title="A delta's line current is √3 times its winding current.">
+            <span className="param-label">Line Current<small>calc</small></span>
+            <strong>{Number((config.solve_params.current_amplitude_A * lineCurrentPerWinding('delta')).toPrecision(3))} A {config.solve_params.current_amplitude_convention}</strong>
+          </div>}
           {sixStepSelected && <NumberRow label="Commutation advance" value={config.solve_params.commutation_advance_deg} unit="electrical degrees" min={-180} max={180} step={1} disabled={busy !== null} onChange={(value) => onSolveSettingChange('commutation_advance_deg', value)} />}
           <NumberRow label="Rated Speed" value={config.solve_params.rated_speed_rpm} unit="rpm" min={0} max={30000} step={50} disabled={busy !== null} onChange={(value) => onSolveSettingChange('rated_speed_rpm', value)} />
           <NumberRow label="DC bus voltage" value={designDcBusV(config)} unit="V" min={1} max={2000} step={1} hint="The supply voltage at the inverter. It limits the speed the torque–speed map can reach; the solved torque is unchanged." disabled={busy !== null} onChange={(value) => onSolveSettingChange('motor_input_dc_bus_V', value)} />
@@ -4476,7 +4462,7 @@ function SolveStage({ config, designName, runSetupControl, guidedActive, guidedS
           <div className="public-derived-operating-point" aria-label="Derived operating point">
             <span>{formatNumber(electricalFrequencyHz, 0)} Hz electrical</span>
             <span>{sixStepSelected ? `${config.solve_params.commutation_advance_deg.toFixed(0)}° commutation advance` : `${config.solve_params.current_angle_deg.toFixed(0)}° current angle`}</span>
-            <span>{sixStepSelected ? 'Wye · plateau current' : `${config.solve_params.current_amplitude_convention.toUpperCase()} phase current`}</span>
+            <span>{sixStepSelected ? 'Wye · plateau current' : `${config.solve_params.current_amplitude_convention.toUpperCase()} ${deltaWinding ? 'winding' : 'phase'} current`}</span>
           </div>
           {sixStepSelected && <div className="public-six-step-limitation" role="note"><strong>Phase connection: Wye (MVP)</strong><span>Ideal current excitation only — no PWM, switching ripple, Hall timing, dead time, or ESC dynamics.</span></div>}
         </ParameterSectionBlock>
@@ -4959,7 +4945,9 @@ function ReportStage({
   const sixStep = resultUsesSixStep(result, config);
   const reportQualification = qualificationForDisplay(readQualification(result.qualification), config);
   const completeLoadedCycle = result.solve_metadata.loaded_cycle_complete === true;
-  const backEmfLine = lineBackEmf(result);
+  // A delta has no neutral: its chart reads each winding, and its line voltage is the winding's own.
+  const deltaRun = runConnection(result) === 'delta';
+  const backEmfLine = lineBackEmfWaveforms(result.back_emf_waveform, deltaRun ? 'delta' : 'wye');
   const backEmfSeries = (series: WaveformSeries[]): WaveformSeries[] => series.map((item) => {
     const value = waveformMeasure(result.back_emf_waveform.electrical_angle_deg, item.values, backEmfMeasure);
     return value === null ? item : { ...item, legendValue: `${formatVolts(value)} V ${backEmfMeasure}` };
@@ -5004,7 +4992,7 @@ function ReportStage({
       { label: reference.currentAngleLabel, value: `${config.solve_params.current_angle_deg}° electrical` },
     ] : []),
     {
-      label: sixStep ? 'Conducting phase current' : 'Phase current',
+      label: sixStep ? 'Conducting phase current' : deltaRun ? 'Winding current' : 'Phase current',
       value: `${formatNumber(solvedPhaseCurrent(config, result))} A ${sixStep ? 'plateau' : config.solve_params.current_amplitude_convention}`,
     },
     { label: 'Excitation', value: sixStep ? 'Ideal six-step (120°)' : 'Sinusoidal' },
@@ -5161,7 +5149,7 @@ function ReportStage({
         : activePlot === 'torque' && <WaveformChart angles={result.torque_waveform.electrical_angle_deg} values={result.torque_waveform.torque_Nm} label="Torque waveform" unit="N·m" />}
       {activePlot === 'back-emf' && <>
         <div className="public-back-emf-controls">
-          <div className="public-back-emf-view" role="group" aria-label="Back EMF voltage reference"><button type="button" className={backEmfView === 'phase-neutral' ? 'active' : ''} aria-pressed={backEmfView === 'phase-neutral'} onClick={() => setBackEmfView('phase-neutral')}>Phase-neutral</button><button type="button" className={backEmfView === 'line-line' ? 'active' : ''} aria-pressed={backEmfView === 'line-line'} onClick={() => setBackEmfView('line-line')}>Line-line</button></div>
+          <div className="public-back-emf-view" role="group" aria-label="Back EMF voltage reference"><button type="button" className={backEmfView === 'phase-neutral' ? 'active' : ''} aria-pressed={backEmfView === 'phase-neutral'} onClick={() => setBackEmfView('phase-neutral')}>{deltaRun ? 'Winding' : 'Phase-neutral'}</button><button type="button" className={backEmfView === 'line-line' ? 'active' : ''} aria-pressed={backEmfView === 'line-line'} onClick={() => setBackEmfView('line-line')}>Line-line</button></div>
           <div className="public-back-emf-view" role="group" aria-label="Back EMF reading">
             {BACK_EMF_MEASURES.map(({ measure, label, title }) => (
               <button type="button" key={measure} className={backEmfMeasure === measure ? 'active' : ''} aria-pressed={backEmfMeasure === measure} title={title} onClick={() => setBackEmfMeasure(measure)}>{label}</button>
@@ -5169,7 +5157,7 @@ function ReportStage({
           </div>
         </div>
         {backEmfView === 'phase-neutral'
-          ? <WaveformChart angles={result.back_emf_waveform.electrical_angle_deg} series={backEmfSeries([{ label: 'Phase A', values: result.back_emf_waveform.phase_a_V, color: '#f87171' }, { label: 'Phase B', values: result.back_emf_waveform.phase_b_V, color: '#4ade80' }, { label: 'Phase C', values: result.back_emf_waveform.phase_c_V, color: '#60a5fa' }])} label="Back EMF · phase-neutral" unit="V" />
+          ? <WaveformChart angles={result.back_emf_waveform.electrical_angle_deg} series={backEmfSeries([{ label: 'Phase A', values: result.back_emf_waveform.phase_a_V, color: '#f87171' }, { label: 'Phase B', values: result.back_emf_waveform.phase_b_V, color: '#4ade80' }, { label: 'Phase C', values: result.back_emf_waveform.phase_c_V, color: '#60a5fa' }])} label={deltaRun ? 'Back EMF · winding' : 'Back EMF · phase-neutral'} unit="V" />
           : <WaveformChart angles={result.back_emf_waveform.electrical_angle_deg} series={backEmfSeries([{ label: 'Vab · line-line', values: backEmfLine.ab, color: '#f87171' }, { label: 'Vbc · line-line', values: backEmfLine.bc, color: '#4ade80' }, { label: 'Vca · line-line', values: backEmfLine.ca, color: '#60a5fa' }])} label="Back EMF · line-line" unit="V" />}
         {result.back_emf_harmonic_analysis && <BackEMFHarmonicSpectrum analysis={result.back_emf_harmonic_analysis} />}
       </>}

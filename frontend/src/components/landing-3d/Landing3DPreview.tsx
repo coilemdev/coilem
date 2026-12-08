@@ -8,6 +8,7 @@ import {
 } from './LandingPreviewModeControl';
 import { resolveLandingSolvedPlayback } from './solvedPlayback';
 import { buildConcentratedCoil } from '../../public/coil3d';
+import { buildCadCallouts, updateCadCallouts, type CadCalloutSpec } from '../../public/cadCallouts3D';
 
 const DESIGN_MAGNET_N_FILL = '#e53e3e';
 const DESIGN_MAGNET_S_FILL = '#3182ce';
@@ -173,6 +174,7 @@ const renderTargetColor = (hex: string, scale = 0.72) => {
 export const Landing3DPreview: React.FC = () => {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const stageRef = React.useRef<HTMLDivElement | null>(null);
+  const calloutSvgRef = React.useRef<SVGSVGElement | null>(null);
   const fullscreenButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const immersiveRef = React.useRef(false);
   const explodeAmountRef = React.useRef(0);
@@ -1195,7 +1197,8 @@ export const Landing3DPreview: React.FC = () => {
         phaseStart: number;
         phaseEnd: number;
       }> = [];
-      const registerExplodeTargets = (root: THREE.Object3D) => {
+      const explodePartRefs = new Map<LandingPartId, THREE.Object3D>();
+      const registerExplodeTargets = (root: THREE.Object3D, captureAnchors = false) => {
         root.traverse((object) => {
           if (!('material' in object)) return;
           const objectMaterial = object.material as THREE.Material | THREE.Material[];
@@ -1221,6 +1224,9 @@ export const Landing3DPreview: React.FC = () => {
             targetOffsetZ = (ancestor?.position.z ?? 1) >= 0 ? -72.375 : -14.625;
           }
           if (targetOffsetZ !== 0) {
+            if (captureAnchors && !explodePartRefs.has(partId)) {
+              explodePartRefs.set(partId, object);
+            }
             const [phaseStart, phaseEnd] = EXPLODE_PHASES[partId];
             explodeTargets.push({
               object,
@@ -1232,8 +1238,47 @@ export const Landing3DPreview: React.FC = () => {
           }
         });
       };
-      registerExplodeTargets(motorGroup);
+      registerExplodeTargets(motorGroup, true);
       registerExplodeTargets(wireGroup);
+
+      const _anchorWorld = new THREE.Vector3();
+      const _anchorBox = new THREE.Box3();
+      const landingCalloutDefs: ReadonlyArray<{
+        id: LandingPartId;
+        text: string;
+        tone: 'amber' | 'cyan';
+        radius: number;
+      }> = [
+        { id: 'housing', text: 'Housing', tone: 'cyan', radius: STATOR_OD_R },
+        { id: 'shaft', text: 'Shaft', tone: 'cyan', radius: SHAFT_R },
+        { id: 'bearings', text: 'Bearings', tone: 'cyan', radius: HUB_R },
+        { id: 'rotor', text: 'Rotor core', tone: 'amber', radius: MAGNET_IN_R },
+        { id: 'magnets', text: 'Magnets', tone: 'amber', radius: MAGNET_OUT_R },
+        { id: 'airgap', text: 'Air gap', tone: 'cyan', radius: TOOTH_BORE_R },
+        { id: 'windings', text: 'Windings', tone: 'amber', radius: STATOR_YOKE_ID_R },
+        { id: 'stator', text: 'Stator', tone: 'amber', radius: STATOR_OD_R },
+      ];
+      const landingCalloutSpecs: CadCalloutSpec[] = landingCalloutDefs.map((item, idx) => {
+        const lane: 'top' | 'bottom' = idx % 2 === 0 ? 'top' : 'bottom';
+        const ySign = lane === 'top' ? 1 : -1;
+        return {
+          text: item.text,
+          lane,
+          tone: item.tone,
+          getAnchor: (out) => {
+            const activeMode = PREVIEW_MODES[activeStepRef.current];
+            if (!partVisibilityRef.current[item.id] || MODE_HIDDEN_PARTS[activeMode].includes(item.id)) return false;
+            const rep = explodePartRefs.get(item.id);
+            if (!rep) return false;
+            _anchorBox.setFromObject(rep).getCenter(_anchorWorld);
+            out.set(0, ySign * item.radius * motorGroup.scale.x, _anchorWorld.z);
+            return true;
+          },
+        };
+      });
+      const landingCalloutNodes = calloutSvgRef.current
+        ? buildCadCallouts(calloutSvgRef.current, landingCalloutSpecs)
+        : [];
 
       const resize = () => {
         const width = stage.clientWidth;
@@ -1390,6 +1435,20 @@ export const Landing3DPreview: React.FC = () => {
         }
         controls.update(deltaSeconds);
         renderer.render(scene, camera);
+        updateCadCallouts(
+          calloutSvgRef.current,
+          stage,
+          camera,
+          controls.target,
+          landingCalloutNodes,
+          explodeProgress,
+          {
+            fadeStart: 0.18,
+            fadeEnd: 0.45,
+            topClearance: 108,
+            bottomClearance: 78,
+          },
+        );
       };
       const resumeRendering = () => {
         if (animationFrame || !isStageVisible || document.visibilityState !== 'visible') return;
@@ -1444,6 +1503,10 @@ export const Landing3DPreview: React.FC = () => {
         environmentTarget.dispose();
         pmrem.dispose();
         renderer.dispose();
+        if (calloutSvgRef.current) {
+          calloutSvgRef.current.replaceChildren();
+          calloutSvgRef.current.style.opacity = '0';
+        }
       };
     };
 
@@ -1478,6 +1541,7 @@ export const Landing3DPreview: React.FC = () => {
           onPointerCancel={() => { touchStartRef.current = null; }}
         >
           <canvas ref={canvasRef} aria-hidden="true" />
+          <svg className="cad-callouts" ref={calloutSvgRef} aria-hidden="true" />
           {loadError && <div className="landing-3d-error">3D preview unavailable</div>}
           <button
             ref={fullscreenButtonRef}

@@ -139,7 +139,12 @@ export interface WindingLayerWording {
  * wound and distributed-winding users in coil sides per slot, not in layers.
  * The design file keeps `winding.layers` either way.
  */
-export function windingLayerWording(slotCount: number, poleCount: number, windingType: string): WindingLayerWording {
+export function windingLayerWording(
+  slotCount: number,
+  poleCount: number,
+  windingType: string,
+  outerRotor = false,
+): WindingLayerWording {
   if (windingType === 'distributed') {
     return {
       label: 'Coil sides / slot',
@@ -154,7 +159,10 @@ export function windingLayerWording(slotCount: number, poleCount: number, windin
       label: 'Wound teeth',
       choice: { 1: 'Alternate', 2: 'All' },
       summary: { 1: 'alternate teeth', 2: 'all teeth' },
-      hint: 'Alternate: a coil on every other tooth (single layer). All: a coil on every tooth, two coil sides per slot (double layer); not in the benchmark yet.',
+      // The outer-rotor benchmark (Phase F) measures both; the inner-rotor one measures Alternate only.
+      hint: outerRotor
+        ? 'Alternate: a coil on every other tooth (single layer). All: a coil on every tooth, two coil sides per slot (double layer). Both are benchmark-qualified for outer rotors.'
+        : 'Alternate: a coil on every other tooth (single layer). All: a coil on every tooth, two coil sides per slot (double layer); not in the benchmark yet for inner rotors.',
       hidden: false,
     };
   }
@@ -188,4 +196,38 @@ export function coilsPerPhase(slotCount: number, poleCount: number, windingType:
     return Math.floor(toothCoilAssignments(slotCount, poleCount, layers).length / 3);
   }
   return Math.floor(slotCount / 3);
+}
+
+/** One coil side in a slot: the whole slot, or the half towards the tooth that lies ahead or behind. */
+export interface ConcentratedSlotSide {
+  slot: number;
+  /** `ahead` sits on the side of slot k nearer tooth k; `behind` nearer tooth k − 1. */
+  place: 'whole' | 'ahead' | 'behind';
+  phase: Phase;
+  direction: Direction;
+}
+
+/**
+ * The coil sides in each slot of a concentrated winding, as the solver winds it:
+ * one whole-slot side per slot for full-pitch layouts (2p/6s), and for tooth
+ * coils a side from each neighbouring tooth when every tooth is wound.
+ */
+export function concentratedSlotSides(slotCount: number, poleCount: number, layers = 1): ConcentratedSlotSide[] {
+  if (!Number.isInteger(slotCount) || slotCount < 3) return [];
+  if (!concentratedUsesToothCoils(slotCount, poleCount)) {
+    return Array.from({ length: slotCount }, (_, slot) => {
+      const [phase, direction] = sectorFor((slot * 360 * Math.max(1, poleCount / 2)) / slotCount);
+      return { slot, place: 'whole' as const, phase, direction };
+    });
+  }
+  const sides: ConcentratedSlotSide[] = [];
+  for (const { tooth, phase, direction } of toothCoilAssignments(slotCount, poleCount, layers)) {
+    sides.push({ slot: tooth % slotCount, place: 'ahead', phase, direction });
+    sides.push({ slot: (tooth + 1) % slotCount, place: 'behind', phase, direction: direction === 'in' ? 'out' : 'in' });
+  }
+  const perSlot = new Map<number, number>();
+  for (const side of sides) perSlot.set(side.slot, (perSlot.get(side.slot) ?? 0) + 1);
+  return sides
+    .map((side) => (perSlot.get(side.slot) === 1 ? { ...side, place: 'whole' as const } : side))
+    .sort((a, b) => a.slot - b.slot || (a.place === 'behind' ? -1 : 1));
 }

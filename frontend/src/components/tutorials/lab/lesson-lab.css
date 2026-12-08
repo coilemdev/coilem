@@ -2,10 +2,13 @@
    Three cards on the app canvas, in the motor workspace's surfaces, type and
    amber accent. Cyan is left for physics drawn on a lesson's own canvas. */
 
+.learning-shell.learning-lesson-shell.lesson-lab,
 .lesson-lab {
+  --lesson-lab-dock-height: min(176px, 28vh);
   display: grid;
   grid-template-areas: "do stage inspect";
-  grid-template-columns: minmax(272px, 320px) minmax(0, 1fr) minmax(272px, 320px);
+  /* Side cards take the width the learner dragged them to (LessonLab.tsx). */
+  grid-template-columns: var(--lesson-lab-do-width, minmax(272px, 320px)) minmax(0, 1fr) var(--lesson-lab-inspect-width, minmax(272px, 320px));
   gap: 12px;
   padding: 12px;
   box-sizing: border-box;
@@ -149,6 +152,51 @@
 .lesson-lab-terms dt { color: var(--text-primary); font: 600 12px var(--font-ui); }
 .lesson-lab-terms dd { margin: 2px 0 0; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
 
+.lesson-lab-details {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.lesson-lab-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-secondary);
+  font: 700 11px var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.lesson-lab-details > summary::-webkit-details-marker { display: none; }
+
+.lesson-lab-details > summary::after {
+  content: '▸';
+  color: var(--text-muted);
+  font-size: 11px;
+  transition: transform 140ms ease;
+}
+
+.lesson-lab-details[open] > summary::after { transform: rotate(90deg); }
+.lesson-lab-details > summary:hover { color: var(--text-primary); }
+
+.lesson-lab-details-body {
+  display: grid;
+  gap: 10px;
+  padding: 0 10px 10px;
+}
+
+.lesson-lab-details-body > .lesson-lab-card {
+  border: none;
+  padding: 2px 2px 4px;
+  background: transparent;
+}
+
 .lesson-lab-outline {
   display: grid;
   gap: 8px;
@@ -163,6 +211,8 @@
 .lesson-lab-outline li.is-current strong { color: var(--text-accent); }
 
 /* ── Answers ── */
+.lesson-lab-choices-block { display: grid; gap: 6px; }
+
 .lesson-lab-choices { display: grid; gap: 8px; }
 
 .lesson-lab-choices button {
@@ -199,11 +249,57 @@
 
 .lesson-lab-choices button.is-selected { border-color: var(--border-accent); color: var(--text-primary); background: var(--accent-soft); }
 .lesson-lab-choices button.is-selected > span { border-color: rgba(245, 158, 11, 0.82); color: var(--accent-ink); background: var(--accent-primary); }
-.lesson-lab-choices button.is-correct { border-color: rgba(34, 197, 94, 0.62); background: rgba(34, 197, 94, 0.08); }
+
+.lesson-lab-choices button.is-correct {
+  border-color: rgba(34, 197, 94, 0.68);
+  color: var(--text-primary);
+  background: rgba(34, 197, 94, 0.11);
+}
+.lesson-lab-choices button.is-correct > span {
+  border-color: rgba(34, 197, 94, 0.85);
+  color: #052e16;
+  background: #4ade80;
+}
+
+.lesson-lab-choices button.is-wrong {
+  border-color: rgba(248, 113, 113, 0.72);
+  color: var(--text-primary);
+  background: rgba(239, 68, 68, 0.12);
+}
+.lesson-lab-choices button.is-wrong > span {
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #450a0a;
+  background: #f87171;
+}
+
+.lesson-lab-choice-status {
+  margin: 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font: 600 11px/1.35 var(--font-ui);
+}
+.lesson-lab-choice-status.is-correct {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.1);
+  border-color: rgba(34, 197, 94, 0.28);
+}
+.lesson-lab-choice-status.is-wrong {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(248, 113, 113, 0.32);
+}
+.lesson-lab-choice-status.is-pending {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.26);
+}
 
 /* ── Segmented control ── */
 .lesson-lab-segmented {
   display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 3px;
@@ -226,7 +322,16 @@
   cursor: pointer;
 }
 
-.lesson-lab-segmented.is-stretch button { height: 30px; padding: 0 6px; font-size: 12px; }
+.lesson-lab-segmented.is-stretch button {
+  min-width: 0;
+  min-height: 30px;
+  height: auto;
+  padding: 4px 6px;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: normal;
+  text-align: center;
+}
 .lesson-lab-segmented button:hover:not(:disabled) { color: var(--text-secondary); background: rgba(148, 163, 184, 0.08); }
 
 .lesson-lab-segmented button[aria-pressed="true"] {
@@ -250,6 +355,7 @@
 .lesson-lab-next > p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
 .lesson-lab-next > p.is-warn { color: var(--text-accent); }
 .lesson-lab-next > p.is-good { color: #86efac; }
+.lesson-lab-next > p.is-bad { color: #fca5a5; }
 
 .lesson-lab-next .learning-primary-button {
   display: inline-flex;
@@ -276,6 +382,11 @@
   cursor: pointer;
 }
 
+.lesson-lab-link.is-back {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
 .lesson-lab-link:hover { color: var(--text-accent); }
 
 /* ── Middle card ── */
@@ -290,8 +401,17 @@
   display: grid;
   width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) var(--lesson-lab-dock-height, 176px);
+}
+
+.lesson-lab-canvas:not(:has(> .lesson-lab-dock))::after {
+  display: block;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(17, 20, 27, 0.98);
+  content: '';
 }
 
 .lesson-lab-viewport { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
@@ -331,26 +451,50 @@
   font: 11px var(--font-mono);
 }
 
-.lesson-lab-viewport-hint { color: var(--text-muted); font-size: 11px; }
+.lesson-lab-viewport-hint {
+  padding: 5px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: rgba(15, 17, 23, 0.78);
+  color: var(--text-secondary);
+  font: 11px var(--font-mono);
+}
 
 /* ── Dock under the canvas ── */
 .lesson-lab-dock {
   position: relative;
   z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: var(--lesson-lab-dock-height, 176px);
   border-top: 1px solid var(--border-subtle);
   background: rgba(17, 20, 27, 0.98);
 }
 
 .lesson-lab-dock-strip {
+  flex: 0 0 auto;
   display: flex;
+  height: 44px;
   min-height: 44px;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 10px;
-  padding: 0 16px;
+  gap: 6px 10px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.lesson-lab-dock-tabs { display: flex; align-self: stretch; gap: 2px; }
+.lesson-lab-dock-tabs {
+  display: flex;
+  align-self: stretch;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 2px;
+}
+
+.lesson-lab-dock-tabs::-webkit-scrollbar { display: none; }
 
 .lesson-lab-dock-tabs button {
   position: relative;
@@ -360,6 +504,7 @@
   color: var(--text-muted);
   background: transparent;
   font: 600 13px var(--font-ui);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -381,18 +526,36 @@
   content: '';
 }
 
-.lesson-lab-dock-end { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--text-muted); font: 11px var(--font-ui); }
-
-.lesson-lab-dock-controls {
+.lesson-lab-dock-end {
+  flex: 0 0 auto;
   display: flex;
-  min-height: 52px;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 18px;
-  padding: 8px 16px;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--text-muted);
+  font: 11px var(--font-ui);
+  white-space: nowrap;
 }
 
-.lesson-lab-dock-group { display: inline-flex; align-items: center; gap: 8px; }
+.lesson-lab-dock-controls {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 6px 14px;
+  padding: 8px 14px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.lesson-lab-dock:has(.public-dock-more[open], .public-field-layer-menu[open], .gb3d-parts-menu[open]),
+.lesson-lab-dock:has(.public-dock-more[open], .public-field-layer-menu[open], .gb3d-parts-menu[open]) .lesson-lab-dock-controls {
+  overflow: visible;
+}
+
+.lesson-lab-dock-group { display: inline-flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 
 .lesson-lab-dock-group-label {
   min-width: 40px;
@@ -404,15 +567,16 @@
 
 .lesson-lab-dock-toggle {
   display: inline-flex;
-  height: 36px;
+  height: 32px;
   align-items: center;
-  gap: 8px;
-  padding: 0 14px;
+  gap: 7px;
+  padding: 0 12px;
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 999px;
   color: var(--text-muted);
   background: rgba(10, 12, 17, 0.62);
-  font: 600 13px var(--font-ui);
+  font: 600 12.5px var(--font-ui);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -458,28 +622,7 @@
 .mesh-viewer-dock-zoom button:hover { color: var(--text-accent); background: rgba(245, 158, 11, 0.12); }
 .mesh-viewer-dock-zoom > span { min-width: 34px; color: var(--text-muted); font: 9px var(--font-mono); text-align: center; }
 
-/* ── A narrow window stacks the cards and lets the page scroll ── */
-@media (max-width: 1100px) {
-  .tutorial-lesson-page > .lesson-lab,
-  .lesson-lab {
-    display: flex;
-    flex: 0 0 auto;
-    flex-direction: column;
-    height: auto;
-    min-height: 0;
-    overflow: visible;
-  }
-
-  .lesson-lab-stage { flex: 0 0 auto; order: 1; height: min(68vh, 640px); }
-  .lesson-lab-stage.is-tall { height: auto; }
-  .lesson-lab-panel { display: block; flex: 0 0 auto; overflow: visible; }
-  .lesson-lab-panel.is-do { order: 2; }
-  .lesson-lab-panel.is-inspect { order: 3; }
-  .lesson-lab-panel-scroll { overflow: visible; }
-  .lesson-lab-next { border-radius: 0 0 16px 16px; }
-}
-
-/* A viewport that is the whole middle card (no dock under it). */
+/* A viewport that is the whole middle card (scrollable quiz / Knowledge Check). */
 .lesson-lab-stage > .lesson-lab-viewport { height: 100%; }
 
 /* The lesson stylesheets loaded after this one still style .learning-main-stage
@@ -495,9 +638,70 @@
   height: 100%;
 }
 
+/* Freeze the center viewport and dock heights across tabs and sections on
+   desktop, matching the main motor workspace so navigating never shifts the
+   canvas. Non-quiz stages without a dock reserve matching blank dock space. */
+.lesson-lab .lesson-lab-stage > .lesson-lab-canvas {
+  grid-template-rows: minmax(0, 1fr) var(--lesson-lab-dock-height, 176px);
+}
+
+.lesson-lab .lesson-lab-stage > .lesson-lab-viewport:not(.is-scroll) {
+  height: calc(100% - var(--lesson-lab-dock-height, 176px));
+}
+
+.lesson-lab .lesson-lab-stage:has(> .lesson-lab-viewport:not(.is-scroll):not(.is-parked))::after {
+  display: block;
+  height: var(--lesson-lab-dock-height, 176px);
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(17, 20, 27, 0.98);
+  content: '';
+}
+
 .lesson-lab .lesson-lab-viewport.is-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* ── A narrow window stacks the cards and lets the page scroll ── */
+@media (max-width: 1100px) {
+  .tutorial-lesson-page > .lesson-lab,
+  .learning-shell.learning-lesson-shell.lesson-lab,
+  .lesson-lab {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .lesson-lab-stage { flex: 0 0 auto; order: 1; height: min(68vh, 640px); }
+  .lesson-lab-stage.is-tall { height: auto; }
+  .lesson-lab .lesson-lab-stage > .lesson-lab-canvas { grid-template-rows: minmax(0, 1fr) auto; }
+  .lesson-lab .lesson-lab-stage > .lesson-lab-viewport:not(.is-scroll) { height: 100%; }
+  .lesson-lab .lesson-lab-stage:has(> .lesson-lab-viewport:not(.is-scroll):not(.is-parked))::after,
+  .lesson-lab .lesson-lab-canvas:not(:has(> .lesson-lab-dock))::after { display: none; }
+  .lesson-lab .lesson-lab-dock { height: auto; }
+  .lesson-lab .lesson-lab-dock-controls { overflow: visible; }
+  .lesson-lab .lesson-lab-dock-controls.is-empty { display: none; }
+  .lesson-lab-panel { display: block; flex: 0 0 auto; overflow: visible; }
+  .lesson-lab-panel.is-do { order: 2; }
+  .lesson-lab-panel.is-inspect { order: 3; }
+  .lesson-lab-panel-scroll { overflow: visible; }
+  .lesson-lab-next { border-radius: 0 0 16px 16px; }
+}
+
+@media (max-width: 560px) {
+  .lesson-lab-dock-controls { padding: 8px 12px; gap: 8px 10px; }
+  .lesson-lab-dock .lesson-lab-segmented { width: 100%; }
+  .lesson-lab-dock .lesson-lab-segmented button {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: 12px;
+    text-align: center;
+  }
 }
 
 /* The viewer's scale bar and its flux-density legend both sit at the bottom
@@ -506,4 +710,977 @@
 .lesson-lab .mesh-viewer-scale-bar {
   right: 16px;
   left: auto;
+}
+
+/* A view the learner has not tried yet. */
+.lesson-lab-dock-toggle.is-nudge {
+  border-color: rgba(245, 158, 11, 0.7);
+  animation: lesson-lab-nudge 1.8s ease-in-out infinite;
+}
+
+@keyframes lesson-lab-nudge {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+  50% { box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.22); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-lab-dock-toggle.is-nudge { animation: none; }
+}
+
+/* Drag handles on the inner edges of both side cards. */
+.lesson-lab-inspect-resizer,
+.lesson-lab-do-resizer {
+  position: absolute;
+  z-index: 25;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  display: grid;
+  place-items: center;
+  outline: 0;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.lesson-lab-inspect-resizer { left: 0; }
+.lesson-lab-do-resizer { right: 0; }
+
+.lesson-lab-inspect-resizer::before,
+.lesson-lab-do-resizer::before {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.14);
+  content: '';
+  transition: background 0.15s ease, box-shadow 0.15s ease, width 0.15s ease;
+}
+
+.lesson-lab-inspect-resizer::before { left: 2px; }
+.lesson-lab-do-resizer::before { right: 2px; }
+
+.lesson-lab-inspect-grip {
+  position: relative;
+  left: -3px;
+  width: 4px;
+  height: 36px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.34);
+  transition: background 0.15s ease, box-shadow 0.15s ease, height 0.15s ease;
+}
+
+.lesson-lab-do-resizer .lesson-lab-inspect-grip {
+  left: 3px;
+}
+
+.lesson-lab-inspect-resizer:hover::before,
+.lesson-lab-inspect-resizer:focus-visible::before,
+.lesson-lab-do-resizer:hover::before,
+.lesson-lab-do-resizer:focus-visible::before,
+.is-resizing-lesson-inspect .lesson-lab-inspect-resizer::before,
+.is-resizing-lesson-inspect .lesson-lab-do-resizer::before {
+  background: rgba(245, 158, 11, 0.72);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.45);
+}
+
+.lesson-lab-inspect-resizer:hover .lesson-lab-inspect-grip,
+.lesson-lab-inspect-resizer:focus-visible .lesson-lab-inspect-grip,
+.lesson-lab-do-resizer:hover .lesson-lab-inspect-grip,
+.lesson-lab-do-resizer:focus-visible .lesson-lab-inspect-grip,
+.is-resizing-lesson-inspect .lesson-lab-inspect-grip {
+  height: 52px;
+  background: var(--accent-primary);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.75);
+}
+
+.is-resizing-lesson-inspect { cursor: col-resize; user-select: none; }
+
+.lesson-lab-kicker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.lesson-lab-kicker-row .lesson-lab-kicker { margin: 0; }
+
+.lesson-lab-inspect-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lesson-lab-inspect-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font: 700 10px var(--font-mono);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.lesson-lab-inspect-btn.is-icon {
+  width: 24px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.lesson-lab-inspect-btn:hover {
+  border-color: var(--border-accent);
+  color: var(--text-accent);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.lesson-lab-panel.is-inspect.is-collapsed,
+.lesson-lab-panel.is-do.is-collapsed {
+  border-color: rgba(255, 255, 255, 0.09);
+  background: rgba(16, 18, 24, 0.9);
+}
+
+.lesson-lab-inspect-rail {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 14px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.lesson-lab-inspect-rail:hover {
+  color: var(--text-accent);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.lesson-lab-inspect-rail-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  font: 700 15px/1 var(--font-mono);
+}
+
+.lesson-lab-inspect-rail:hover .lesson-lab-inspect-rail-icon {
+  border-color: var(--border-accent);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.lesson-lab-inspect-rail-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Stacked cards have no side edge to drag. */
+@media (max-width: 1100px) {
+  .lesson-lab-inspect-resizer,
+  .lesson-lab-do-resizer,
+  .lesson-lab-inspect-actions { display: none; }
+}
+
+/* The question a step asks, directly above its choices. */
+.lesson-lab-question {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent-primary);
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+}
+.lesson-lab-question p { margin: 0; color: var(--text-accent); font: 800 11px var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.lesson-lab-question strong { color: var(--text-primary); font-size: 16px; line-height: 1.35; }
+.lesson-lab-question small { color: var(--text-secondary); font-size: 13px; line-height: 1.45; }
+
+.lesson-lab-dock-tabs button { white-space: nowrap; }
+
+/* Locked choices when revisiting a completed Predict section */
+.lesson-lab-choices.is-locked button:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+.lesson-lab-choices.is-locked button.is-selected,
+.lesson-lab-choices.is-locked button.is-correct {
+  opacity: 1;
+}
+
+/* ── Collapsible linear step stack (modeled on Design/Solve parameter panel) ── */
+/* Tighten left-panel chrome whenever a lesson uses the linear accordion so the
+   entire step (header + active section + collapsed steps + footer) stays visible
+   without vertical scrolling on standard laptop viewports. */
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-panel-header {
+  padding: 10px 13px 6px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-kicker-row {
+  margin-bottom: 2px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-kicker {
+  margin: 0;
+  font-size: 9.5px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-panel-header h2 {
+  font-size: 14.5px;
+  line-height: 1.2;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-panel-summary {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.32;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-panel-body {
+  gap: 6px;
+  padding: 0 13px 8px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-next {
+  gap: 5px;
+  padding: 8px 13px 9px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-next > p {
+  font-size: 11px;
+  line-height: 1.32;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-next .learning-primary-button {
+  min-height: 34px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-disclosure summary {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-recap-summary {
+  padding: 5px 9px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-recap-summary-title {
+  font-size: 11px;
+}
+
+.lesson-accordion {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: rgba(14, 17, 24, 0.72);
+  overflow: hidden;
+}
+
+.lesson-accordion-group {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lesson-accordion-group:last-child {
+  border-bottom: 0;
+}
+
+.lesson-accordion-group.is-open {
+  box-shadow: inset 2px 0 0 var(--accent-primary);
+}
+
+.lesson-accordion-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  color: var(--text-primary);
+  background: rgba(30, 34, 48, 0.24);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.lesson-accordion-header:hover:not(:disabled) {
+  color: var(--text-accent);
+  background: rgba(245, 158, 11, 0.05);
+}
+
+.lesson-accordion-header:disabled {
+  cursor: default;
+  opacity: 0.48;
+  background: rgba(20, 23, 32, 0.16);
+}
+
+.lesson-accordion-glyph {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  border-radius: 50%;
+  font: 700 9.5px var(--font-mono);
+}
+
+.lesson-accordion-glyph.is-done {
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.34);
+}
+
+.lesson-accordion-glyph.is-active {
+  color: var(--text-accent);
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.48);
+}
+
+.lesson-accordion-glyph.is-pending {
+  color: #67e8f9;
+  background: rgba(34, 211, 238, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+}
+
+.lesson-accordion-glyph.is-locked {
+  color: var(--text-muted);
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.lesson-accordion-titles {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lesson-accordion-label {
+  font: 600 12px/1.2 var(--font-ui);
+  color: inherit;
+}
+
+.lesson-accordion-chip {
+  overflow: hidden;
+  color: var(--text-muted);
+  font: 500 10px/1.25 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lesson-accordion-header.is-done .lesson-accordion-chip {
+  color: #86efac;
+}
+
+.lesson-accordion-chevron {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 8.5px;
+  transition: transform 150ms ease;
+}
+
+.lesson-accordion-header.collapsed .lesson-accordion-chevron {
+  transform: rotate(-90deg);
+}
+
+.lesson-accordion-content {
+  display: grid;
+  gap: 6px;
+  padding: 7px 10px 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+  background: rgba(8, 10, 15, 0.34);
+}
+
+.lesson-accordion-content > p {
+  margin: 0;
+}
+
+.lesson-accordion-content .lesson-lab-note {
+  font-size: 11px;
+  line-height: 1.34;
+}
+
+/* Keep questions, choices, verdicts & formulas crisp and compact inside accordion steps. */
+.lesson-accordion-content .lesson-lab-question {
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+
+.lesson-accordion-content .lesson-lab-question p {
+  font-size: 9px;
+}
+
+.lesson-accordion-content .lesson-lab-question strong {
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+.lesson-accordion-content .lesson-lab-choices {
+  gap: 4px;
+}
+
+.lesson-accordion-content .lesson-lab-choices button {
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+
+.lesson-accordion-content .lesson-lab-choices button > span {
+  width: 18px;
+  height: 18px;
+  font-size: 9px;
+}
+
+.lesson-accordion-content .lesson-lab-choices button strong {
+  font-size: 11.5px;
+  line-height: 1.24;
+}
+
+.lesson-accordion-content .learning-primary-button {
+  width: 100%;
+  min-height: 32px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-verdict {
+  gap: 3px;
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-verdict-title {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-verdict-tag {
+  padding: 1px 6px;
+  font-size: 8.5px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-verdict-body {
+  font-size: 11px;
+  line-height: 1.32;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-verdict-list {
+  gap: 2px;
+  margin-top: 0;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-verdict-list li {
+  padding-left: 11px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-formula-box {
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-formula-kicker {
+  font-size: 8.5px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-formula-eq {
+  font-size: 12px;
+  line-height: 1.22;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .ch3-formula-note {
+  font-size: 10.5px;
+  line-height: 1.28;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .back-emf-field {
+  gap: 5px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .back-emf-field > span {
+  font-size: 11px;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .lesson-lab-segmented.is-stretch button {
+  min-height: 27px;
+  height: auto;
+  padding: 4px 5px;
+  font-size: 11.5px;
+  line-height: 1.18;
+}
+
+.lesson-lab-panel.is-do:has(.lesson-accordion) .mc-derivation {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* Strip redundant nested card chrome and compact shared controls inside accordion steps */
+.lesson-lab-panel.is-do .lesson-accordion-content .mx-controls-card,
+.lesson-lab-panel.is-do .lesson-accordion-content .ff-control-card,
+.lesson-lab-panel.is-do .lesson-accordion-content .rotor-chase-control-card,
+.lesson-lab-panel.is-do .lesson-accordion-content .rotating-field-controls,
+.lesson-lab-panel.is-do .lesson-accordion-content .three-phase-control-card,
+.lesson-lab-panel.is-do .lesson-accordion-content .lesson-lab-card.magnetic-circuit-controls {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .mx-verdict,
+.lesson-lab-panel.is-do .lesson-accordion-content .ff-verdict {
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .mx-verdict strong,
+.lesson-lab-panel.is-do .lesson-accordion-content .ff-verdict strong {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .mx-preset-row {
+  gap: 4px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .mx-preset-row button {
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .learning-slider {
+  gap: 3px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .learning-slider > span {
+  font-size: 11.5px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .cf-checklist,
+.lesson-lab-panel.is-do .lesson-accordion-content .ff-checklist,
+.lesson-lab-panel.is-do .lesson-accordion-content .airgap-tax-checklist {
+  gap: 4px;
+  font-size: 11px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .cf-checklist > div,
+.lesson-lab-panel.is-do .lesson-accordion-content .ff-checklist > div,
+.lesson-lab-panel.is-do .lesson-accordion-content .airgap-tax-checklist > div {
+  padding: 4px 7px;
+  font-size: 11px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .learning-setting-field {
+  gap: 3px;
+  margin-top: 0;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .learning-setting-field > span {
+  font-size: 11.5px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .learning-setting-field input:not(.learning-setting-range) {
+  height: 28px;
+  font-size: 12px;
+}
+
+.lesson-lab-panel.is-do .lesson-accordion-content .lesson-lab-choices button strong small {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.28;
+}
+
+/* ── Accordion question outcome glyphs, tags & review highlight ── */
+.lesson-accordion-glyph.is-choice-correct {
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.42);
+}
+
+.lesson-accordion-glyph.is-choice-wrong {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.48);
+}
+
+.lesson-accordion-glyph.is-choice-pending {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+}
+
+.lesson-accordion-header.is-outcome-wrong .lesson-accordion-chip {
+  color: #fca5a5;
+}
+
+.lesson-accordion-header.is-outcome-pending .lesson-accordion-chip {
+  color: #fde68a;
+}
+
+.lesson-accordion-outcome {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font: 700 9.5px/1.4 var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.lesson-accordion-outcome.is-correct {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.32);
+}
+
+.lesson-accordion-outcome.is-wrong {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(248, 113, 113, 0.38);
+}
+
+.lesson-accordion-outcome.is-pending {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+}
+
+.lesson-accordion-group.is-review-focus {
+  box-shadow: inset 2px 0 0 #38bdf8, 0 0 0 1px rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.tutorial-knowledge-question.is-review-focus {
+  outline: 2px solid rgba(56, 189, 248, 0.72);
+  outline-offset: 2px;
+}
+
+/* ── Left-panel question score bar & floating Review drawer ── */
+.lesson-quiz-bar-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 12;
+}
+
+.lesson-quiz-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(12, 15, 22, 0.92);
+  transition: background 240ms ease, border-color 240ms ease, box-shadow 240ms ease;
+}
+
+.lesson-quiz-bar.is-flash-correct {
+  border-top-color: rgba(34, 197, 94, 0.55);
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.lesson-quiz-bar.is-flash-wrong {
+  border-top-color: rgba(248, 113, 113, 0.6);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.lesson-quiz-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.lesson-quiz-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.03);
+  font: 700 10.5px/1.3 var(--font-mono);
+  white-space: nowrap;
+}
+
+.lesson-quiz-pill.is-right.is-nonzero {
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.36);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.lesson-quiz-pill.is-wrong.is-nonzero {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.44);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.lesson-quiz-pill.is-pending {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.11);
+}
+
+.lesson-quiz-review-btn {
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.05);
+  font: 600 11px/1.3 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.lesson-quiz-review-btn:hover,
+.lesson-quiz-review-btn.is-open {
+  border-color: var(--border-accent);
+  color: var(--text-accent);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.lesson-quiz-review-btn.has-missed:not(.is-open) {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.lesson-quiz-review-drawer {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  max-height: min(360px, 56vh);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  border-radius: 12px;
+  background: rgba(14, 17, 24, 0.97);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.68);
+  overflow: hidden;
+  z-index: 30;
+}
+
+.lesson-quiz-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lesson-quiz-review-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.lesson-quiz-review-head strong {
+  color: var(--text-primary);
+  font: 700 12px/1.2 var(--font-ui);
+}
+
+.lesson-quiz-review-head span {
+  color: var(--text-muted);
+  font: 500 10.5px/1.2 var(--font-mono);
+}
+
+.lesson-quiz-review-close {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 6px;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.04);
+  font: 600 14px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.lesson-quiz-review-close:hover {
+  color: var(--text-primary);
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.lesson-quiz-review-filters {
+  display: flex;
+  gap: 5px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.lesson-quiz-review-filters button {
+  padding: 2px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: transparent;
+  font: 600 10.5px/1.35 var(--font-ui);
+  cursor: pointer;
+}
+
+.lesson-quiz-review-filters button.is-active {
+  border-color: var(--border-accent);
+  color: var(--text-accent);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.lesson-quiz-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  display: grid;
+  gap: 5px;
+  overflow-y: auto;
+}
+
+.lesson-quiz-review-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-primary);
+  text-align: left;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.lesson-quiz-review-item:hover:not(:disabled) {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.lesson-quiz-review-item.is-wrong {
+  border-color: rgba(248, 113, 113, 0.28);
+  background: rgba(239, 68, 68, 0.05);
+}
+
+.lesson-quiz-review-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.lesson-quiz-review-glyph {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  margin-top: 1px;
+  place-items: center;
+  border-radius: 50%;
+  font: 700 10px var(--font-mono);
+}
+
+.lesson-quiz-review-glyph.is-correct {
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.42);
+}
+
+.lesson-quiz-review-glyph.is-wrong {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.46);
+}
+
+.lesson-quiz-review-glyph.is-pending {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.lesson-quiz-review-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lesson-quiz-review-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-muted);
+  font: 600 9.5px/1.2 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.lesson-quiz-review-go {
+  font-style: normal;
+  color: var(--text-accent);
+}
+
+.lesson-quiz-review-copy strong {
+  color: var(--text-primary);
+  font: 600 11.5px/1.25 var(--font-ui);
+}
+
+.lesson-quiz-review-copy small {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font: 500 10.5px/1.3 var(--font-ui);
+}
+
+.lesson-quiz-review-copy small.is-wrong-detail > span:first-child {
+  color: #fca5a5;
+}
+
+.lesson-quiz-review-copy small.is-wrong-detail .is-answer-line {
+  color: #86efac;
+}
+
+.lesson-quiz-review-copy small.is-right-detail {
+  color: #86efac;
+}
+
+.lesson-quiz-review-copy small.is-pending-detail {
+  color: #fde68a;
 }

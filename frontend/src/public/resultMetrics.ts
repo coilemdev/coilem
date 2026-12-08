@@ -6,6 +6,7 @@
 
 import { formatSignificant } from './machineConstants';
 import type { MaterialCatalog, MotorConfig, SolveResult } from './model';
+import type { WindingConnection } from './windingConnection';
 
 /** Actual field current; native sinusoidal metadata is in peak A. */
 export function solvedPhaseCurrent(config: MotorConfig, result: SolveResult): number {
@@ -41,7 +42,7 @@ export function torqueRange(samples: readonly number[]): { min: number; max: num
 
 /** One row of the Back EMF readings, in volts at the run's speed. */
 export interface BackEmfReading {
-  label: 'Phase' | 'Line (wye)';
+  label: 'Phase' | 'Line (wye)' | 'Line (delta)';
   /** The fundamental's rms, the headline's convention. */
   rmsV: number;
   /** The solved waveform's largest magnitude; null without a whole electrical cycle. */
@@ -67,23 +68,64 @@ function waveformPeak(samples: readonly number[]): number | null {
  * quote a peak, and with harmonics the peak is not √2 × rms. Peak-to-peak is not
  * shown: back-EMF is half-wave symmetric, so it is always twice the peak. The line
  * voltage is phase A − B, the terminal voltage of a wye connection; its fundamental
- * is √3 times the phase's.
+ * is √3 times the phase's. A delta's line voltage is one winding's without its
+ * third harmonic (lineBackEmfWaveforms).
  */
 export function backEmfReadings(
   waveform: SolveResult['back_emf_waveform'],
   phaseFundamentalRmsV: number | null,
+  connection: WindingConnection = 'wye',
 ): BackEmfReading[] | null {
   if (typeof phaseFundamentalRmsV !== 'number' || !Number.isFinite(phaseFundamentalRmsV)) return null;
   const angles = waveform.electrical_angle_deg;
-  const line = waveform.line_ab_V?.length
-    ? waveform.line_ab_V
-    : waveform.phase_a_V.map((value, index) => value - (waveform.phase_b_V[index] ?? Number.NaN));
+  const line = lineBackEmfWaveforms(waveform, connection).ab;
   const row = (label: BackEmfReading['label'], rmsV: number, samples: readonly number[]): BackEmfReading => ({
     label,
     rmsV,
     peakV: waveformMeasure(angles, samples, 'peak'),
   });
+  // A delta's terminals span one winding, so its line fundamental is the winding's own.
+  if (connection === 'delta') {
+    return [row('Phase', phaseFundamentalRmsV, waveform.phase_a_V), row('Line (delta)', phaseFundamentalRmsV, line)];
+  }
   return [row('Phase', phaseFundamentalRmsV, waveform.phase_a_V), row('Line (wye)', Math.sqrt(3) * phaseFundamentalRmsV, line)];
+}
+
+/**
+ * The back-EMF between each pair of leads, from the three winding waveforms.
+ *
+ * Wye: the difference of two windings (a − b), as the solver gives it when it
+ * records one. Delta: each winding sits between two leads, so the line voltage is
+ * the winding's own, less the part that is the same in all three windings (the
+ * third harmonic and its multiples). The voltages around the closed delta sum to
+ * zero, so that part drives a current inside it and never reaches the leads; the
+ * fundamental is unchanged.
+ */
+export function lineBackEmfWaveforms(
+  waveform: SolveResult['back_emf_waveform'],
+  connection: WindingConnection = 'wye',
+): { ab: number[]; bc: number[]; ca: number[] } {
+  const { phase_a_V: a, phase_b_V: b, phase_c_V: c } = waveform;
+  if (connection === 'delta') {
+    const common = a.map((value, index) => (value + (b[index] ?? Number.NaN) + (c[index] ?? Number.NaN)) / 3);
+    const lessCommon = (winding: readonly number[]) => winding.map((value, index) => value - (common[index] ?? Number.NaN));
+    return { ab: lessCommon(a), bc: lessCommon(b), ca: lessCommon(c) };
+  }
+  const difference = (first: readonly number[], second: readonly number[]) => first.map((value, index) => value - (second[index] ?? Number.NaN));
+  return {
+    ab: waveform.line_ab_V?.length ? waveform.line_ab_V : difference(a, b),
+    bc: waveform.line_bc_V?.length ? waveform.line_bc_V : difference(b, c),
+    ca: waveform.line_ca_V?.length ? waveform.line_ca_V : difference(c, a),
+  };
+}
+
+/**
+ * What the Back EMF headline's voltage is measured across. The headline is one
+ * winding's voltage: line-to-neutral in a wye, and line-to-line in a delta, which
+ * has no neutral and puts each winding between two leads.
+ */
+export function backEmfBasis(connection: WindingConnection): 'line-to-neutral' | 'line-to-line' {
+  return connection === 'delta' ? 'line-to-line' : 'line-to-neutral';
 }
 
 /** How a waveform's size is read: the fundamental's rms or the peak. */

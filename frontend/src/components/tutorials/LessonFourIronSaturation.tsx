@@ -131,13 +131,13 @@ const PREDICTION_OPTIONS: ReadonlyArray<{ id: Prediction; label: string; detail:
 
 // Every technical word the lesson leans on, defined before it is used.
 const LESSON_FOUR_TERMS: readonly LessonTerm[] = [
-  { term: 'Field strength, H', definition: 'The magnetising effort that current creates at a point, in amperes per metre (A/m). Around a straight wire, H = I / (2πr).' },
+  { term: 'Field strength, H', definition: 'The magnetizing effort that current creates at a point, in amperes per meter (A/m). Around a straight wire, H = I / (2πr).' },
   { term: 'Flux density, B', definition: 'How strong the resulting magnetic field is at one spot, in tesla (T). |B| means its size, whatever its direction.' },
   { term: <>Permeability, μ<sub>r</sub></>, definition: 'How much B a material gives for the same H, compared with empty space. It has no unit. Unsaturated steel is in the thousands; air is 1.' },
   { term: 'B–H curve and knee', definition: 'The graph of B against H for a material. The knee is the bend, near 1.5 T for this steel, where the curve stops climbing steeply.' },
   { term: 'Saturation', definition: 'Past the knee, the steel is nearly “full”: a lot more H gives only a little more B. This lesson counts steel above 1.60 T as saturated.' },
   { term: 'MMF', definition: 'Magnetomotive force: what drives flux round a magnetic path. For a coil it is turns × current (N × I), in ampere-turns (A·turn).' },
-  { term: 'Airgap flux', definition: 'The total field crossing the airgap, the thin space between the stator tooth and the rotor, where torque is made. Shown per metre of motor depth, in milliwebers per metre (mWb/m).' },
+  { term: 'Airgap flux', definition: 'The total field crossing the airgap, the thin space between the stator tooth and the rotor, where torque is made. Shown per meter of motor depth, in milliwebers per meter (mWb/m).' },
   { term: 'SPM pole', definition: 'Surface permanent magnet: a magnet fixed to the rotor surface, facing the tooth. N42 is a common strong grade of neodymium magnet.' },
 ];
 
@@ -161,7 +161,7 @@ const QUIZ: KnowledgeCheckQuestion[] = [
     prompt: 'Why does the Flux density view show saturation locally instead of labeling the whole part saturated?',
     options: ['B varies from element to element', 'Only the mesh can saturate', 'Electrical steel has no B–H curve'],
     correctIndex: 0,
-    explanation: 'Geometry concentrates flux. Each FEM element samples its own B and therefore its own point on the steel’s B–H curve.',
+    explanation: 'Geometry concentrates flux. Each FEA element samples its own B and therefore its own point on the steel’s B–H curve.',
   },
   {
     id: 'saturation-motor',
@@ -270,9 +270,9 @@ const MotorToothDiagram: React.FC = () => (
       </marker>
     </defs>
     <path d="M120 92 Q380 52 640 92 L632 174 Q380 136 128 174 Z" className="iron-tooth-stator" />
-    <path d="M195 164 L260 154 V360 L238 375 H217 L195 360 Z" className="iron-tooth-stator" />
-    <path d="M335 145 Q380 139 425 145 V330 L407 344 H353 L335 330 Z" className="iron-tooth-stator" />
-    <path d="M500 154 L565 164 V360 L543 375 H522 L500 360 Z" className="iron-tooth-stator" />
+    <path d="M195 164 L260 154 V372 H195 Z" className="iron-tooth-stator" />
+    <path d="M335 145 Q380 139 425 145 V356 H335 Z" className="iron-tooth-stator" />
+    <path d="M500 154 L565 164 V372 H500 Z" className="iron-tooth-stator" />
     <path d="M98 406 Q380 366 662 406 L656 462 Q380 422 104 462 Z" className="iron-tooth-rotor" />
     <rect x="267" y="190" width="58" height="118" rx="7" className="iron-tooth-coil" />
     <rect x="435" y="190" width="58" height="118" rx="7" className="iron-tooth-coil" />
@@ -295,9 +295,9 @@ const SpmToothDiagram: React.FC = () => (
       </marker>
     </defs>
     <path d="M120 92 Q380 52 640 92 L632 174 Q380 136 128 174 Z" className="iron-tooth-stator" />
-    <path d="M195 164 L260 154 V360 L238 375 H217 L195 360 Z" className="iron-tooth-stator" />
-    <path d="M335 145 Q380 139 425 145 V330 L407 344 H353 L335 330 Z" className="iron-tooth-stator" />
-    <path d="M500 154 L565 164 V360 L543 375 H522 L500 360 Z" className="iron-tooth-stator" />
+    <path d="M195 164 L260 154 V372 H195 Z" className="iron-tooth-stator" />
+    <path d="M335 145 Q380 139 425 145 V356 H335 Z" className="iron-tooth-stator" />
+    <path d="M500 154 L565 164 V372 H500 Z" className="iron-tooth-stator" />
     <path d="M98 428 Q380 388 662 428 L656 476 Q380 436 104 476 Z" className="iron-tooth-rotor" />
     <path d="M318 390 Q380 381 442 390 L440 428 Q380 419 320 428 Z" className="iron-spm-magnet" />
     <rect x="267" y="190" width="58" height="118" rx="7" className="iron-tooth-coil" />
@@ -424,11 +424,13 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
   const [error, setError] = React.useState<string | null>(null);
   const [quizOpen, setQuizOpen] = React.useState(false);
   const [quizPassed, setQuizPassed] = React.useState(false);
-  // Saturation is read off the flux-density colours, so that is the default drawing.
+  // Saturation is read off the flux-density colors, so that is the default drawing.
   const [showFieldLines, setShowFieldLines] = React.useState(false);
   const [showFluxDensity, setShowFluxDensity] = React.useState(true);
   const [showMesh, setShowMesh] = React.useState(false);
   // The ring and the tooth each have their own 3D model, so each remembers its own view.
+  // The solved field alone, with nothing drawn over it.
+  const [feaOnly, setFeaOnly] = React.useState(false);
   const [showTooth3D, setShowTooth3D] = React.useState(false);
   const [showRing3D, setShowRing3D] = React.useState(false);
   const [inspectorFlash, setInspectorFlash] = React.useState(false);
@@ -573,7 +575,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
 
   const headerProgress = React.useMemo<LearningLessonHeaderProgress>(() => ({
     lessonNumber: 4,
-    lessonCount: 10,
+    lessonCount: 22,
     title: 'When Iron Saturates',
     currentStepId: activeProgressStepId,
     steps: lessonProgressSteps,
@@ -623,7 +625,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
     try {
       const run = runFromData(await solveClient.fetchIronSaturationSolve(requestedCurrentA));
       setCurrentA(requestedCurrentA);
-      setRuns((previous) => [run, ...previous.filter((item) => Math.abs(item.currentA - requestedCurrentA) >= 0.1)].slice(0, 8));
+      setRuns((previous) => [run, ...previous.filter((item) => Math.abs(item.currentA - requestedCurrentA) >= 0.1)].slice(0, 24));
       flashInspector();
     } catch (solveError) {
       setError(solveError instanceof Error ? solveError.message : 'The nonlinear iron solve failed.');
@@ -641,7 +643,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
       setToothRuns((previous) => [
         run,
         ...previous.filter((item) => Math.abs(item.currentA - requestedCurrentA) >= 0.1),
-      ].slice(0, 6));
+      ].slice(0, 24));
       flashInspector();
     } catch (solveError) {
       setError(solveError instanceof Error ? solveError.message : 'The nonlinear tooth solve failed.');
@@ -661,7 +663,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
       setSpmRuns((previous) => [
         run,
         ...previous.filter((item) => Math.abs(item.currentA - requestedCurrentA) >= 0.1),
-      ].slice(0, 6));
+      ].slice(0, 24));
       flashInspector();
     } catch (solveError) {
       setError(solveError instanceof Error ? solveError.message : 'The nonlinear SPM tooth solve failed.');
@@ -689,7 +691,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
   // Extra points after that are plotted with the button inside the control card.
   const labPrimary: { label: string; onClick: () => void } = (() => {
     if (spmPhaseOpen) {
-      if (spmComparisonReady) return { label: 'Continue to Check', onClick: advanceLab };
+      if (spmComparisonReady) return { label: 'Next: Check', onClick: advanceLab };
       const recommendedA = spmBaselineRun ? SPM_HIGH_CURRENT_A : SPM_BASELINE_CURRENT_A;
       return {
         label: busy
@@ -746,8 +748,8 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
   const setShow3D = motorPhase ? setShowTooth3D : setShowRing3D;
 
   // The canvas controls, in the same dock as the motor workspace. Before the
-  // first solve it is shown greyed out, so the canvas keeps its size. The field
-  // and mesh layers belong to the 2D solve, so they are greyed out in 3D.
+  // first solve it is shown grayed out, so the canvas keeps its size. The field
+  // and mesh layers belong to the 2D solve, so they are grayed out in 3D.
   const renderViewDock = (unsolved: boolean) => {
     const layersDisabled = unsolved || show3D;
     return (
@@ -758,6 +760,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
         ]}
         tab={!unsolved && show3D ? '3d' : '2d'}
         onTab={(tab) => setShow3D(tab === '3d')}
+        feaOnly={{ on: feaOnly, onChange: setFeaOnly, twoDId: '2d', disabled: unsolved }}
         end={unsolved ? 'Solve to see the field' : <span ref={setZoomSlot} />}
       >
         <LessonDockGroup label="Show">
@@ -773,7 +776,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
             pressed={showFluxDensity}
             onChange={setShowFluxDensity}
             disabled={layersDisabled}
-            title="Colour by field strength, |B|"
+            title="Color by field strength, |B|"
           >
             Flux density
           </LessonDockToggle>
@@ -843,6 +846,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
       return renderSolvedCanvas(
         `Wound steel tooth + N42 magnet pole · ${shownSpmRun.currentA.toFixed(0)} A`,
         <MeshViewer
+          overlaysHidden={feaOnly}
           {...fieldViewerProps}
           meshData={shownSpmRun.data}
           pointLabels={[
@@ -869,6 +873,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
       return renderSolvedCanvas(
         `Wound steel motor tooth · ${shownToothRun.currentA.toFixed(0)} A`,
         <MeshViewer
+          overlaysHidden={feaOnly}
           {...fieldViewerProps}
           meshData={shownToothRun.data}
           pointLabels={[
@@ -886,13 +891,14 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
         'Current-carrying wire in a steel ring',
         <SaturationPredictionDiagram />,
         'Start below the knee at 10 A.',
-        'The out-of-screen conductor creates circular H; Magneto2D iterates each steel element on the B–H curve.',
+        'The out-of-screen conductor creates circular H; FEA iterates each steel element on the B–H curve.',
       );
     }
     const saturated = shownRun.meanBT >= SATURATION_B_T;
     return renderSolvedCanvas(
       `Current-carrying wire in a steel ring · ${shownRun.currentA.toFixed(0)} A`,
       <MeshViewer
+        overlaysHidden={feaOnly}
         {...fieldViewerProps}
         meshData={shownRun.data}
         pointLabels={[
@@ -943,7 +949,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
                 <div><span>Coil MMF</span><strong>{(shownSpmRun.currentA * shownSpmRun.data.coil_turns).toLocaleString()} A·turn</strong></div>
                 <div><span>Mean B in the tooth</span><strong>{shownSpmRun.toothMeanBT.toFixed(3)} T</strong></div>
                 <div><span>Mean B in the airgap</span><strong>{shownSpmRun.airgapMeanBT.toFixed(3)} T</strong></div>
-                <div><span>Airgap flux per metre of depth</span><strong>{(shownSpmRun.airgapFluxPerDepthWbPerM * 1e3).toFixed(2)} mWb/m</strong></div>
+                <div><span>Airgap flux per meter of depth</span><strong>{(shownSpmRun.airgapFluxPerDepthWbPerM * 1e3).toFixed(2)} mWb/m</strong></div>
                 <div><span>Tooth area above 1.60 T</span><strong className={shownSpmRun.toothSaturatedFraction > 0.05 ? 'is-hot' : ''}>{(shownSpmRun.toothSaturatedFraction * 100).toFixed(1)}%</strong></div>
               </section>
               <div className="iron-tooth-run-selector" aria-label="Solved SPM tooth currents">
@@ -1017,7 +1023,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
                 <div><span>Mean B in the tooth</span><strong>{shownToothRun.toothMeanBT.toFixed(3)} T</strong></div>
                 <div><span>Mean B at the tooth tip</span><strong className={shownToothRun.toothTipMeanBT >= SATURATION_B_T ? 'is-hot' : ''}>{shownToothRun.toothTipMeanBT.toFixed(3)} T</strong></div>
                 <div><span>Mean B in the airgap</span><strong>{shownToothRun.airgapMeanBT.toFixed(3)} T</strong></div>
-                <div><span>Airgap flux per metre of depth</span><strong>{(shownToothRun.airgapFluxPerDepthWbPerM * 1e3).toFixed(2)} mWb/m</strong></div>
+                <div><span>Airgap flux per meter of depth</span><strong>{(shownToothRun.airgapFluxPerDepthWbPerM * 1e3).toFixed(2)} mWb/m</strong></div>
                 <div><span>Tooth area above 1.60 T</span><strong className={shownToothRun.toothSaturatedFraction > 0.05 ? 'is-hot' : ''}>{(shownToothRun.toothSaturatedFraction * 100).toFixed(1)}%</strong></div>
               </section>
               <div className="iron-tooth-run-selector" aria-label="Solved motor tooth currents">
@@ -1123,7 +1129,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
 
       {/* The takeaway answers the check, so it waits until the check is passed. */}
       {quizOpen && (quizPassed || lessonComplete) ? (
-        <section className="iron-saturation-takeaway"><p className="learning-kicker">Takeaway</p><h2>Motor teeth turn MMF into airgap flux—until they saturate.</h2><p>Before the knee, added current efficiently strengthens the airgap field. After the tooth tip saturates, copper loss rises much faster than airgap flux and torque potential.</p></section>
+        <section className="iron-saturation-takeaway"><p className="learning-kicker">Takeaway</p><h2>Motor teeth turn MMF into airgap flux, until they saturate.</h2><p>Before the knee, added current efficiently strengthens the airgap field. After the tooth tip saturates, copper loss rises much faster than airgap flux and torque potential.</p></section>
       ) : null}
 
       <LessonTerms terms={LESSON_FOUR_TERMS} />
@@ -1146,7 +1152,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
               <section className="iron-saturation-equation-card">
                 <header><span>AMPÈRE PATH</span><strong>probe r = 17 mm</strong></header>
                 <div className="iron-saturation-equation"><span>H</span><b>≈</b><span className="iron-saturation-fraction"><i>I</i><i>2πr</i></span></div>
-                <p>Current sets H around the ring. The steel’s B–H curve—not a constant μ—sets B.</p>
+                <p>Current sets H around the ring. The steel’s B–H curve (not a constant μ) sets B.</p>
               </section>
             )}
             <p className="iron-saturation-inspector-material">The solver looks up the steel’s B–H curve separately in every mesh triangle, so each one can sit at a different point on the curve.</p>
@@ -1166,6 +1172,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
           </LessonLabViewport>
         </LessonLabStage>
         <LessonLabPanel
+          goal={goalCard}
           side="do"
           kicker="Experiment · Check"
           title="Can you recognize saturation?"
@@ -1173,7 +1180,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
           footer={(
             <LessonNextStep hint={quizPassed ? 'Lesson complete. Continue when you are ready.' : `Answer all ${QUIZ.length} questions to complete Lesson 4.`}>
               {quizPassed || lessonComplete ? (
-                <a className="learning-primary-button" href="/tutorials/lesson-5">Next lesson</a>
+                <a className="learning-primary-button" href="/tutorials/field-force">Next: Turn Field into Force</a>
               ) : null}
               <div className="lesson-lab-next-row">
                 <LessonLink onClick={() => setQuizOpen(false)}>← Review experiment</LessonLink>
@@ -1182,7 +1189,6 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
             </LessonNextStep>
           )}
         >
-          {goalCard}
           <p className="lesson-lab-note">Use your solved B–H curve and flux-density pictures, not a fixed “2 T” rule. Your measurements stay on the right.</p>
         </LessonLabPanel>
       </LessonLab>
@@ -1199,12 +1205,13 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
               <SaturationPredictionDiagram />
               <div className="iron-saturation-stage-copy">
                 <h2>The limit of “iron makes flux easy”</h2>
-                <p>A single conductor threads the ring—this is not a solenoid. Its circular H drives the steel’s response.</p>
+                <p>A single conductor threads the ring (this is not a solenoid). Its circular H drives the steel’s response.</p>
               </div>
             </div>
           </LessonLabViewport>
         </LessonLabStage>
         <LessonLabPanel
+          goal={goalCard}
           side="do"
           kicker="Experiment · Predict"
           title="If current keeps rising, does B keep rising at the same rate?"
@@ -1216,7 +1223,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
               hint={prediction
                 ? predictionCorrect
                   ? 'Correct. Solve three currents to locate the steel’s knee.'
-                  : 'That assumes permeability never changes. Electrical steel has a nonlinear B–H curve.'
+                  : 'Not quite. Electrical steel has a nonlinear B–H curve: think about what happens past its knee.'
                 : 'Make a prediction before seeing the solved field.'}
             >
               <button
@@ -1229,12 +1236,10 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
               </button>
               <div className="lesson-lab-next-row">
                 <LessonLink onClick={onBackToCatalog}>← All lessons</LessonLink>
-                <LessonLink onClick={onBackHome}>Design start</LessonLink>
               </div>
             </LessonNextStep>
           )}
         >
-          {goalCard}
           <LessonChoices
             label="What happens to B as current keeps increasing?"
             value={prediction}
@@ -1252,6 +1257,7 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
       {inspectPanel}
       <LessonLabStage>{renderLabStage()}</LessonLabStage>
       <LessonLabPanel
+        goal={goalCard}
         side="do"
         kicker={`Experiment · ${currentStepLabel}`}
         title={spmPhaseOpen ? 'SPM pole lab' : toothPhaseOpen ? 'Motor-tooth lab' : 'Saturation lab'}
@@ -1264,7 +1270,6 @@ export const LearningLessonFourIronSaturation: React.FC<LearningLessonFourIronSa
           </LessonNextStep>
         )}
       >
-        {goalCard}
         {spmPhaseOpen ? (
           <>
             <section className="iron-saturation-control-card iron-tooth-control-card iron-spm-control-card">

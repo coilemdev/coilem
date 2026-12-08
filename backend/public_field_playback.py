@@ -787,6 +787,116 @@ def field_arrow_layer(plot: dict[str, Any], view_box: tuple[float, float, float,
     return _render_arrows(Image, ImageDraw, plot, view_box, ring_offset=FIELD_ARROW_RING_OFFSET["primary"], size_px=size_px)
 
 
+# Flux lines: the stored equal-A_z contours, each one a closed path the flux
+# follows. White with a thin dark rim, and a few heads for direction.
+FLUX_LINE_WIDTH_PX = 4
+FLUX_LINE_RIM_PX = 1
+FLUX_LINE_HEAD_EVERY = 48
+FLUX_LINE_HEAD_PX = 13.0
+FLUX_LINE_MIN_LEVEL_SHARE = 0.03
+_FLUX_LINE_COLOR = (255, 255, 255, 255)
+_FLUX_LINE_RIM_COLOR = (3, 7, 15, 150)
+
+
+def _render_flux_lines(
+    image_module: Any,
+    image_draw_module: Any,
+    plot: dict[str, Any],
+    point: Any,
+    *,
+    size_px: int = PLAYBACK_SIZE_PX,
+) -> Any:
+    """The connected flux lines of one plot, on a transparent layer."""
+
+    image = image_module.new("RGBA", (size_px, size_px), (0, 0, 0, 0))
+    draw = image_draw_module.Draw(image, "RGBA")
+    lines: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    heads: list[list[tuple[float, float]]] = []
+    levels = _contour_levels(plot)
+    strongest = max((abs(_finite_number(level.get("level")) or 0.0) for level in levels), default=0.0)
+    for level in levels:
+        # A line near zero potential wanders through the weak field between the
+        # loops and out past the stator; it is left out.
+        if abs(_finite_number(level.get("level")) or 0.0) < FLUX_LINE_MIN_LEVEL_SHARE * strongest:
+            continue
+        bx_values = level.get("segment_bx_t") or []
+        by_values = level.get("segment_by_t") or []
+        for index, segment in enumerate(level.get("segments_mm") or []):
+            if not isinstance(segment, list) or len(segment) < 4:
+                continue
+            values = [_finite_number(value) for value in segment[:4]]
+            if any(value is None for value in values):
+                continue
+            start = point(values[0], values[1])  # type: ignore[arg-type]
+            end = point(values[2], values[3])  # type: ignore[arg-type]
+            lines.append((start, end))
+            if index % FLUX_LINE_HEAD_EVERY != FLUX_LINE_HEAD_EVERY // 2:
+                continue
+            bx = _finite_number(bx_values[index]) if index < len(bx_values) else None
+            by = _finite_number(by_values[index]) if index < len(by_values) else None
+            magnitude = math.hypot(bx or 0.0, by or 0.0)
+            if magnitude <= 0.0:
+                continue
+            # Pixels run y down.
+            ux, uy = (bx or 0.0) / magnitude, -(by or 0.0) / magnitude
+            cx, cy = (start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0
+            half = FLUX_LINE_HEAD_PX * 0.55
+            heads.append([
+                (cx + ux * FLUX_LINE_HEAD_PX, cy + uy * FLUX_LINE_HEAD_PX),
+                (cx - ux * half - uy * half, cy - uy * half + ux * half),
+                (cx - ux * half + uy * half, cy - uy * half - ux * half),
+            ])
+    rim_width = FLUX_LINE_WIDTH_PX + 2 * FLUX_LINE_RIM_PX
+    for start, end in lines:
+        draw.line([start, end], fill=_FLUX_LINE_RIM_COLOR, width=rim_width)
+    for head in heads:
+        draw.polygon(head, fill=_FLUX_LINE_RIM_COLOR, outline=_FLUX_LINE_RIM_COLOR, width=FLUX_LINE_RIM_PX * 2)
+    for start, end in lines:
+        draw.line([start, end], fill=_FLUX_LINE_COLOR, width=FLUX_LINE_WIDTH_PX)
+    for head in heads:
+        draw.polygon(head, fill=_FLUX_LINE_COLOR)
+    return image
+
+
+def _add_flux_line_layer(frame: Any, entry: dict[str, Any], frame_index: int) -> None:
+    from PIL import Image, ImageDraw  # type: ignore
+
+    layers = entry["compositions"]["resultant"]["layers"]
+    output_dir = resolve_solve_cache_artifact_id(layers["geometry"]["artifact_id"]).parent
+    path = output_dir / f"frame_{frame_index:04d}_resultant_fluxlines_white.webp"
+    if path.is_file():
+        layers["flux_lines"] = _deferred_image_ref(path)
+        return
+    artifact_id = _artifact_id(frame)
+    if artifact_id is None:
+        return
+    _, plot = _load_frame(artifact_id)
+    _, view_box = _view_geometry(plot)
+    image = _render_flux_lines(Image, ImageDraw, plot, _pixel_mapper(view_box))
+    layers["flux_lines"] = _save_webp(image, path, quality=90)
+
+
+def add_flux_line_layers(frames: list[Any], manifest: dict[str, Any]) -> None:
+    """Add a ``flux_lines`` layer to each frame of a drawn playback manifest.
+
+    The layer draws the field as connected lines, where ``field_lines`` draws
+    it as arrows. It is saved beside the other layers, so the same
+    playback-frame route serves it. A frame whose lines cannot be drawn is
+    left without the layer.
+    """
+
+    entries = manifest.get("frames") or []
+
+    def add(index: int) -> None:
+        try:
+            _add_flux_line_layer(frames[index], entries[index], index)
+        except (KeyError, OSError, TypeError, ValueError):
+            return
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(add, range(min(len(frames), len(entries)))))
+
+
 def _render_composition(
     image_module: Any,
     image_draw_module: Any,

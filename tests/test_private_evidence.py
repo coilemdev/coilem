@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -41,6 +42,14 @@ def test_generated_records_are_private_and_their_definitions_public() -> None:
         "benchmarks/thermal-v0.6/MEASURED_CLAIMS.md",
         "tests/private_records/test_phase_g_records.py",
         "tests/private_records/known_disclosures.txt",
+        "docs/hardware-validation/odrive-n5065/README.md",
+        "docs/hardware-validation/odrive-n5065/request.json",
+        "docs/hardware-validation/odrive-n5065/target-torque.json",
+        "docs/hardware-validation/odrive-n5065/first-comparison/comparison.json",
+        "docs/hardware-validation/odrive-n5065/first-comparison/steel-sensitivity.json",
+        "docs/hardware-validation/odrive-n5065/scripts/odrive_n5065_comparison.py",
+        "docs/hardware-validation/odrive-n5065/scripts/odrive_n5065_request.py",
+        "benchmarks/geometry-renewal-proofs/cogging-refined-20261110/v-angle-cap-geometry-after.json",
     ):
         assert private_evidence.is_private(path), path
         assert not private_evidence.is_public_definition(path), path
@@ -63,13 +72,20 @@ def test_generated_records_are_private_and_their_definitions_public() -> None:
     assert private_evidence.is_private("benchmarks\\h-v1.0\\results\\coilem.json")
 
 
-def test_only_the_new_benchmarks_and_the_private_record_tests_can_hold_private_files() -> None:
+def test_only_the_declared_evidence_roots_can_hold_private_files() -> None:
     # Widening this is a deliberate decision: nothing else in the public tree may ever be filtered.
     assert private_evidence.EVIDENCE_ROOTS == (
-        "benchmarks/g-v2.0", "benchmarks/h-v1.0", "benchmarks/thermal-v0.6", "tests/private_records")
+        "benchmarks/g-v2.0", "benchmarks/h-v1.0", "benchmarks/thermal-v0.6", "tests/private_records",
+        "docs/hardware-validation/odrive-n5065", "benchmarks/geometry-renewal-proofs")
+    # The hardware comparisons already on public main stay public.
     for path in ("tests/test_loss_phase_g.py", "tests/_private_evidence.py", "tests/private_records_other/test_a.py",
                  "tests/fixtures/private_records/a.json", "tools/release/disclosure_fingerprints.json",
-                 "tools/release/disclosures.py", "docs/RELEASING.md", "MATERIALS.md"):
+                 "tools/release/disclosures.py", "docs/RELEASING.md", "MATERIALS.md",
+                 "docs/hardware-validation/honda-accord-2005/README.md",
+                 "docs/hardware-validation/ornl-prius-2004/README.md",
+                 "docs/hardware-validation/odrive-n5065-other/README.md",
+                 "tools/rotor_default_geometry_proof.py",
+                 "benchmarks/reference-baselines/cogging-refined-20261110/geometry-renewals.json"):
         assert not private_evidence.is_private(path), path
         assert not private_evidence.in_evidence_root(path), path
     # Every file a private record test needs to run beside it is private with it.
@@ -86,6 +102,28 @@ def test_the_public_a_to_f_record_and_its_qualification_evidence_are_never_priva
     for path in ("benchmarks/qualification-5e6fab283d16/macos-arm64/report/benchmark_results.csv",
                  "benchmarks/records/macos-arm64.json", "benchmarks/README.md"):
         assert not private_evidence.is_private(path)
+
+
+def test_geometry_renewal_proofs_stay_out_of_the_reference_bundles() -> None:
+    """Public CI ("qualification evidence required") refuses a new file beside the frozen A-F
+    records unless ``coilem benchmark`` reads it. A renewal's proof records therefore live in the
+    private proofs folder, and the renewal names each of them by its hash."""
+
+    frozen = set(resources.benchmark_data_files(REPO_ROOT))
+    proofs = REPO_ROOT / "benchmarks/geometry-renewal-proofs"
+    records = sorted((REPO_ROOT / "benchmarks").rglob(resources.GEOMETRY_RENEWALS_FILE))
+    assert records
+    for record in records:
+        beside = {path.relative_to(REPO_ROOT).as_posix() for path in record.parent.iterdir()
+                  if path.is_file() and path.name not in ("README.md", ".DS_Store")}
+        assert sorted(beside - frozen) == [], "a proof record belongs in benchmarks/geometry-renewal-proofs"
+        if not proofs.is_dir():  # a public tree: the proof records are kept in the private repository
+            continue
+        named = {name: digest for entry in json.loads(record.read_text(encoding="utf-8"))["renewals"]
+                 for name, digest in entry.get("evidence_sha256", {}).items()}
+        present = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in (proofs / record.parent.name).glob("*.json")}
+        assert present and present.items() <= named.items()
 
 
 def test_the_public_tree_snapshot_check_refuses_private_evidence() -> None:
